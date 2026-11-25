@@ -22,13 +22,23 @@ services:
       APP_ENV: local
       APP_DEBUG: "true"
       APP_URL: http://localhost:8000
-      SANCTUM_STATEFUL_DOMAINS: localhost:3000, 127.0.0.1:3000
       DB_CONNECTION: pgsql
       DB_HOST: db
-      DB_PORT: 5432
+      DB_PORT: "5432"
       DB_DATABASE: assessment
       DB_USERNAME: assessment
       DB_PASSWORD: local_dev_password
+      SESSION_DRIVER: file
+      CACHE_STORE: file
+      SANCTUM_STATEFUL_DOMAINS: localhost:3000,127.0.0.1:3000
+      MAIL_MAILER: smtp
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+      MAIL_USERNAME: null
+      MAIL_PASSWORD: null
+      MAIL_ENCRYPTION: null
+      MAIL_FROM_ADDRESS: noreply@example.test
+      MAIL_FROM_NAME: AI Assessment Platform
     volumes:
       - ./backend:/var/www/html
       - backend_vendor:/var/www/html/vendor
@@ -51,6 +61,12 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1026:1025"
+      - "8026:8025"
 
 volumes:
   frontend_node_modules:
