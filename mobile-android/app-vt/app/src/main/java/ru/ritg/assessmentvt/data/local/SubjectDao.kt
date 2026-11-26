@@ -4,11 +4,12 @@ import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Update
 
 @Dao
 interface SubjectDao {
     @Insert
-    suspend fun insertSubject(subject: SubjectEntity)
+    suspend fun insertSubject(subject: SubjectEntity): Long
 
     @Delete
     suspend fun deleteSubject(subject: SubjectEntity)
@@ -18,4 +19,17 @@ interface SubjectDao {
 
     @Query("DELETE FROM subjects WHERE id = :id")
     suspend fun deleteSubjectById(id: Int)
+
+    // --- Вопросы ---
+    @Insert
+    suspend fun insertQuestion(question: QuestionEntity)
+
+    @Update
+    suspend fun updateQuestion(question: QuestionEntity) // <-- ДОБАВИЛИ
+
+    @Query("SELECT * FROM questions WHERE subjectId = :subjectId")
+    suspend fun getQuestionsForSubject(subjectId: Int): List<QuestionEntity>
+
+    @Query("DELETE FROM questions WHERE subjectId = :subjectId")
+    suspend fun deleteQuestionsForSubject(subjectId: Int)
 }

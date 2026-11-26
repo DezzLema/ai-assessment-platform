@@ -6,10 +6,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.local.UserDao
 import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.data.model.Discipline
-import ru.ritg.assessmentvt.data.model.User
+import ru.ritg.assessmentvt.data.model.Material
 import ru.ritg.assessmentvt.data.repository.MockRepository
 import javax.inject.Inject
 
@@ -22,7 +23,8 @@ sealed interface UiState<out T> {
 @HiltViewModel
 class MainViewModel @Inject constructor(
     private val repository: MockRepository,
-    private val userDao: UserDao // Внедряем DAO пользователей
+    private val userDao: UserDao,
+    private val subjectDao: SubjectDao // Внедряем SubjectDao
 ) : ViewModel() {
 
     private val _currentUser = MutableStateFlow<UserEntity?>(null)
@@ -58,14 +60,7 @@ class MainViewModel @Inject constructor(
                 _registerState.value = UiState.Error("Пользователь с такой почтой уже существует")
                 return@launch
             }
-
-            val newUser = UserEntity(
-                fullName = fullName,
-                direction = direction,
-                email = email,
-                password = pass,
-                role = role
-            )
+            val newUser = UserEntity(fullName = fullName, direction = direction, email = email, password = pass, role = role)
             userDao.insertUser(newUser)
             _registerState.value = UiState.Success(Unit)
         }
@@ -75,8 +70,22 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             _disciplinesState.value = UiState.Loading
             try {
-                val data = repository.getDisciplines()
-                _disciplinesState.value = UiState.Success(data)
+                val subjectsFromDb = subjectDao.getAllSubjects()
+                // Конвертируем SubjectEntity в Discipline для UI
+                val disciplines = subjectsFromDb.map { subject ->
+                    Discipline(
+                        id = subject.id.toString(),
+                        title = subject.title,
+                        description = subject.description,
+                        deadline = subject.deadline,
+                        timeLimitMinutes = subject.timeLimitMinutes,
+                        questionsCount = subject.questionsCount,
+                        bestScore = null, // Пока нет статистики
+                        status = "AVAILABLE",
+                        materials = emptyList()
+                    )
+                }
+                _disciplinesState.value = UiState.Success(disciplines)
             } catch (e: Exception) {
                 _disciplinesState.value = UiState.Error(e.message ?: "Ошибка загрузки")
             }

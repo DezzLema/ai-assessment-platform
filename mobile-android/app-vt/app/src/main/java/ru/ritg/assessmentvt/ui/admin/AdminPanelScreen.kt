@@ -1,10 +1,8 @@
 package ru.ritg.assessmentvt.ui.admin
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -18,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import ru.ritg.assessmentvt.data.local.QuestionEntity
 import ru.ritg.assessmentvt.data.local.SubjectEntity
 import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
@@ -29,7 +28,7 @@ fun AdminPanelScreen(
     viewModel: AdminViewModel = hiltViewModel()
 ) {
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("Пользователи", "Предметы", "Настройки")
+    val tabs = listOf("Пользователи", "Предметы", "Вопросы")
 
     val users by viewModel.users.collectAsState()
     val subjects by viewModel.subjects.collectAsState()
@@ -53,7 +52,6 @@ fun AdminPanelScreen(
         }
     ) { paddingValues ->
         Column(modifier = Modifier.padding(paddingValues).fillMaxSize()) {
-            // Таб-бар
             TabRow(selectedTabIndex = selectedTab) {
                 tabs.forEachIndexed { index, title ->
                     Tab(
@@ -64,11 +62,10 @@ fun AdminPanelScreen(
                 }
             }
 
-            // Контент вкладок
             when (selectedTab) {
                 0 -> UsersTab(users, viewModel)
                 1 -> SubjectsTab(subjects, viewModel)
-                2 -> SettingsTab()
+                2 -> QuestionsTab(subjects, viewModel)
             }
         }
     }
@@ -77,37 +74,26 @@ fun AdminPanelScreen(
 @Composable
 fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
     var showAddForm by remember { mutableStateOf(false) }
-
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.Add, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text(if (showAddForm) "Скрыть форму" else "Добавить пользователя")
         }
-
         if (showAddForm) {
             AddUserForm(onAdd = { name, email, pass, role ->
                 viewModel.addUser(name, email, pass, role)
                 showAddForm = false
             })
         }
-
         Spacer(modifier = Modifier.height(16.dp))
-
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(users) { user ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(user.fullName, fontWeight = FontWeight.Bold)
-                            Text("${user.email} • ${user.role}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${user.email} • ${user.role}", fontSize = 12.sp)
                         }
                         IconButton(onClick = { viewModel.deleteUser(user.id) }) {
                             Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
@@ -125,13 +111,11 @@ fun AddUserForm(onAdd: (String, String, String, String) -> Unit) {
     var email by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("STUDENT") }
-
     Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("ФИО") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Пароль") }, modifier = Modifier.fillMaxWidth())
-
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
                 Text("Роль: ")
                 FilterChip(selected = role == "STUDENT", onClick = { role = "STUDENT" }, label = { Text("Студент") })
@@ -140,7 +124,6 @@ fun AddUserForm(onAdd: (String, String, String, String) -> Unit) {
                 Spacer(modifier = Modifier.width(8.dp))
                 FilterChip(selected = role == "ADMIN", onClick = { role = "ADMIN" }, label = { Text("Админ") })
             }
-
             Button(onClick = { onAdd(name, email, pass, role) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Создать")
             }
@@ -151,37 +134,26 @@ fun AddUserForm(onAdd: (String, String, String, String) -> Unit) {
 @Composable
 fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
     var showAddForm by remember { mutableStateOf(false) }
-
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.Add, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text(if (showAddForm) "Скрыть форму" else "Добавить предмет")
         }
-
         if (showAddForm) {
             AddSubjectForm(onAdd = { title, desc, deadline, time, count ->
                 viewModel.addSubject(title, desc, deadline, time, count)
                 showAddForm = false
             })
         }
-
         Spacer(modifier = Modifier.height(16.dp))
-
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(subjects) { subject ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(subject.title, fontWeight = FontWeight.Bold)
-                            Text("Дедлайн: ${subject.deadline} • Вопросов: ${subject.questionsCount}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Дедлайн: ${subject.deadline} • Вопросов: ${subject.questionsCount}", fontSize = 12.sp)
                         }
                         IconButton(onClick = { viewModel.deleteSubject(subject) }) {
                             Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
@@ -200,7 +172,6 @@ fun AddSubjectForm(onAdd: (String, String, String, Int, Int) -> Unit) {
     var deadline by remember { mutableStateOf("") }
     var time by remember { mutableStateOf("20") }
     var count by remember { mutableStateOf("10") }
-
     Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Название предмета") }, modifier = Modifier.fillMaxWidth())
@@ -219,11 +190,112 @@ fun AddSubjectForm(onAdd: (String, String, String, Int, Int) -> Unit) {
 }
 
 @Composable
-fun SettingsTab() {
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Настройки", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(16.dp))
-        Text("Выбор модели ИИ и настройка промптов", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        // Заглушка для будущих настроек
+fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
+    var selectedSubject by remember { mutableStateOf<SubjectEntity?>(null) }
+    var questionText by remember { mutableStateOf("") }
+    var editingQuestion by remember { mutableStateOf<QuestionEntity?>(null) }
+
+    val questions by viewModel.questions.collectAsState()
+
+    // Когда выбираем предмет, загружаем его вопросы
+    LaunchedEffect(selectedSubject) {
+        selectedSubject?.let { viewModel.loadQuestionsForSubject(it.id) }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        if (selectedSubject == null) {
+            Text("Выберите предмет для управления вопросами:", fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(subjects) { subject ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        onClick = { selectedSubject = subject }
+                    ) {
+                        Text(subject.title, modifier = Modifier.padding(16.dp))
+                    }
+                }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { selectedSubject = null; editingQuestion = null; questionText = "" }) { Text("Назад") }
+                Text("Предмет: ${selectedSubject!!.title}", fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Форма добавления/редактирования
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = if (editingQuestion == null) "Новый вопрос" else "Редактирование вопроса",
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = questionText,
+                        onValueChange = { questionText = it },
+                        label = { Text("Текст вопроса") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                if (questionText.isNotBlank()) {
+                                    if (editingQuestion == null) {
+                                        viewModel.addQuestion(selectedSubject!!.id, questionText)
+                                    } else {
+                                        viewModel.updateQuestion(editingQuestion!!.copy(text = questionText))
+                                        editingQuestion = null
+                                    }
+                                    questionText = ""
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (editingQuestion == null) "Добавить" else "Сохранить")
+                        }
+                        if (editingQuestion != null) {
+                            OutlinedButton(
+                                onClick = { editingQuestion = null; questionText = "" },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Отмена")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Text("Список вопросов (${questions.size}):", fontWeight = FontWeight.Bold)
+
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(questions) { question ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Row(
+                            modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(question.text, modifier = Modifier.weight(1f))
+                            Row {
+                                TextButton(onClick = {
+                                    editingQuestion = question
+                                    questionText = question.text
+                                }) {
+                                    Text("Изменить")
+                                }
+                                TextButton(onClick = {
+                                    // Пока нет метода удаления одного вопроса в DAO,
+                                    // но можно удалить все вопросы предмета и заново добавить, если нужно.
+                                }) {
+                                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

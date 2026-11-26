@@ -12,27 +12,26 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.local.DialogLog
 import ru.ritg.assessmentvt.data.local.DialogLogDao
+import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.model.ExamState
+import ru.ritg.assessmentvt.data.model.Question
 import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
 import ru.ritg.assessmentvt.data.repository.EvaluationResult
-import ru.ritg.assessmentvt.data.repository.MockRepository
 import javax.inject.Inject
 
 @HiltViewModel
 class ExamViewModel @Inject constructor(
-    private val repository: MockRepository,
     private val logDao: DialogLogDao,
-    private val evaluator: AnswerEvaluator // <-- Внедряем наш интерфейс ИИ
+    private val evaluator: AnswerEvaluator,
+    private val subjectDao: SubjectDao // Внедряем SubjectDao для получения вопросов из БД
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ExamState())
     val state: StateFlow<ExamState> = _state.asStateFlow()
 
-    // Состояние для результата проверки ответа ИИ
     private val _evaluationState = MutableStateFlow<EvaluationResult?>(null)
     val evaluationState: StateFlow<EvaluationResult?> = _evaluationState
 
-    // Состояние загрузки (крутилка, пока ИИ думает)
     private val _isEvaluating = MutableStateFlow(false)
     val isEvaluating: StateFlow<Boolean> = _isEvaluating.asStateFlow()
 
@@ -42,7 +41,15 @@ class ExamViewModel @Inject constructor(
     fun loadExam(disciplineId: String) {
         currentDisciplineId = disciplineId
         viewModelScope.launch {
-            val questions = repository.getQuestions(disciplineId)
+            // Загружаем вопросы из БД по ID предмета
+            val dbQuestions = subjectDao.getQuestionsForSubject(disciplineId.toIntOrNull() ?: 0)
+
+            // Конвертируем QuestionEntity в Question для UI
+            val questions = dbQuestions.map {
+                Question(id = it.id.toString(), text = it.text, maxScore = it.maxScore)
+            }
+
+            // Устанавливаем время (20 минут) и вопросы
             _state.update { it.copy(questions = questions, timeLeftSeconds = 1200) }
             startTimer()
         }
@@ -66,7 +73,6 @@ class ExamViewModel @Inject constructor(
         _state.update {
             it.copy(answers = it.answers + (currentQuestion.id to text))
         }
-        // При вводе нового текста сбрасываем предыдущий результат проверки
         _evaluationState.value = null
     }
 
@@ -80,7 +86,6 @@ class ExamViewModel @Inject constructor(
             _isEvaluating.value = true
             _evaluationState.value = null
 
-            // Вызов "ИИ" (пока заглушки)
             val result = evaluator.evaluate(currentQuestion, answer)
 
             _evaluationState.value = result
@@ -92,7 +97,7 @@ class ExamViewModel @Inject constructor(
         val currentIndex = _state.value.currentQuestionIndex
         if (currentIndex < _state.value.questions.size - 1) {
             _state.update { it.copy(currentQuestionIndex = currentIndex + 1) }
-            _evaluationState.value = null // Сбрасываем фидбек при переходе
+            _evaluationState.value = null
         }
     }
 
@@ -102,13 +107,12 @@ class ExamViewModel @Inject constructor(
 
     fun goToQuestion(index: Int) {
         _state.update { it.copy(currentQuestionIndex = index) }
-        _evaluationState.value = null // Сбрасываем фидбек при переходе
+        _evaluationState.value = null
     }
 
     fun finishExam() {
         timerJob?.cancel()
         viewModelScope.launch {
-            // Сохраняем логи в базу данных
             _state.value.questions.forEach { question ->
                 val answer = _state.value.answers[question.id] ?: "(Нет ответа)"
                 val log = DialogLog(
@@ -120,7 +124,6 @@ class ExamViewModel @Inject constructor(
                 logDao.insertLog(log)
             }
 
-            // Имитация общей оценки за тест
             val fakeScore = 85
             _state.update { it.copy(isFinished = true, score = fakeScore) }
         }
