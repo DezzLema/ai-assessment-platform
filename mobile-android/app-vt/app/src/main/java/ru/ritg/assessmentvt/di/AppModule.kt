@@ -9,8 +9,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import ru.ritg.assessmentvt.data.local.AppDatabase
 import ru.ritg.assessmentvt.data.local.DialogLogDao
+import ru.ritg.assessmentvt.data.local.UserDao
 import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
-import ru.ritg.assessmentvt.data.repository.MockAiEvaluator // Импортируем нашу заглушку
+import ru.ritg.assessmentvt.data.repository.MockAiEvaluator
 import ru.ritg.assessmentvt.data.repository.MockRepository
 import javax.inject.Singleton
 
@@ -21,7 +22,6 @@ object AppModule {
     @Singleton
     fun provideMockRepository(): MockRepository = MockRepository()
 
-    // ПРИВЯЗЫВАЕМ ИНТЕРФЕЙС К ЗАГЛУШКЕ
     @Provides
     @Singleton
     fun provideAnswerEvaluator(): AnswerEvaluator = MockAiEvaluator()
@@ -33,9 +33,12 @@ object AppModule {
             context,
             AppDatabase::class.java,
             "assessment_database"
-        ).build()
+        ).fallbackToDestructiveMigration().build() // Добавлен fallbackToDestructiveMigration для простоты разработки (при смене версии БД данные удалятся)
     }
 
     @Provides
     fun provideDialogLogDao(db: AppDatabase): DialogLogDao = db.dialogLogDao()
+
+    @Provides
+    fun provideUserDao(db: AppDatabase): UserDao = db.userDao()
 }

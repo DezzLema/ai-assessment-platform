@@ -18,7 +18,6 @@ class SessionManager(private val context: Context) {
         val USER_NAME = stringPreferencesKey("user_name")
     }
 
-    // Сохраняем данные при входе
     suspend fun saveSession(email: String, name: String) {
         context.dataStore.edit { prefs ->
             prefs[IS_LOGGED_IN] = true
@@ -27,14 +26,12 @@ class SessionManager(private val context: Context) {
         }
     }
 
-    // Очищаем при выходе
     suspend fun clearSession() {
         context.dataStore.edit { prefs ->
-            prefs.clear()
+            prefs.clear() // Полностью очищаем все данные сессии
         }
     }
 
-    // Проверяем, вошел ли пользователь
     val isLoggedIn: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[IS_LOGGED_IN] ?: false
     }

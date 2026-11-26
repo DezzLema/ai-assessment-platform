@@ -1,5 +1,6 @@
 package ru.ritg.assessmentvt
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,16 +13,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.hilt.navigation.compose.hiltViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.ui.MainScreen
+import ru.ritg.assessmentvt.ui.admin.AdminPanelScreen
 import ru.ritg.assessmentvt.ui.auth.LoginScreen
 import ru.ritg.assessmentvt.ui.auth.RegisterScreen
 import ru.ritg.assessmentvt.ui.disciplines.DisciplineDetailScreen
 import ru.ritg.assessmentvt.ui.exam.ExamScreen
 import ru.ritg.assessmentvt.ui.theme.AssessmentAppVtTheme
+import ru.ritg.assessmentvt.ui.viewmodels.MainViewModel
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -33,9 +37,8 @@ class MainActivity : ComponentActivity() {
                     val navController = rememberNavController()
                     val context = LocalContext.current
                     val sessionManager = remember { SessionManager(context) }
-
-                    // Создаем корутинный скоуп для вызова suspend-функций из UI
                     val coroutineScope = rememberCoroutineScope()
+                    val mainViewModel: MainViewModel = hiltViewModel()
 
                     var startDestination by remember { mutableStateOf<String?>(null) }
 
@@ -44,53 +47,85 @@ class MainActivity : ComponentActivity() {
                         startDestination = if (isLoggedIn) "main" else "login"
                     }
 
-                    if (startDestination == null) {
-                        return@Surface
-                    }
+                    if (startDestination == null) return@Surface
 
-                    val start = startDestination!!
+                    NavHost(navController = navController, startDestination = startDestination!!) {
 
-                    NavHost(navController = navController, startDestination = start) {
                         composable("login") {
                             LoginScreen(
                                 onNavigateToRegister = { navController.navigate("register") },
-                                onLoginClick = { email, _ ->
-                                    // Вызываем suspend-функцию внутри корутины
+                                onLoginClick = { email, pass ->
+                                    mainViewModel.login(email, pass)
+                                }
+                            )
+
+                            val loginState by mainViewModel.loginState.collectAsState()
+                            LaunchedEffect(loginState) {
+                                if (loginState is ru.ritg.assessmentvt.ui.viewmodels.UiState.Success) {
                                     coroutineScope.launch {
-                                        sessionManager.saveSession(email, "Иванов Иван")
+                                        sessionManager.saveSession(email = "", name = "")
+                                    }
+                                    val user = mainViewModel.currentUser.value
+                                    if (user?.role == "ADMIN" || user?.role == "TEACHER") {
+                                        navController.navigate("admin_panel") {
+                                            popUpTo("login") { inclusive = true }
+                                        }
+                                    } else {
                                         navController.navigate("main") {
                                             popUpTo("login") { inclusive = true }
                                         }
                                     }
                                 }
-                            )
+                            }
                         }
+
                         composable("register") {
                             RegisterScreen(
                                 onNavigateToLogin = { navController.popBackStack() },
-                                onRegisterClick = { name, _, email, _ ->
-                                    coroutineScope.launch {
-                                        sessionManager.saveSession(email, name)
-                                        navController.navigate("main") {
-                                            popUpTo("login") { inclusive = true }
-                                        }
-                                    }
+                                onRegisterClick = { name, dir, email, pass ->
+                                    mainViewModel.register(name, dir, email, pass)
                                 }
                             )
+                            val regState by mainViewModel.registerState.collectAsState()
+                            LaunchedEffect(regState) {
+                                if (regState is ru.ritg.assessmentvt.ui.viewmodels.UiState.Success) {
+                                    navController.navigate("main") {
+                                        popUpTo("login") { inclusive = true }
+                                    }
+                                }
+                            }
                         }
+
                         composable("main") {
                             MainScreen(
                                 onDisciplineClick = { id -> navController.navigate("discipline_detail/$id") },
                                 onLogout = {
                                     coroutineScope.launch {
                                         sessionManager.clearSession()
-                                        navController.navigate("login") {
-                                            popUpTo("main") { inclusive = true }
-                                        }
+                                        // ПРИНУДИТЕЛЬНО ПЕРЕЗАПУСКАЕМ АКТИВИТИ
+                                        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                                        intent?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                        context.startActivity(intent)
+                                        (context as? android.app.Activity)?.finish()
                                     }
                                 }
                             )
                         }
+
+                        composable("admin_panel") {
+                            AdminPanelScreen(
+                                onLogout = {
+                                    coroutineScope.launch {
+                                        sessionManager.clearSession()
+                                        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                                        intent?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                        context.startActivity(intent)
+                                        (context as? android.app.Activity)?.finish()
+                                    }
+                                }
+                            )
+                        }
+
                         composable("discipline_detail/{id}") { backStackEntry ->
                             val id = backStackEntry.arguments?.getString("id") ?: ""
                             DisciplineDetailScreen(
@@ -99,6 +134,7 @@ class MainActivity : ComponentActivity() {
                                 onBackClick = { navController.popBackStack() }
                             )
                         }
+
                         composable("exam/{id}") { backStackEntry ->
                             val id = backStackEntry.arguments?.getString("id") ?: ""
                             ExamScreen(

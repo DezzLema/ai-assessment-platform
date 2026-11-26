@@ -6,8 +6,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.local.UserDao
+import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.data.model.Discipline
-import ru.ritg.assessmentvt.data.model.Question
 import ru.ritg.assessmentvt.data.model.User
 import ru.ritg.assessmentvt.data.repository.MockRepository
 import javax.inject.Inject
@@ -20,27 +21,53 @@ sealed interface UiState<out T> {
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
-    private val repository: MockRepository
+    private val repository: MockRepository,
+    private val userDao: UserDao // Внедряем DAO пользователей
 ) : ViewModel() {
 
-    private val _authState = MutableStateFlow<UiState<User>>(UiState.Loading)
-    val authState: StateFlow<UiState<User>> = _authState
+    private val _currentUser = MutableStateFlow<UserEntity?>(null)
+    val currentUser: StateFlow<UserEntity?> = _currentUser
+
+    private val _loginState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
+    val loginState: StateFlow<UiState<Unit>> = _loginState
+
+    private val _registerState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
+    val registerState: StateFlow<UiState<Unit>> = _registerState
 
     private val _disciplinesState = MutableStateFlow<UiState<List<Discipline>>>(UiState.Loading)
     val disciplinesState: StateFlow<UiState<List<Discipline>>> = _disciplinesState
 
-    private val _questionsState = MutableStateFlow<UiState<List<Question>>>(UiState.Loading)
-    val questionsState: StateFlow<UiState<List<Question>>> = _questionsState
-
     fun login(email: String, pass: String) {
         viewModelScope.launch {
-            _authState.value = UiState.Loading
-            val result = repository.login(email, pass)
-            if (result.isSuccess) {
-                _authState.value = UiState.Success(result.getOrThrow())
+            _loginState.value = UiState.Loading
+            val user = userDao.login(email, pass)
+            if (user != null) {
+                _currentUser.value = user
+                _loginState.value = UiState.Success(Unit)
             } else {
-                _authState.value = UiState.Error(result.exceptionOrNull()?.message ?: "Ошибка")
+                _loginState.value = UiState.Error("Неверный логин или пароль")
             }
+        }
+    }
+
+    fun register(fullName: String, direction: String, email: String, pass: String, role: String = "STUDENT") {
+        viewModelScope.launch {
+            _registerState.value = UiState.Loading
+            val existingUser = userDao.getUserByEmail(email)
+            if (existingUser != null) {
+                _registerState.value = UiState.Error("Пользователь с такой почтой уже существует")
+                return@launch
+            }
+
+            val newUser = UserEntity(
+                fullName = fullName,
+                direction = direction,
+                email = email,
+                password = pass,
+                role = role
+            )
+            userDao.insertUser(newUser)
+            _registerState.value = UiState.Success(Unit)
         }
     }
 
@@ -52,18 +79,6 @@ class MainViewModel @Inject constructor(
                 _disciplinesState.value = UiState.Success(data)
             } catch (e: Exception) {
                 _disciplinesState.value = UiState.Error(e.message ?: "Ошибка загрузки")
-            }
-        }
-    }
-
-    fun loadQuestions(disciplineId: String) {
-        viewModelScope.launch {
-            _questionsState.value = UiState.Loading
-            try {
-                val data = repository.getQuestions(disciplineId)
-                _questionsState.value = UiState.Success(data)
-            } catch (e: Exception) {
-                _questionsState.value = UiState.Error(e.message ?: "Ошибка загрузки")
             }
         }
     }
