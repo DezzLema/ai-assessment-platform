@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentvt.ui.theme.*
 import ru.ritg.assessmentvt.ui.viewmodels.ExamViewModel
+import ru.ritg.assessmentvt.utils.VoiceManager
 
 @Composable
 fun ExamScreen(
@@ -45,23 +46,54 @@ fun ExamScreen(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { isGranted ->
             if (isGranted) {
-                // Тут будет запуск распознавания речи
-                println("Микрофон разрешен")
+                // Если разрешили, запускаем слушание
+                // Здесь нам нужен доступ к voiceManager, поэтому мы вызовем его позже внутри UI
             }
         }
     )
 
+    // Инициализация VoiceManager
+    val voiceManager = remember {
+        VoiceManager(
+            context = context,
+            onSpeechResult = { recognizedText ->
+                // Когда речь распознана, добавляем текст к текущему ответу
+                val currentQ = state.questions.getOrNull(state.currentQuestionIndex)
+                if (currentQ != null) {
+                    val currentAns = state.answers[currentQ.id] ?: ""
+                    viewModel.updateAnswer("$currentAns $recognizedText".trim())
+                }
+            },
+            onSpeechError = { error ->
+                println("Voice Error: $error")
+            }
+        )
+    }
+
+    // Уничтожаем менеджер при закрытии экрана
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceManager.destroy()
+        }
+    }
+
     if (state.isFinished) {
         // Экран результатов
         Column(
-            modifier = Modifier.fillMaxSize().background(BackgroundGray).padding(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BackgroundGray)
+                .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Text("Тест завершен!", fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Text("Ваш результат: ${state.score}%", fontSize = 20.sp, color = PrimaryBlue)
             Spacer(modifier = Modifier.height(24.dp))
-            Button(onClick = onFinish) {
+            Button(
+                onClick = onFinish,
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+            ) {
                 Text("Вернуться к дисциплинам")
             }
         }
@@ -126,9 +158,11 @@ fun ExamScreen(
                         imageVector = Icons.Default.VolumeUp,
                         contentDescription = "Озвучить",
                         tint = PrimaryBlue,
-                        modifier = Modifier.clickable {
-                            // TODO: Вызов TTS
-                        }
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .clickable {
+                                currentQuestion?.let { voiceManager.speak(it.text) }
+                            }
                     )
                 }
 
@@ -158,7 +192,7 @@ fun ExamScreen(
                     OutlinedButton(
                         onClick = {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                // TODO: Запуск SpeechRecognizer
+                                voiceManager.startListening()
                             } else {
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
