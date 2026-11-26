@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
@@ -16,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -46,8 +48,7 @@ fun ExamScreen(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { isGranted ->
             if (isGranted) {
-                // Если разрешили, запускаем слушание
-                // Здесь нам нужен доступ к voiceManager, поэтому мы вызовем его позже внутри UI
+                // Если разрешили, пользователь должен нажать кнопку еще раз (для простоты)
             }
         }
     )
@@ -57,7 +58,6 @@ fun ExamScreen(
         VoiceManager(
             context = context,
             onSpeechResult = { recognizedText ->
-                // Когда речь распознана, добавляем текст к текущему ответу
                 val currentQ = state.questions.getOrNull(state.currentQuestionIndex)
                 if (currentQ != null) {
                     val currentAns = state.answers[currentQ.id] ?: ""
@@ -77,29 +77,59 @@ fun ExamScreen(
         }
     }
 
+    // --- ЭКРАН РЕЗУЛЬТАТОВ ---
     if (state.isFinished) {
-        // Экран результатов
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(BackgroundGray)
-                .padding(16.dp),
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text("Тест завершен!", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("Ваш результат: ${state.score}%", fontSize = 20.sp, color = PrimaryBlue)
+            Text("Тест завершен!", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+
             Spacer(modifier = Modifier.height(24.dp))
+
+            // Круг с процентом
+            Box(
+                modifier = Modifier
+                    .size(150.dp)
+                    .clip(CircleShape)
+                    .background(PrimaryBlue),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${state.score}%", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Результат", fontSize = 14.sp, color = Color.White.copy(alpha = 0.8f))
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = "Вы ответили на ${state.answers.size} из ${state.questions.size} вопросов",
+                fontSize = 16.sp,
+                color = TextSecondary
+            )
+
+            Spacer(modifier = Modifier.height(48.dp))
+
             Button(
                 onClick = onFinish,
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Вернуться к дисциплинам")
+                Text("Вернуться к дисциплинам", fontSize = 16.sp)
             }
         }
         return
     }
 
+    // --- ОСНОВНОЙ ЭКРАН ЭКЗАМЕНА ---
     val currentQuestion = state.questions.getOrNull(state.currentQuestionIndex)
     val currentAnswer = currentQuestion?.let { state.answers[it.id] } ?: ""
 
@@ -117,7 +147,7 @@ fun ExamScreen(
         ) {
             Text("Закрыть", color = PrimaryBlue, modifier = Modifier.clickable { onFinish() })
             Text("Тестирование программ...", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            // Таймер
+
             val minutes = state.timeLeftSeconds / 60
             val seconds = state.timeLeftSeconds % 60
             Surface(
@@ -147,7 +177,6 @@ fun ExamScreen(
                 Text("Пока нет ответа", fontSize = 12.sp, color = TextSecondary)
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Текст вопроса и кнопка озвучки
                 Row(verticalAlignment = Alignment.Top) {
                     Text(
                         text = currentQuestion?.text ?: "Загрузка...",
@@ -160,9 +189,7 @@ fun ExamScreen(
                         tint = PrimaryBlue,
                         modifier = Modifier
                             .padding(start = 8.dp)
-                            .clickable {
-                                currentQuestion?.let { voiceManager.speak(it.text) }
-                            }
+                            .clickable { currentQuestion?.let { voiceManager.speak(it.text) } }
                     )
                 }
 
@@ -188,7 +215,6 @@ fun ExamScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Кнопка голосового ввода
                     OutlinedButton(
                         onClick = {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -237,7 +263,7 @@ fun ExamScreen(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // Навигация по вопросам (1, 2, 3, 4)
+        // Навигация по вопросам
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = SurfaceWhite),

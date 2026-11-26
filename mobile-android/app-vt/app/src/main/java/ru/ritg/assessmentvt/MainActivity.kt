@@ -13,7 +13,7 @@ import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
 import ru.ritg.assessmentvt.ui.MainScreen
 import ru.ritg.assessmentvt.ui.auth.LoginScreen
-import ru.ritg.assessmentvt.ui.auth.RegisterScreen // Импортируем новый экран
+import ru.ritg.assessmentvt.ui.auth.RegisterScreen
 import ru.ritg.assessmentvt.ui.disciplines.DisciplineDetailScreen
 import ru.ritg.assessmentvt.ui.exam.ExamScreen
 import ru.ritg.assessmentvt.ui.theme.AssessmentAppVtTheme
@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
                     NavHost(navController = navController, startDestination = "login") {
 
+                        // 1. Экран входа
                         composable("login") {
                             LoginScreen(
                                 onNavigateToRegister = { navController.navigate("register") },
@@ -40,11 +41,11 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        // 2. Экран регистрации
                         composable("register") {
                             RegisterScreen(
                                 onNavigateToLogin = { navController.popBackStack() },
                                 onRegisterClick = { _, _, _, _ ->
-                                    // После успешной регистрации переходим на главный экран
                                     navController.navigate("main") {
                                         popUpTo("login") { inclusive = true }
                                     }
@@ -52,14 +53,21 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        // 3. Главный экран (с нижней навигацией)
                         composable("main") {
                             MainScreen(
                                 onDisciplineClick = { id ->
                                     navController.navigate("discipline_detail/$id")
+                                },
+                                onLogout = {
+                                    navController.navigate("login") {
+                                        popUpTo("main") { inclusive = true }
+                                    }
                                 }
                             )
                         }
 
+                        // 4. Экран деталей дисциплины
                         composable("discipline_detail/{id}") { backStackEntry ->
                             val id = backStackEntry.arguments?.getString("id") ?: ""
                             DisciplineDetailScreen(
@@ -69,6 +77,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        // 5. Экран экзамена
                         composable("exam/{id}") { backStackEntry ->
                             val id = backStackEntry.arguments?.getString("id") ?: ""
                             ExamScreen(

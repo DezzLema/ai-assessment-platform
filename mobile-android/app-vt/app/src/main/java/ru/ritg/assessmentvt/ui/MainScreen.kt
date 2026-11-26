@@ -7,8 +7,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -16,6 +16,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ru.ritg.assessmentvt.ui.disciplines.DisciplinesScreen
+import ru.ritg.assessmentvt.ui.profile.ProfileScreen // Импорт экрана профиля
 import ru.ritg.assessmentvt.ui.theme.PrimaryBlue
 import ru.ritg.assessmentvt.ui.theme.TextSecondary
 
@@ -27,7 +28,8 @@ data class BottomNavItem(
 
 @Composable
 fun MainScreen(
-    onDisciplineClick: (String) -> Unit
+    onDisciplineClick: (String) -> Unit,
+    onLogout: () -> Unit // <-- Добавлен коллбэк для выхода
 ) {
     val navController = rememberNavController()
     val items = listOf(
@@ -37,7 +39,7 @@ fun MainScreen(
 
     Scaffold(
         bottomBar = {
-            NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White) {
+            NavigationBar(containerColor = Color.White) {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = navBackStackEntry?.destination
 
@@ -60,7 +62,7 @@ fun MainScreen(
                             selectedTextColor = PrimaryBlue,
                             unselectedIconColor = TextSecondary,
                             unselectedTextColor = TextSecondary,
-                            indicatorColor = androidx.compose.ui.graphics.Color.Transparent
+                            indicatorColor = Color.Transparent
                         )
                     )
                 }
@@ -76,8 +78,9 @@ fun MainScreen(
                 DisciplinesScreen(onDisciplineClick = onDisciplineClick)
             }
             composable("profile") {
-                // Заглушка для профиля (сделаем позже)
-                Text("Экран профиля в разработке", modifier = Modifier.padding(16.dp))
+                ProfileScreen(
+                    onLogoutClick = onLogout // Передаем вызов выхода наверх
+                )
             }
         }
     }
