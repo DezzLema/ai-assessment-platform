@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -39,6 +42,19 @@ fun ExamScreen(
     val isEvaluating by viewModel.isEvaluating.collectAsState()
 
     val context = LocalContext.current
+    val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+
+    // --- ЦВЕТА ---
+    val backgroundColor = if (isDarkTheme) MaterialTheme.colorScheme.background else Color(0xFFF5F5F5)
+    val cardBackgroundColor = if (isDarkTheme) MaterialTheme.colorScheme.surfaceVariant else Color(0xFFF0F4F8)
+    val textColor = if (isDarkTheme) MaterialTheme.colorScheme.onSurface else Color.Black
+    val textSecondaryColor = if (isDarkTheme) MaterialTheme.colorScheme.onSurfaceVariant else Color.Gray
+    val borderColor = if (isDarkTheme) MaterialTheme.colorScheme.outline else Color(0xFFE0E0E0)
+
+    // Синие акценты
+    val primaryBlue = if (isDarkTheme) Color(0xFF1E88E5) else Color(0xFF1565C0)
+    val timerBgColor = if (isDarkTheme) Color(0xFF1E88E5).copy(alpha = 0.2f) else Color(0xFFE3F2FD)
+    val timerTextColor = if (isDarkTheme) Color(0xFF90CAF9) else Color(0xFF1565C0)
 
     LaunchedEffect(Unit) {
         viewModel.loadExam(disciplineId)
@@ -68,42 +84,33 @@ fun ExamScreen(
     }
 
     if (state.isFinished) {
+        // Экран результатов
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(24.dp),
+            modifier = Modifier.fillMaxSize().background(backgroundColor).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text("Тест завершен!", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+            Text("Тест завершен!", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = textColor)
             Spacer(modifier = Modifier.height(24.dp))
             Box(
-                modifier = Modifier
-                    .size(150.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.size(150.dp).clip(CircleShape).background(primaryBlue),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${state.score}%", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-                    Text("Результат", fontSize = 14.sp, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f))
+                    Text("${state.score}%", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Результат", fontSize = 14.sp, color = Color.White.copy(alpha = 0.8f))
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                text = "Вы ответили на ${state.answers.size} из ${state.questions.size} вопросов",
-                fontSize = 16.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("Вы ответили на ${state.answers.size} из ${state.questions.size} вопросов", fontSize = 16.sp, color = textSecondaryColor)
             Spacer(modifier = Modifier.height(48.dp))
             Button(
                 onClick = onFinish,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                colors = ButtonDefaults.buttonColors(containerColor = primaryBlue),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Вернуться к дисциплинам", fontSize = 16.sp, color = MaterialTheme.colorScheme.onPrimary)
+                Text("Вернуться к дисциплинам", fontSize = 16.sp, color = Color.White)
             }
         }
         return
@@ -115,76 +122,109 @@ fun ExamScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(backgroundColor)
             .padding(16.dp)
     ) {
+        // --- ШАПКА ---
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Закрыть", color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { onFinish() })
-            Text("Тестирование программ...", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onBackground)
+            Text("Тестирование программ...", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = textColor)
 
             val minutes = state.timeLeftSeconds / 60
             val seconds = state.timeLeftSeconds % 60
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(16.dp)) {
+            // Таймер
+            Surface(
+                color = timerBgColor,
+                shape = RoundedCornerShape(16.dp)
+            ) {
                 Text(
                     text = String.format("%02d:%02d", minutes, seconds),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    fontWeight = FontWeight.Bold
+                    color = timerTextColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
+        // --- ВЕРХНЯЯ КАРТОЧКА ---
         Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(12.dp),
-            elevation = CardDefaults.cardElevation(2.dp)
+            colors = CardDefaults.cardColors(containerColor = cardBackgroundColor),
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, borderColor)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("Вопрос ${state.currentQuestionIndex + 1}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text("Пока нет ответа", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Вопрос ${state.currentQuestionIndex + 1}", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = textColor)
+                }
+                Text("Пока нет ответа", fontSize = 12.sp, color = textSecondaryColor)
+                Text("Балл: 1,00", fontSize = 12.sp, color = textSecondaryColor)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Flag, contentDescription = null, tint = primaryBlue, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Отметить вопрос", color = primaryBlue, fontSize = 14.sp)
+                }
+            }
+        }
 
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // --- НИЖНЯЯ КАРТОЧКА ---
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = cardBackgroundColor),
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(2.dp, primaryBlue)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Text(
                         text = currentQuestion?.text ?: "Загрузка...",
                         modifier = Modifier.weight(1f),
                         fontSize = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = textColor
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = "Озвучить",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 8.dp).clickable { currentQuestion?.let { voiceManager.speak(it.text) } }
+                        tint = primaryBlue,
+                        modifier = Modifier.padding(start = 8.dp).size(24.dp).clickable { currentQuestion?.let { voiceManager.speak(it.text) } }
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("Введите ваш ответ (текстом или голосом):", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Введите ваш ответ (текстом или голосом):", fontSize = 12.sp, color = textSecondaryColor)
 
                 OutlinedTextField(
                     value = currentAnswer,
                     onValueChange = { viewModel.updateAnswer(it) },
                     modifier = Modifier.fillMaxWidth().height(120.dp),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(4.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        focusedBorderColor = borderColor,
+                        unfocusedBorderColor = borderColor,
+                        focusedContainerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else Color.White,
+                        unfocusedContainerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else Color.White,
+                        focusedTextColor = textColor,
+                        unfocusedTextColor = textColor
                     )
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
+                // Кнопки Голосовой ввод и Проверить ответ
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -194,104 +234,126 @@ fun ExamScreen(
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         },
-                        shape = RoundedCornerShape(8.dp)
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, primaryBlue),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryBlue),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                     ) {
-                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Голосовой ввод", fontSize = 12.sp)
+                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text("Голосовой ввод", fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center)
                     }
 
                     OutlinedButton(
                         onClick = { viewModel.checkCurrentAnswer() },
-                        shape = RoundedCornerShape(8.dp),
-                        enabled = !isEvaluating && currentAnswer.isNotBlank()
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, primaryBlue),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryBlue),
+                        enabled = !isEvaluating && currentAnswer.isNotBlank(),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                     ) {
                         if (isEvaluating) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(8.dp))
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = primaryBlue, strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
-                        Text(if (isEvaluating) "Проверка..." else "Проверить ответ", fontSize = 12.sp)
+                        Text(if (isEvaluating) "Проверка..." else "Проверить ответ", fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
 
                 evaluation?.let { result ->
                     Spacer(modifier = Modifier.height(12.dp))
                     val isCorrect = result.score > 0
-                    val color = if (isCorrect) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
-
+                    val evalColor = if (isCorrect) Color(0xFF4CAF50) else Color.Red
                     Surface(
-                        color = color.copy(alpha = 0.1f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, color)
+                        color = if (isDarkTheme) MaterialTheme.colorScheme.surface else Color.White,
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, evalColor)
                     ) {
                         Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
-                            Text(
-                                text = "Результат ИИ: ${result.score}/${result.maxScore}",
-                                color = color,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(text = result.feedback, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                            Text("Результат ИИ: ${result.score}/${result.maxScore}", color = evalColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(result.feedback, color = textColor, fontSize = 12.sp)
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Кнопки навигации
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { viewModel.skipQuestion() },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("Пропустить", color = primaryBlue, fontSize = 14.sp)
+                    }
+
+                    Button(
+                        onClick = { viewModel.nextQuestion() },
+                        colors = ButtonDefaults.buttonColors(containerColor = primaryBlue),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text(
+                            "Следующая страница",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = { viewModel.skipQuestion() }) {
-                Text("Пропустить", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(
-                onClick = { viewModel.nextQuestion() },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.width(180.dp)
-            ) {
-                Text("Следующая страница", color = MaterialTheme.colorScheme.onPrimary)
-            }
-        }
-
         Spacer(modifier = Modifier.weight(1f))
 
+        // --- НАВИГАЦИЯ ПО ТЕСТУ ---
         Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(12.dp),
-            elevation = CardDefaults.cardElevation(2.dp)
+            colors = CardDefaults.cardColors(containerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else Color.White),
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, borderColor)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("Навигация по тесту", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(Color(0xFF00BCD4), RoundedCornerShape(2.dp))
+                )
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                Text("Навигация по тесту", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textColor)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     state.questions.forEachIndexed { index, _ ->
                         val isSelected = index == state.currentQuestionIndex
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(56.dp)
                                 .border(
                                     width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    color = if (isSelected) primaryBlue else borderColor,
                                     shape = RoundedCornerShape(8.dp)
                                 )
-                                .background(
-                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                    shape = RoundedCornerShape(8.dp)
-                                )
+                                .background(if (isDarkTheme) MaterialTheme.colorScheme.surfaceVariant else Color.White, RoundedCornerShape(8.dp))
                                 .clickable { viewModel.goToQuestion(index) },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "${index + 1}",
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                color = textColor,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 18.sp
                             )
                         }
                     }
@@ -299,9 +361,10 @@ fun ExamScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 TextButton(
                     onClick = { viewModel.finishExam() },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text("Закончить попытку...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Закончить попытку...", color = primaryBlue, fontSize = 14.sp)
                 }
             }
         }
