@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentvt.data.model.Discipline
-import ru.ritg.assessmentvt.ui.theme.*
 import ru.ritg.assessmentvt.ui.viewmodels.MainViewModel
 import ru.ritg.assessmentvt.ui.viewmodels.UiState
 
@@ -37,25 +36,25 @@ fun DisciplinesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(BackgroundGray)
+            .background(MaterialTheme.colorScheme.background)
             .padding(16.dp)
     ) {
         Text(
             text = "Дисциплины",
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
-            color = TextPrimary,
+            color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(bottom = 16.dp)
         )
 
         when (val state = disciplinesState) {
             is UiState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PrimaryBlue)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
             is UiState.Error -> {
-                Text(text = "Ошибка: ${state.message}", color = Color.Red)
+                Text(text = "Ошибка: ${state.message}", color = MaterialTheme.colorScheme.error)
             }
             is UiState.Success -> {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -75,13 +74,23 @@ fun DisciplineCard(discipline: Discipline, onClick: () -> Unit) {
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = discipline.title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = discipline.title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Spacer(modifier = Modifier.height(8.dp))
-            Text(text = discipline.description, fontSize = 12.sp, color = TextSecondary, maxLines = 2)
+            Text(
+                text = discipline.description,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
             Row(
@@ -90,11 +99,23 @@ fun DisciplineCard(discipline: Discipline, onClick: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (discipline.bestScore != null) {
-                    Text(text = "✅ Выполнено (${discipline.bestScore}%)", color = GreenSuccess, fontSize = 12.sp)
+                    Text(
+                        text = "✅ Выполнено (${discipline.bestScore}%)",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp
+                    )
                 } else {
-                    Text(text = "Доступно к прохождению", color = TextSecondary, fontSize = 12.sp)
+                    Text(
+                        text = "Доступно к прохождению",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
                 }
-                Text(text = "до ${discipline.deadline}", color = TextSecondary, fontSize = 12.sp)
+                Text(
+                    text = "до ${discipline.deadline}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
             }
         }
     }

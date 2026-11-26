@@ -17,14 +17,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.ritg.assessmentvt.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DisciplineDetailScreen(
     disciplineTitle: String,
     onStartTest: () -> Unit,
-    onBackClick: () -> Unit = {} // Добавил коллбэк для кнопки назад
+    onBackClick: () -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -35,22 +34,21 @@ fun DisciplineDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Назад",
-                            tint = PrimaryBlue
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = BackgroundGray,
-                    titleContentColor = TextPrimary
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
                 )
             )
         },
         bottomBar = {
-            // Кнопка "Начать тестирование" закреплена внизу
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(BackgroundGray)
+                    .background(MaterialTheme.colorScheme.background)
                     .padding(16.dp)
             ) {
                 Button(
@@ -58,20 +56,26 @@ fun DisciplineDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.PlayArrow,
                         contentDescription = null,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(24.dp),
+                        tint = MaterialTheme.colorScheme.onPrimary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Начать тестирование", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Начать тестирование",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
                 }
             }
         },
-        containerColor = BackgroundGray
+        containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         Column(
             modifier = Modifier
@@ -79,10 +83,9 @@ fun DisciplineDetailScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp)
         ) {
-            // Карточка с информацией о тесте
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(12.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
@@ -91,20 +94,19 @@ fun DisciplineDetailScreen(
                         text = disciplineTitle,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextPrimary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Зачет по дисциплине: виды тестирования, тест-дизайн, модульное и интеграционное тестирование.",
                         fontSize = 14.sp,
-                        color = TextSecondary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    Divider(color = BorderGray)
+                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Блок с параметрами (Лимит, Вопросы, Балл)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -115,30 +117,28 @@ fun DisciplineDetailScreen(
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
-                    Divider(color = BorderGray)
+                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
                         text = "Срок сдачи до: 28 November 2026 at 18:24",
                         fontSize = 12.sp,
-                        color = TextSecondary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Заголовок для материалов
             Text(
                 text = "Материалы для подготовки",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextPrimary
+                color = MaterialTheme.colorScheme.onBackground
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Список материалов (пока статический, как в макете)
             MaterialItem(
                 icon = Icons.Default.Download,
                 title = "Конспект лекций (Модуль 1-3)",
@@ -157,9 +157,9 @@ fun DisciplineDetailScreen(
 @Composable
 fun InfoItem(title: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = title, fontSize = 12.sp, color = TextSecondary)
+        Text(text = title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(modifier = Modifier.height(4.dp))
-        Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -168,8 +168,8 @@ fun MaterialItem(icon: ImageVector, title: String, subtitle: String) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { /* TODO: Скачивание файла */ },
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+            .clickable { /* TODO */ },
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
@@ -179,17 +179,16 @@ fun MaterialItem(icon: ImageVector, title: String, subtitle: String) {
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Иконка скачивания в синем квадрате
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .background(PrimaryBlue, RoundedCornerShape(8.dp)),
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -197,14 +196,14 @@ fun MaterialItem(icon: ImageVector, title: String, subtitle: String) {
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                Text(text = subtitle, fontSize = 12.sp, color = TextSecondary)
+                Text(text = title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Text(text = subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack, // В макете там стрелочка вправо, можно заменить на Icons.Default.ChevronRight
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Открыть",
-                tint = TextSecondary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
         }
