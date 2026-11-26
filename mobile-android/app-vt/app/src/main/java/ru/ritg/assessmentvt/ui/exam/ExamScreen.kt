@@ -9,6 +9,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +58,14 @@ fun ExamScreen(
     val primaryBlue = if (isDarkTheme) Color(0xFF1E88E5) else Color(0xFF1565C0)
     val timerBgColor = if (isDarkTheme) Color(0xFF1E88E5).copy(alpha = 0.2f) else Color(0xFFE3F2FD)
     val timerTextColor = if (isDarkTheme) Color(0xFF90CAF9) else Color(0xFF1565C0)
+
+    // Для автоскролла навигации к текущему вопросу
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.currentQuestionIndex) {
+        if (state.questions.isNotEmpty()) {
+            listState.animateScrollToItem(state.currentQuestionIndex)
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.loadExam(disciplineId)
@@ -315,7 +326,7 @@ fun ExamScreen(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // --- НАВИГАЦИЯ ПО ТЕСТУ ---
+        // --- НАВИГАЦИЯ ПО ТЕСТУ (СЛАЙДЕР) ---
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else Color.White),
@@ -334,8 +345,14 @@ fun ExamScreen(
                 Text("Навигация по тесту", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textColor)
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    state.questions.forEachIndexed { index, _ ->
+                // ИСПОЛЬЗУЕМ LazyRow ВМЕСТО Row
+                LazyRow(
+                    state = listState,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(end = 16.dp), // Отступ справа, чтобы последний элемент не прилипал
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    itemsIndexed(state.questions) { index, _ ->
                         val isSelected = index == state.currentQuestionIndex
                         Box(
                             modifier = Modifier
@@ -358,6 +375,7 @@ fun ExamScreen(
                         }
                     }
                 }
+
                 Spacer(modifier = Modifier.height(12.dp))
                 TextButton(
                     onClick = { viewModel.finishExam() },
