@@ -12,6 +12,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
 import ru.ritg.assessmentvt.ui.auth.LoginScreen
+import ru.ritg.assessmentvt.ui.disciplines.DisciplinesScreen
 import ru.ritg.assessmentvt.ui.theme.AssessmentAppVtTheme
 
 @AndroidEntryPoint
@@ -20,23 +21,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             AssessmentAppVtTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val navController = rememberNavController()
                     NavHost(navController = navController, startDestination = "login") {
                         composable("login") {
                             LoginScreen(
-                                onNavigateToRegister = { navController.navigate("register") },
+                                onNavigateToRegister = { /* Пока заглушка */ },
                                 onLoginClick = { email, pass ->
-                                    // Тут пока пусто, потом добавим логику API
+                                    // Временная заглушка: сразу переходим на дисциплины
+                                    // Позже здесь будет вызов viewModel.login()
+                                    navController.navigate("disciplines")
                                 }
                             )
                         }
-                        composable("register") {
-                            // Заглушка для экрана регистрации
-                            // RegisterScreen()
+                        composable("disciplines") {
+                            DisciplinesScreen(
+                                onDisciplineClick = { id ->
+                                    // Пока просто выводим в лог, потом сделаем переход на детали
+                                    println("Clicked discipline: $id")
+                                }
+                            )
                         }
                     }
                 }
