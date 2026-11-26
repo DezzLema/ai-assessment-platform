@@ -13,17 +13,28 @@ import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.local.DialogLog
 import ru.ritg.assessmentvt.data.local.DialogLogDao
 import ru.ritg.assessmentvt.data.model.ExamState
+import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
+import ru.ritg.assessmentvt.data.repository.EvaluationResult
 import ru.ritg.assessmentvt.data.repository.MockRepository
 import javax.inject.Inject
 
 @HiltViewModel
 class ExamViewModel @Inject constructor(
     private val repository: MockRepository,
-    private val logDao: DialogLogDao // Внедряем DAO
+    private val logDao: DialogLogDao,
+    private val evaluator: AnswerEvaluator // <-- Внедряем наш интерфейс ИИ
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ExamState())
     val state: StateFlow<ExamState> = _state.asStateFlow()
+
+    // Состояние для результата проверки ответа ИИ
+    private val _evaluationState = MutableStateFlow<EvaluationResult?>(null)
+    val evaluationState: StateFlow<EvaluationResult?> = _evaluationState
+
+    // Состояние загрузки (крутилка, пока ИИ думает)
+    private val _isEvaluating = MutableStateFlow(false)
+    val isEvaluating: StateFlow<Boolean> = _isEvaluating.asStateFlow()
 
     private var timerJob: Job? = null
     private var currentDisciplineId: String = ""
@@ -55,12 +66,33 @@ class ExamViewModel @Inject constructor(
         _state.update {
             it.copy(answers = it.answers + (currentQuestion.id to text))
         }
+        // При вводе нового текста сбрасываем предыдущий результат проверки
+        _evaluationState.value = null
+    }
+
+    fun checkCurrentAnswer() {
+        val currentQuestion = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
+        val answer = _state.value.answers[currentQuestion.id] ?: ""
+
+        if (answer.isBlank()) return
+
+        viewModelScope.launch {
+            _isEvaluating.value = true
+            _evaluationState.value = null
+
+            // Вызов "ИИ" (пока заглушки)
+            val result = evaluator.evaluate(currentQuestion, answer)
+
+            _evaluationState.value = result
+            _isEvaluating.value = false
+        }
     }
 
     fun nextQuestion() {
         val currentIndex = _state.value.currentQuestionIndex
         if (currentIndex < _state.value.questions.size - 1) {
             _state.update { it.copy(currentQuestionIndex = currentIndex + 1) }
+            _evaluationState.value = null // Сбрасываем фидбек при переходе
         }
     }
 
@@ -70,12 +102,13 @@ class ExamViewModel @Inject constructor(
 
     fun goToQuestion(index: Int) {
         _state.update { it.copy(currentQuestionIndex = index) }
+        _evaluationState.value = null // Сбрасываем фидбек при переходе
     }
 
     fun finishExam() {
         timerJob?.cancel()
         viewModelScope.launch {
-            // СОХРАНЯЕМ ЛОГИ В БАЗУ ДАННЫХ
+            // Сохраняем логи в базу данных
             _state.value.questions.forEach { question ->
                 val answer = _state.value.answers[question.id] ?: "(Нет ответа)"
                 val log = DialogLog(
@@ -87,7 +120,7 @@ class ExamViewModel @Inject constructor(
                 logDao.insertLog(log)
             }
 
-            // Имитация оценки
+            // Имитация общей оценки за тест
             val fakeScore = 85
             _state.update { it.copy(isFinished = true, score = fakeScore) }
         }

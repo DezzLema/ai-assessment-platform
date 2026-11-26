@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,24 +36,24 @@ fun ExamScreen(
     viewModel: ExamViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
+    val evaluation by viewModel.evaluationState.collectAsState()
+    val isEvaluating by viewModel.isEvaluating.collectAsState()
+
     val context = LocalContext.current
 
-    // Запуск загрузки вопросов при открытии экрана
     LaunchedEffect(Unit) {
         viewModel.loadExam(disciplineId)
     }
 
-    // Обработка разрешения на микрофон
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { isGranted ->
             if (isGranted) {
-                // Если разрешили, пользователь должен нажать кнопку еще раз (для простоты)
+                // Разрешение получено, можно слушать (логику можно улучшить)
             }
         }
     )
 
-    // Инициализация VoiceManager
     val voiceManager = remember {
         VoiceManager(
             context = context,
@@ -64,20 +64,15 @@ fun ExamScreen(
                     viewModel.updateAnswer("$currentAns $recognizedText".trim())
                 }
             },
-            onSpeechError = { error ->
-                println("Voice Error: $error")
-            }
+            onSpeechError = { error -> println("Voice Error: $error") }
         )
     }
 
-    // Уничтожаем менеджер при закрытии экрана
     DisposableEffect(Unit) {
-        onDispose {
-            voiceManager.destroy()
-        }
+        onDispose { voiceManager.destroy() }
     }
 
-    // --- ЭКРАН РЕЗУЛЬТАТОВ ---
+    // ЭКРАН РЕЗУЛЬТАТОВ
     if (state.isFinished) {
         Column(
             modifier = Modifier
@@ -91,7 +86,6 @@ fun ExamScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Круг с процентом
             Box(
                 modifier = Modifier
                     .size(150.dp)
@@ -129,7 +123,7 @@ fun ExamScreen(
         return
     }
 
-    // --- ОСНОВНОЙ ЭКРАН ЭКЗАМЕНА ---
+    // ОСНОВНОЙ ЭКРАН ТЕСТА
     val currentQuestion = state.questions.getOrNull(state.currentQuestionIndex)
     val currentAnswer = currentQuestion?.let { state.answers[it.id] } ?: ""
 
@@ -150,10 +144,7 @@ fun ExamScreen(
 
             val minutes = state.timeLeftSeconds / 60
             val seconds = state.timeLeftSeconds % 60
-            Surface(
-                color = SecondaryLight,
-                shape = RoundedCornerShape(16.dp)
-            ) {
+            Surface(color = SecondaryLight, shape = RoundedCornerShape(16.dp)) {
                 Text(
                     text = String.format("%02d:%02d", minutes, seconds),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -184,7 +175,7 @@ fun ExamScreen(
                         fontSize = 16.sp
                     )
                     Icon(
-                        imageVector = Icons.Default.VolumeUp,
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = "Озвучить",
                         tint = PrimaryBlue,
                         modifier = Modifier
@@ -230,11 +221,49 @@ fun ExamScreen(
                         Text("Голосовой ввод", fontSize = 12.sp)
                     }
 
+                    // Кнопка "Проверить ответ" с индикатором загрузки
                     OutlinedButton(
-                        onClick = { /* TODO: Проверка ответа через ИИ */ },
-                        shape = RoundedCornerShape(8.dp)
+                        onClick = { viewModel.checkCurrentAnswer() },
+                        shape = RoundedCornerShape(8.dp),
+                        enabled = !isEvaluating && currentAnswer.isNotBlank()
                     ) {
-                        Text("Проверить ответ", fontSize = 12.sp)
+                        if (isEvaluating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = PrimaryBlue,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(if (isEvaluating) "Проверка..." else "Проверить ответ", fontSize = 12.sp)
+                    }
+                }
+
+                // БЛОК С ОТВЕТОМ ИИ (появляется после проверки)
+                evaluation?.let { result ->
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val isCorrect = result.score > 0
+                    val color = if (isCorrect) GreenSuccess else Color.Red
+
+                    Surface(
+                        color = color.copy(alpha = 0.1f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, color)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
+                            Text(
+                                text = "Результат ИИ: ${result.score}/${result.maxScore}",
+                                color = color,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = result.feedback,
+                                color = TextPrimary,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
             }

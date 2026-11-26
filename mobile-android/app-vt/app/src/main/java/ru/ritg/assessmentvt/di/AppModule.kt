@@ -9,6 +9,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import ru.ritg.assessmentvt.data.local.AppDatabase
 import ru.ritg.assessmentvt.data.local.DialogLogDao
+import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
+import ru.ritg.assessmentvt.data.repository.MockAiEvaluator // Импортируем нашу заглушку
 import ru.ritg.assessmentvt.data.repository.MockRepository
 import javax.inject.Singleton
 
@@ -18,6 +20,11 @@ object AppModule {
     @Provides
     @Singleton
     fun provideMockRepository(): MockRepository = MockRepository()
+
+    // ПРИВЯЗЫВАЕМ ИНТЕРФЕЙС К ЗАГЛУШКЕ
+    @Provides
+    @Singleton
+    fun provideAnswerEvaluator(): AnswerEvaluator = MockAiEvaluator()
 
     @Provides
     @Singleton
