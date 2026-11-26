@@ -7,9 +7,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import ru.ritg.assessmentvt.data.local.AppDatabase
-import ru.ritg.assessmentvt.data.local.DialogLogDao
-import ru.ritg.assessmentvt.data.local.UserDao
+import ru.ritg.assessmentvt.data.local.*
 import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
 import ru.ritg.assessmentvt.data.repository.MockAiEvaluator
 import ru.ritg.assessmentvt.data.repository.MockRepository
@@ -33,12 +31,13 @@ object AppModule {
             context,
             AppDatabase::class.java,
             "assessment_database"
-        ).fallbackToDestructiveMigration().build() // Добавлен fallbackToDestructiveMigration для простоты разработки (при смене версии БД данные удалятся)
+        ).fallbackToDestructiveMigration().build()
     }
 
     @Provides
     fun provideDialogLogDao(db: AppDatabase): DialogLogDao = db.dialogLogDao()
-
     @Provides
     fun provideUserDao(db: AppDatabase): UserDao = db.userDao()
+    @Provides
+    fun provideSubjectDao(db: AppDatabase): SubjectDao = db.subjectDao()
 }
