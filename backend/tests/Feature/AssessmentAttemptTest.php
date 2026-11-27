@@ -1,0 +1,239 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Subject;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class AssessmentAttemptTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_user_attempt_and_messages_are_related(): void
+    {
+        $user = User::factory()->create();
+
+        $subject = Subject::create([
+            'name' => 'Тестовый предмет',
+            'description' => 'Для проверки связей',
+            'is_active' => true,
+            'max_attempts' => null,
+        ]);
+
+        $attempt = $user->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'in_progress',
+            'started_at' => now(),
+        ]);
+
+        $attempt->messages()->create([
+            'role' => 'user',
+            'content' => 'Мой ответ',
+        ]);
+
+        $attempt->messages()->create([
+            'role' => 'assistant',
+            'content' => 'Ответ принят',
+        ]);
+
+        $this->assertSame($user->id, $attempt->fresh()->user->id);
+        $this->assertSame($subject->id, $attempt->fresh()->subject->id);
+        $this->assertCount(2, $attempt->messages);
+        $this->assertSame(
+            'Мой ответ',
+            $attempt->messages()->where('role', 'user')->firstOrFail()->content
+        );
+    }
+
+    public function test_authenticated_user_sees_only_active_subjects(): void
+    {
+        $user = User::factory()->create();
+
+        Subject::create([
+            'name' => 'Активный предмет',
+            'is_active' => true,
+        ]);
+
+        Subject::create([
+            'name' => 'Неактивный предмет',
+            'is_active' => false,
+        ]);
+
+        $this->actingAs($user)
+            ->getJson('/api/subjects')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'Активный предмет');
+    }
+
+    public function test_authenticated_user_can_start_attempt(): void
+    {
+        $user = User::factory()->create();
+
+        $subject = Subject::create([
+            'name' => 'Активный предмет',
+            'is_active' => true,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson("/api/subjects/{$subject->id}/attempts");
+
+        $response
+            ->assertCreated()
+            ->assertJsonPath('data.user_id', $user->id)
+            ->assertJsonPath('data.subject_id', $subject->id)
+            ->assertJsonPath('data.status', 'in_progress');
+
+        $this->assertDatabaseHas('assessment_attempts', [
+            'user_id' => $user->id,
+            'subject_id' => $subject->id,
+            'status' => 'in_progress',
+        ]);
+    }
+
+    public function test_user_sees_only_their_own_attempts(): void
+    {
+        $firstUser = User::factory()->create();
+        $secondUser = User::factory()->create();
+
+        $subject = Subject::create([
+            'name' => 'Тестовый предмет',
+            'is_active' => true,
+        ]);
+
+        $ownAttempt = $firstUser->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'in_progress',
+            'started_at' => now(),
+        ]);
+
+        $secondUser->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'in_progress',
+            'started_at' => now(),
+        ]);
+
+        $this->actingAs($firstUser)
+            ->getJson('/api/attempts')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $ownAttempt->id);
+    }
+
+    public function test_user_can_view_messages_in_their_attempt(): void
+    {
+        $user = User::factory()->create();
+        $subject = Subject::create(['name' => 'Тестовый предмет']);
+
+        $attempt = $user->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'in_progress',
+            'started_at' => now(),
+        ]);
+
+        $attempt->messages()->create([
+            'role' => 'user',
+            'content' => 'Мой ответ',
+        ]);
+
+        $this->actingAs($user)
+            ->getJson("/api/attempts/{$attempt->id}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $attempt->id)
+            ->assertJsonPath('data.messages.0.content', 'Мой ответ');
+    }
+
+    public function test_user_cannot_access_another_users_attempt(): void
+    {
+        $owner = User::factory()->create();
+        $otherUser = User::factory()->create();
+        $subject = Subject::create(['name' => 'Тестовый предмет']);
+
+        $attempt = $owner->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'in_progress',
+            'started_at' => now(),
+        ]);
+
+        $this->actingAs($otherUser)
+            ->getJson("/api/attempts/{$attempt->id}")
+            ->assertNotFound();
+
+        $this->actingAs($otherUser)
+            ->postJson("/api/attempts/{$attempt->id}/messages", [
+                'content' => 'Чужое сообщение',
+            ])
+            ->assertNotFound();
+    }
+
+    public function test_user_can_add_a_message_to_an_in_progress_attempt(): void
+    {
+        $user = User::factory()->create();
+        $subject = Subject::create(['name' => 'Тестовый предмет']);
+
+        $attempt = $user->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'in_progress',
+            'started_at' => now(),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/api/attempts/{$attempt->id}/messages", [
+                'content' => 'Мой ответ',
+                'role' => 'assistant',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.role', 'user')
+            ->assertJsonPath('data.content', 'Мой ответ');
+
+        $this->assertDatabaseHas('attempt_messages', [
+            'assessment_attempt_id' => $attempt->id,
+            'role' => 'user',
+            'content' => 'Мой ответ',
+        ]);
+    }
+
+    public function test_user_can_complete_an_attempt_only_once(): void
+    {
+        $user = User::factory()->create();
+        $subject = Subject::create(['name' => 'Тестовый предмет']);
+
+        $attempt = $user->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'in_progress',
+            'started_at' => now(),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/api/attempts/{$attempt->id}/complete")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'completed');
+
+        $this->assertNotNull($attempt->fresh()->completed_at);
+
+        $this->actingAs($user)
+            ->postJson("/api/attempts/{$attempt->id}/complete")
+            ->assertUnprocessable();
+    }
+
+    public function test_cannot_add_message_after_attempt_is_completed(): void
+    {
+        $user = User::factory()->create();
+        $subject = Subject::create(['name' => 'Тестовый предмет']);
+
+        $attempt = $user->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'completed',
+            'started_at' => now(),
+            'completed_at' => now(),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/api/attempts/{$attempt->id}/messages", [
+                'content' => 'Поздний ответ',
+            ])
+            ->assertUnprocessable();
+    }
+}

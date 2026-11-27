@@ -6,6 +6,7 @@ use App\Models\EmailVerificationCode;
 use App\Models\User;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
@@ -18,6 +19,7 @@ class RegistrationApiTest extends TestCase
     {
         parent::setUp();
 
+        $this->withoutMiddleware(ThrottleRequests::class);
         $this->withoutMiddleware(ValidateCsrfToken::class);
         $this->withHeader('Origin', 'http://localhost:3000');
     }

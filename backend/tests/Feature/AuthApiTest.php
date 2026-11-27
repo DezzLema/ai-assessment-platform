@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Tests\TestCase;
 
 class AuthApiTest extends TestCase
@@ -16,6 +17,7 @@ class AuthApiTest extends TestCase
         parent::setUp();
 
         $this->withoutMiddleware(ValidateCsrfToken::class);
+        $this->withoutMiddleware(ThrottleRequests::class);
         $this->withHeader('Origin', 'http://localhost:3000');
     }
 
