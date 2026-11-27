@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -175,6 +176,7 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
 @Composable
 fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
     var showAddForm by remember { mutableStateOf(false) }
+    var editingSubject by remember { mutableStateOf<SubjectEntity?>(null) }
     val materialsState by viewModel.materialsState.collectAsState()
     val materialSubject = subjects.firstOrNull { it.id == materialsState.subjectId }
 
@@ -199,6 +201,13 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                             Text(subject.title, fontWeight = FontWeight.Bold)
                             Text("Дедлайн: ${subject.deadline} • Вопросов: ${subject.questionsCount}", fontSize = 12.sp)
                         }
+                        IconButton(onClick = { editingSubject = subject }) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Редактировать",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(onClick = { viewModel.openMaterials(subject.id) }) {
                             Icon(
                                 Icons.Default.AttachFile,
@@ -219,6 +228,17 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                 subject = materialSubject,
                 viewModel = viewModel,
                 onClose = viewModel::closeMaterials
+            )
+        }
+
+        editingSubject?.let { subject ->
+            EditSubjectDialog(
+                subject = subject,
+                onSave = { updated ->
+                    viewModel.updateSubject(updated)
+                    editingSubject = null
+                },
+                onDismiss = { editingSubject = null }
             )
         }
     }

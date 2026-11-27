@@ -86,6 +86,13 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    fun updateSubject(subject: SubjectEntity) {
+        viewModelScope.launch {
+            subjectDao.updateSubject(subject)
+            loadSubjects()
+        }
+    }
+
     fun deleteSubject(subject: SubjectEntity) {
         viewModelScope.launch {
             subjectDao.deleteQuestionsForSubject(subject.id)

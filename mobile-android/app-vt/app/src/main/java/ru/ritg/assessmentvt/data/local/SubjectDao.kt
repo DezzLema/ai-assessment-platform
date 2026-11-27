@@ -20,6 +20,9 @@ interface SubjectDao {
     @Query("SELECT * FROM subjects WHERE id = :id LIMIT 1")
     suspend fun getSubjectById(id: Int): SubjectEntity?
 
+    @Update
+    suspend fun updateSubject(subject: SubjectEntity)
+
     @Query("DELETE FROM subjects WHERE id = :id")
     suspend fun deleteSubjectById(id: Int)
 
