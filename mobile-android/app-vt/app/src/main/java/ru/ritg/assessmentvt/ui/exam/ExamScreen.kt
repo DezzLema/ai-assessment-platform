@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Mic
@@ -42,8 +44,6 @@ fun ExamScreen(
     viewModel: ExamViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
-    val evaluation by viewModel.evaluationState.collectAsState()
-    val isEvaluating by viewModel.isEvaluating.collectAsState()
 
     val context = LocalContext.current
     val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
@@ -100,7 +100,9 @@ fun ExamScreen(
     // Не даём выйти из активного теста через системный «назад»:
     // выход возможен только через завершение попытки.
     BackHandler(enabled = !state.isLoading && !state.isFinished && state.questions.isNotEmpty()) {
-        showExitConfirmation = true
+        if (!state.isChecking) {
+            showExitConfirmation = true
+        }
     }
 
     if (showExitConfirmation) {
@@ -167,17 +169,65 @@ fun ExamScreen(
         return
     }
 
-    if (state.isFinished) {
-        // Экран результатов
+    if (state.isChecking) {
         Column(
-            modifier = Modifier.fillMaxSize().background(backgroundColor).padding(24.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backgroundColor)
+                .padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            CircularProgressIndicator(color = primaryBlue)
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = "ИИ проверяет ответы…",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Проверено ${state.checkedCount} из ${state.totalToCheck} ответов",
+                fontSize = 14.sp,
+                color = textSecondaryColor,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            val progress = if (state.totalToCheck > 0) {
+                state.checkedCount.toFloat() / state.totalToCheck
+            } else {
+                0f
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = primaryBlue,
+                trackColor = borderColor
+            )
+        }
+        return
+    }
+
+    if (state.isFinished) {
+        // Экран результатов
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backgroundColor)
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
             Text("Тест завершен!", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = textColor)
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
             Box(
-                modifier = Modifier.size(150.dp).clip(CircleShape).background(primaryBlue),
+                modifier = Modifier.size(140.dp).clip(CircleShape).background(primaryBlue),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -185,9 +235,65 @@ fun ExamScreen(
                     Text("Результат", fontSize = 14.sp, color = Color.White.copy(alpha = 0.8f))
                 }
             }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Вы ответили на ${state.answers.count { it.value.isNotBlank() }} из ${state.questions.size} вопросов",
+                fontSize = 14.sp,
+                color = textSecondaryColor,
+                textAlign = TextAlign.Center
+            )
+            Text("Ответы проверены ИИ", fontSize = 12.sp, color = textSecondaryColor)
+
+            if (state.results.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = "Результаты по вопросам",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                state.results.forEachIndexed { index, result ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = cardBackgroundColor),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, borderColor)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Вопрос ${index + 1}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = textColor
+                                )
+                                Text(
+                                    text = "${result.score}/${result.maxScore}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (result.score > 0) Color(0xFF2E7D32) else Color(0xFFC62828)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = result.feedback,
+                                fontSize = 12.sp,
+                                color = textSecondaryColor
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
-            Text("Вы ответили на ${state.answers.size} из ${state.questions.size} вопросов", fontSize = 16.sp, color = textSecondaryColor)
-            Spacer(modifier = Modifier.height(48.dp))
             Button(
                 onClick = onFinish,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -314,62 +420,31 @@ fun ExamScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Кнопки Голосовой ввод и Проверить ответ
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Text(
+                    text = "Ответы проверит ИИ после завершения теста",
+                    fontSize = 11.sp,
+                    color = textSecondaryColor
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            voiceManager.startListening()
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, primaryBlue),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryBlue),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                voiceManager.startListening()
-                            } else {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, primaryBlue),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryBlue),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                    ) {
-                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text("Голосовой ввод", fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center)
-                    }
-
-                    OutlinedButton(
-                        onClick = { viewModel.checkCurrentAnswer() },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, primaryBlue),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryBlue),
-                        enabled = !isEvaluating && currentAnswer.isNotBlank(),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                    ) {
-                        if (isEvaluating) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = primaryBlue, strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                        Text(if (isEvaluating) "Проверка..." else "Проверить ответ", fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center)
-                    }
-                }
-
-                evaluation?.let { result ->
-                    Spacer(modifier = Modifier.height(12.dp))
-                    val isCorrect = result.score > 0
-                    val evalColor = if (isCorrect) Color(0xFF4CAF50) else Color.Red
-                    Surface(
-                        color = if (isDarkTheme) MaterialTheme.colorScheme.surface else Color.White,
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, evalColor)
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
-                            Text("Результат ИИ: ${result.score}/${result.maxScore}", color = evalColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text(result.feedback, color = textColor, fontSize = 12.sp)
-                        }
-                    }
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Голосовой ввод", fontSize = 13.sp, textAlign = TextAlign.Center)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

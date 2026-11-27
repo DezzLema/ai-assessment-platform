@@ -19,6 +19,7 @@ import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.model.ExamState
 import ru.ritg.assessmentvt.data.model.Question
+import ru.ritg.assessmentvt.data.model.QuestionResult
 import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
 import ru.ritg.assessmentvt.data.repository.EvaluationResult
 import javax.inject.Inject
@@ -35,26 +36,15 @@ class ExamViewModel @Inject constructor(
     private val _state = MutableStateFlow(ExamState())
     val state: StateFlow<ExamState> = _state.asStateFlow()
 
-    private val _evaluationState = MutableStateFlow<EvaluationResult?>(null)
-    val evaluationState: StateFlow<EvaluationResult?> = _evaluationState
-
-    private val _isEvaluating = MutableStateFlow(false)
-    val isEvaluating: StateFlow<Boolean> = _isEvaluating.asStateFlow()
-
     private var timerJob: Job? = null
     private var currentDisciplineId: String = ""
     private var examStartedAt: Long = System.currentTimeMillis()
     private var isFinishing = false
 
-    // Оценки ИИ по вопросам текущей попытки: questionId -> результат
-    private val evaluations = mutableMapOf<String, EvaluationResult>()
-
     fun loadExam(disciplineId: String) {
         currentDisciplineId = disciplineId
         examStartedAt = System.currentTimeMillis()
         isFinishing = false
-        evaluations.clear()
-        _evaluationState.value = null
         _state.value = ExamState(isLoading = true)
 
         viewModelScope.launch {
@@ -114,34 +104,12 @@ class ExamViewModel @Inject constructor(
         _state.update {
             it.copy(answers = it.answers + (currentQuestion.id to text))
         }
-        // Ответ изменился — старая оценка ИИ больше не актуальна
-        evaluations.remove(currentQuestion.id)
-        _evaluationState.value = null
-    }
-
-    fun checkCurrentAnswer() {
-        val currentQuestion = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
-        val answer = _state.value.answers[currentQuestion.id] ?: ""
-
-        if (answer.isBlank()) return
-
-        viewModelScope.launch {
-            _isEvaluating.value = true
-            _evaluationState.value = null
-
-            val result = evaluator.evaluate(currentQuestion, answer)
-            evaluations[currentQuestion.id] = result
-
-            _evaluationState.value = result
-            _isEvaluating.value = false
-        }
     }
 
     fun nextQuestion() {
         val currentIndex = _state.value.currentQuestionIndex
         if (currentIndex < _state.value.questions.size - 1) {
             _state.update { it.copy(currentQuestionIndex = currentIndex + 1) }
-            _evaluationState.value = null
         }
     }
 
@@ -151,12 +119,19 @@ class ExamViewModel @Inject constructor(
 
     fun goToQuestion(index: Int) {
         _state.update { it.copy(currentQuestionIndex = index) }
-        _evaluationState.value = null
     }
 
+    /**
+     * Завершает попытку и отдаёт все ответы на проверку ИИ.
+     * Во время проверки показывается прогресс, затем — результат по каждому вопросу.
+     */
     fun finishExam() {
         val snapshot = _state.value
-        if (isFinishing || snapshot.isFinished || snapshot.isLoading || snapshot.questions.isEmpty()) return
+        if (isFinishing || snapshot.isFinished || snapshot.isChecking ||
+            snapshot.isLoading || snapshot.questions.isEmpty()
+        ) {
+            return
+        }
         isFinishing = true
 
         timerJob?.cancel()
@@ -164,6 +139,7 @@ class ExamViewModel @Inject constructor(
             try {
                 val userId = sessionManager.userId.first().coerceAtLeast(0)
                 val answers = snapshot.answers
+                val answeredQuestions = snapshot.questions.filter { !answers[it.id].isNullOrBlank() }
 
                 // Логируем диалог: вопрос + ответ пользователя (в т.ч. пропущенные)
                 snapshot.questions.forEach { question ->
@@ -177,11 +153,50 @@ class ExamViewModel @Inject constructor(
                     logDao.insertLog(log)
                 }
 
-                // Считаем реальный результат попытки по оценкам ИИ
-                val maxScore = snapshot.questions.sumOf { it.maxScore }.coerceAtLeast(1)
-                val earnedScore = snapshot.questions.sumOf { question ->
-                    evaluations[question.id]?.score ?: 0
+                _state.update {
+                    it.copy(
+                        isChecking = true,
+                        checkedCount = 0,
+                        totalToCheck = answeredQuestions.size
+                    )
                 }
+
+                val results = snapshot.questions.map { question ->
+                    val answer = answers[question.id]?.trim().orEmpty()
+                    val evaluation = if (answer.isBlank()) {
+                        EvaluationResult(
+                            score = 0,
+                            maxScore = question.maxScore,
+                            feedback = "Ответ не дан"
+                        )
+                    } else {
+                        try {
+                            evaluator.evaluate(question, answer)
+                        } catch (e: Exception) {
+                            EvaluationResult(
+                                score = 0,
+                                maxScore = question.maxScore,
+                                feedback = "Не удалось проверить ответ"
+                            )
+                        }
+                    }
+
+                    if (answer.isNotBlank()) {
+                        _state.update { it.copy(checkedCount = it.checkedCount + 1) }
+                    }
+
+                    QuestionResult(
+                        questionId = question.id,
+                        score = evaluation.score,
+                        maxScore = evaluation.maxScore,
+                        feedback = evaluation.feedback,
+                        hasAnswer = answer.isNotBlank()
+                    )
+                }
+
+                // Итоговый процент по оценкам ИИ
+                val maxScore = snapshot.questions.sumOf { it.maxScore }.coerceAtLeast(1)
+                val earnedScore = results.sumOf { it.score }.coerceIn(0, maxScore)
                 val score = (earnedScore * 100) / maxScore
 
                 attemptDao.insertAttempt(
@@ -195,7 +210,19 @@ class ExamViewModel @Inject constructor(
                     )
                 )
 
-                _state.update { it.copy(isFinished = true, score = score) }
+                _state.update {
+                    it.copy(
+                        isFinished = true,
+                        isChecking = false,
+                        score = score,
+                        results = results
+                    )
+                }
+            } catch (e: Exception) {
+                // Даже при сбое проверки не оставляем пользователя на экране теста
+                _state.update {
+                    it.copy(isChecking = false, isFinished = true, score = it.score ?: 0)
+                }
             } finally {
                 isFinishing = false
             }

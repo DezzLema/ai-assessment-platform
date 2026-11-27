@@ -8,5 +8,19 @@ data class ExamState(
     val isFinished: Boolean = false,
     val score: Int? = null,
     val isLoading: Boolean = true,
-    val disciplineTitle: String = ""
+    val disciplineTitle: String = "",
+    // ИИ проверяет все ответы после завершения теста
+    val isChecking: Boolean = false,
+    val checkedCount: Int = 0,
+    val totalToCheck: Int = 0,
+    val results: List<QuestionResult> = emptyList()
+)
+
+/** Результат проверки одного вопроса ИИ после завершения теста. */
+data class QuestionResult(
+    val questionId: String,
+    val score: Int,
+    val maxScore: Int,
+    val feedback: String,
+    val hasAnswer: Boolean
 )
