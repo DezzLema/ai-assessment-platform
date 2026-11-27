@@ -8,5 +8,6 @@ data class QuestionEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val subjectId: Int, // Связь с предметом
     val text: String,
-    val maxScore: Int = 1
+    val maxScore: Int = 1,
+    val isGenerated: Boolean = false // Вопрос создан ИИ-генератором
 )

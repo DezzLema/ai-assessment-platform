@@ -5,10 +5,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.ai.AiModelRegistry
+import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
+import ru.ritg.assessmentvt.data.ai.MaterialSource
+import ru.ritg.assessmentvt.data.ai.QuestionGenerationRequest
 import ru.ritg.assessmentvt.data.local.MaterialDao
 import ru.ritg.assessmentvt.data.local.MaterialEntity
 import ru.ritg.assessmentvt.data.local.MaterialStorage
@@ -27,12 +35,21 @@ data class MaterialsUiState(
     val error: String? = null
 )
 
+sealed interface QuestionGenerationState {
+    data object Idle : QuestionGenerationState
+    data object Loading : QuestionGenerationState
+    data class Success(val count: Int) : QuestionGenerationState
+    data class Error(val message: String) : QuestionGenerationState
+}
+
 @HiltViewModel
 class AdminViewModel @Inject constructor(
     private val userDao: UserDao,
     private val subjectDao: SubjectDao,
     private val materialDao: MaterialDao,
-    private val materialStorage: MaterialStorage
+    private val materialStorage: MaterialStorage,
+    private val aiSettingsRepository: AiSettingsRepository,
+    private val aiModelRegistry: AiModelRegistry
 ) : ViewModel() {
 
     private val _users = MutableStateFlow<List<UserEntity>>(emptyList())
@@ -48,6 +65,18 @@ class AdminViewModel @Inject constructor(
     // Состояние диалога материалов конкретного предмета
     private val _materialsState = MutableStateFlow(MaterialsUiState())
     val materialsState: StateFlow<MaterialsUiState> = _materialsState.asStateFlow()
+
+    // Состояние генерации вопросов ИИ
+    private val _generationState = MutableStateFlow<QuestionGenerationState>(QuestionGenerationState.Idle)
+    val generationState: StateFlow<QuestionGenerationState> = _generationState.asStateFlow()
+
+    val generationModelTitle: StateFlow<String> = aiSettingsRepository.generationModelId
+        .map { modelId -> aiModelRegistry.generationModelTitle(modelId) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = aiModelRegistry.generationModelTitle(aiModelRegistry.defaultGenerationModelId)
+        )
 
     fun loadUsers() {
         viewModelScope.launch { _users.value = userDao.getAllUsers() }
@@ -127,6 +156,78 @@ class AdminViewModel @Inject constructor(
             subjectDao.updateQuestion(question)
             loadQuestionsForSubject(question.subjectId)
         }
+    }
+
+    fun deleteQuestion(question: QuestionEntity) {
+        viewModelScope.launch {
+            subjectDao.deleteQuestion(question)
+            loadQuestionsForSubject(question.subjectId)
+        }
+    }
+
+    fun clearGenerationState() {
+        _generationState.value = QuestionGenerationState.Idle
+    }
+
+    /**
+     * Генерирует вопросы по прикреплённым материалам и добавляет их в банк теста.
+     * Модель берётся из настроек ИИ (сейчас — заглушка).
+     */
+    fun generateQuestions(subjectId: Int, count: Int) {
+        viewModelScope.launch {
+            _generationState.value = QuestionGenerationState.Loading
+            try {
+                val subject = subjectDao.getSubjectById(subjectId)
+                    ?: throw IllegalStateException("Тест не найден")
+
+                val materials = materialDao.getForSubject(subjectId)
+                if (materials.isEmpty()) {
+                    _generationState.value = QuestionGenerationState.Error(
+                        "Сначала прикрепите материалы к тесту"
+                    )
+                    return@launch
+                }
+
+                val modelId = aiSettingsRepository.generationModelId.first()
+                val generator = aiModelRegistry.questionGenerator(modelId)
+
+                val generated = generator.generate(
+                    QuestionGenerationRequest(
+                        subjectTitle = subject.title,
+                        subjectDescription = subject.description,
+                        materials = materials.map { material ->
+                            MaterialSource(
+                                fileName = material.originalName,
+                                mimeType = material.mimeType,
+                                filePath = materialStorage.fileFor(material).absolutePath
+                            )
+                        },
+                        count = count.coerceIn(1, MAX_GENERATED_QUESTIONS)
+                    )
+                )
+
+                generated.forEach { text ->
+                    subjectDao.insertQuestion(
+                        QuestionEntity(
+                            subjectId = subjectId,
+                            text = text,
+                            isGenerated = true
+                        )
+                    )
+                }
+
+                _generationState.value = QuestionGenerationState.Success(generated.size)
+                loadQuestionsForSubject(subjectId)
+            } catch (e: Exception) {
+                _generationState.value = QuestionGenerationState.Error(
+                    e.message ?: "Не удалось сгенерировать вопросы"
+                )
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_GENERATED_QUESTIONS = 100
     }
 
     // --- Материалы предмета ---

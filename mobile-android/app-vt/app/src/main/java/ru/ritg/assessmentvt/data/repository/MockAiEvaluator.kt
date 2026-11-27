@@ -4,6 +4,9 @@ import kotlinx.coroutines.delay
 import ru.ritg.assessmentvt.data.model.Question
 
 class MockAiEvaluator : AnswerEvaluator {
+    override val modelId: String = "mock-evaluator"
+    override val modelTitle: String = "Заглушка (Mock)"
+
     override suspend fun evaluate(question: Question, userAnswer: String): EvaluationResult {
         // Небольшая задержка, имитирующая работу модели при проверке ответа
         delay(350)

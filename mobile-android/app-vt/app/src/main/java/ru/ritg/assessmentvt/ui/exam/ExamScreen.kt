@@ -348,8 +348,14 @@ fun ExamScreen(
             }
         }
 
-        // --- ВЕРХНЯЯ КАРТОЧКА ---
-        Card(
+        // --- ПРОКРУЧИВАЕМАЯ ЧАСТЬ: ВОПРОС И ОТВЕТ ---
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+        ) {
+            // --- ВЕРХНЯЯ КАРТОЧКА ---
+            Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = cardBackgroundColor),
             shape = RoundedCornerShape(8.dp),
@@ -481,8 +487,9 @@ fun ExamScreen(
                 }
             }
         }
+        }
 
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // --- НАВИГАЦИЯ ПО ТЕСТУ (СЛАЙДЕР) ---
         Card(

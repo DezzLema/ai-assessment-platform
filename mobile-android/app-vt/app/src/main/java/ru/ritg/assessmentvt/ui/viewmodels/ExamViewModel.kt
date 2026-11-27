@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.ai.AiModelRegistry
+import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
 import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.AttemptEntity
 import ru.ritg.assessmentvt.data.local.DialogLog
@@ -20,17 +22,17 @@ import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.model.ExamState
 import ru.ritg.assessmentvt.data.model.Question
 import ru.ritg.assessmentvt.data.model.QuestionResult
-import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
 import ru.ritg.assessmentvt.data.repository.EvaluationResult
 import javax.inject.Inject
 
 @HiltViewModel
 class ExamViewModel @Inject constructor(
     private val logDao: DialogLogDao,
-    private val evaluator: AnswerEvaluator,
     private val subjectDao: SubjectDao, // Внедряем SubjectDao для получения вопросов из БД
     private val attemptDao: AttemptDao,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val aiSettingsRepository: AiSettingsRepository,
+    private val aiModelRegistry: AiModelRegistry
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ExamState())
@@ -160,6 +162,11 @@ class ExamViewModel @Inject constructor(
                         totalToCheck = answeredQuestions.size
                     )
                 }
+
+                // Модель проверки выбирается в админке; сейчас это заглушка
+                val evaluator = aiModelRegistry.answerEvaluator(
+                    aiSettingsRepository.evaluationModelId.first()
+                )
 
                 val results = snapshot.questions.map { question ->
                     val answer = answers[question.id]?.trim().orEmpty()

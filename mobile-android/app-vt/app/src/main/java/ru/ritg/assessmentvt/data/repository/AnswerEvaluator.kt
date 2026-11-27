@@ -3,6 +3,9 @@ package ru.ritg.assessmentvt.data.repository
 import ru.ritg.assessmentvt.data.model.Question
 
 interface AnswerEvaluator {
+    val modelId: String
+    val modelTitle: String
+
     /**
      * Оценивает ответ пользователя на вопрос.
      * @param question Вопрос, на который отвечал пользователь.

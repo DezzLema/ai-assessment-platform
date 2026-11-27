@@ -3,6 +3,7 @@ package ru.ritg.assessmentvt.ui.admin
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
@@ -13,7 +14,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,7 +32,7 @@ fun AdminPanelScreen(
     viewModel: AdminViewModel = hiltViewModel()
 ) {
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("Пользователи", "Предметы", "Вопросы", "Результаты")
+    val tabs = listOf("Пользователи", "Предметы", "Вопросы", "Результаты", "ИИ")
 
     val users by viewModel.users.collectAsState()
     val subjects by viewModel.subjects.collectAsState()
@@ -74,6 +74,7 @@ fun AdminPanelScreen(
                 1 -> SubjectsTab(subjects, viewModel)
                 2 -> QuestionsTab(subjects, viewModel)
                 3 -> AdminResultsTab()
+                4 -> AiSettingsTab()
             }
         }
     }
@@ -273,12 +274,21 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
     var selectedSubject by remember { mutableStateOf<SubjectEntity?>(null) }
     var questionText by remember { mutableStateOf("") }
     var editingQuestion by remember { mutableStateOf<QuestionEntity?>(null) }
+    var showQuestionForm by remember { mutableStateOf(false) }
+    var showGenerationDialog by remember { mutableStateOf(false) }
 
     val questions by viewModel.questions.collectAsState()
 
+    val examQuestionsCount = selectedSubject?.let { subject ->
+        if (subject.questionsCount in 1..questions.size) subject.questionsCount else questions.size
+    } ?: 0
+
     // Когда выбираем предмет, загружаем его вопросы
     LaunchedEffect(selectedSubject) {
-        selectedSubject?.let { viewModel.loadQuestionsForSubject(it.id) }
+        selectedSubject?.let { subject ->
+            viewModel.loadQuestionsForSubject(subject.id)
+            viewModel.clearGenerationState()
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -300,10 +310,35 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                 TextButton(onClick = { selectedSubject = null; editingQuestion = null; questionText = "" }) { Text("Назад") }
                 Text("Предмет: ${selectedSubject!!.title}", fontWeight = FontWeight.Bold)
             }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        showQuestionForm = !showQuestionForm
+                        editingQuestion = null
+                        questionText = ""
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (showQuestionForm) "Скрыть форму" else "Добавить вопрос", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        viewModel.clearGenerationState()
+                        showGenerationDialog = true
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Сгенерировать ИИ", fontSize = 12.sp)
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Форма добавления/редактирования
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            if (showQuestionForm || editingQuestion != null) {
+                // Форма добавления/редактирования
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         text = if (editingQuestion == null) "Новый вопрос" else "Редактирование вопроса",
@@ -327,6 +362,7 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                                         editingQuestion = null
                                     }
                                     questionText = ""
+                                    showQuestionForm = false
                                 }
                             },
                             modifier = Modifier.weight(1f)
@@ -335,7 +371,11 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                         }
                         if (editingQuestion != null) {
                             OutlinedButton(
-                                onClick = { editingQuestion = null; questionText = "" },
+                                onClick = {
+                                    editingQuestion = null
+                                    questionText = ""
+                                    showQuestionForm = false
+                                },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Отмена")
@@ -344,19 +384,48 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                     }
                 }
             }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
-            Text("Список вопросов (${questions.size}):", fontWeight = FontWeight.Bold)
+            Text("Банк вопросов (${questions.size}):", fontWeight = FontWeight.Bold)
+            Text(
+                text = "В тест попадёт $examQuestionsCount случайных вопросов",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(questions) { question ->
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(questions, key = { it.id }) { question ->
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier.padding(12.dp).fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(question.text, modifier = Modifier.weight(1f))
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (question.isGenerated) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "ИИ",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text(question.text)
+                            }
                             Row {
                                 TextButton(onClick = {
                                     editingQuestion = question
@@ -364,10 +433,7 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                                 }) {
                                     Text("Изменить")
                                 }
-                                TextButton(onClick = {
-                                    // Пока нет метода удаления одного вопроса в DAO,
-                                    // но можно удалить все вопросы предмета и заново добавить, если нужно.
-                                }) {
+                                TextButton(onClick = { viewModel.deleteQuestion(question) }) {
                                     Text("Удалить", color = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -375,6 +441,14 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                     }
                 }
             }
+        }
+
+        if (showGenerationDialog && selectedSubject != null) {
+            GenerateQuestionsDialog(
+                subject = selectedSubject!!,
+                viewModel = viewModel,
+                onClose = { showGenerationDialog = false }
+            )
         }
     }
 }

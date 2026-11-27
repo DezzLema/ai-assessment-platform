@@ -39,6 +39,9 @@ interface SubjectDao {
     @Query("SELECT COUNT(*) FROM questions WHERE subjectId = :subjectId")
     suspend fun getQuestionsCount(subjectId: Int): Int
 
+    @Delete
+    suspend fun deleteQuestion(question: QuestionEntity)
+
     @Query("DELETE FROM questions WHERE subjectId = :subjectId")
     suspend fun deleteQuestionsForSubject(subjectId: Int)
 }

@@ -9,9 +9,12 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import ru.ritg.assessmentvt.data.ai.AiModelInfo
+import ru.ritg.assessmentvt.data.ai.AiModelRegistry
+import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
 import ru.ritg.assessmentvt.data.local.*
-import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
 import ru.ritg.assessmentvt.data.repository.MockAiEvaluator
+import ru.ritg.assessmentvt.data.repository.MockQuestionGenerator
 import ru.ritg.assessmentvt.data.repository.MockRepository
 import javax.inject.Singleton
 
@@ -59,13 +62,59 @@ object AppModule {
         }
     }
 
+    /**
+     * Миграция 6 -> 7: признак вопроса, сгенерированного ИИ.
+     */
+    private val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `questions` ADD COLUMN `isGenerated` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideMockRepository(): MockRepository = MockRepository()
 
+    /**
+     * Здесь регистрируются все доступные ИИ-модели.
+     * Для подключения реальной модели достаточно добавить её реализацию в списки.
+     */
     @Provides
     @Singleton
-    fun provideAnswerEvaluator(): AnswerEvaluator = MockAiEvaluator()
+    fun provideAiModelRegistry(): AiModelRegistry {
+        val questionGenerator = MockQuestionGenerator()
+        val answerEvaluator = MockAiEvaluator()
+
+        return AiModelRegistry(
+            generationModels = listOf(
+                AiModelInfo(
+                    id = questionGenerator.modelId,
+                    title = questionGenerator.modelTitle,
+                    description = "Генерирует вопросы по материалам теста (временная заглушка)"
+                )
+            ),
+            generators = mapOf(questionGenerator.modelId to questionGenerator),
+            evaluationModels = listOf(
+                AiModelInfo(
+                    id = answerEvaluator.modelId,
+                    title = answerEvaluator.modelTitle,
+                    description = "Проверяет ответы после завершения теста (временная заглушка)"
+                )
+            ),
+            evaluators = mapOf(answerEvaluator.modelId to answerEvaluator)
+        )
+    }
+
+    @Provides
+    @Singleton
+    fun provideAiSettingsRepository(
+        @ApplicationContext context: Context,
+        aiModelRegistry: AiModelRegistry
+    ): AiSettingsRepository = AiSettingsRepository(
+        context = context,
+        defaultGenerationModelId = aiModelRegistry.defaultGenerationModelId,
+        defaultEvaluationModelId = aiModelRegistry.defaultEvaluationModelId
+    )
 
     @Provides
     @Singleton
@@ -75,7 +124,7 @@ object AppModule {
             AppDatabase::class.java,
             "assessment_database"
         )
-            .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
