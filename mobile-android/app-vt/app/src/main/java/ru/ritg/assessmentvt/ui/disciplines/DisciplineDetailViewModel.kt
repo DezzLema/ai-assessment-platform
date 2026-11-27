@@ -1,0 +1,74 @@
+package ru.ritg.assessmentvt.ui.disciplines
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.local.AttemptDao
+import ru.ritg.assessmentvt.data.local.SessionManager
+import ru.ritg.assessmentvt.data.local.SubjectDao
+import ru.ritg.assessmentvt.data.local.SubjectEntity
+import javax.inject.Inject
+
+sealed interface DisciplineDetailUiState {
+    data object Loading : DisciplineDetailUiState
+    data class Error(val message: String) : DisciplineDetailUiState
+    data class Success(
+        val subject: SubjectEntity,
+        val availableQuestions: Int,
+        val bestScore: Int?
+    ) : DisciplineDetailUiState {
+        /** Сколько вопросов реально попадёт в попытку (с учётом настройки админа). */
+        val questionsToPass: Int
+            get() = if (subject.questionsCount in 1..availableQuestions) {
+                subject.questionsCount
+            } else {
+                availableQuestions
+            }
+    }
+}
+
+@HiltViewModel
+class DisciplineDetailViewModel @Inject constructor(
+    private val subjectDao: SubjectDao,
+    private val attemptDao: AttemptDao,
+    private val sessionManager: SessionManager
+) : ViewModel() {
+
+    private val _state = MutableStateFlow<DisciplineDetailUiState>(DisciplineDetailUiState.Loading)
+    val state: StateFlow<DisciplineDetailUiState> = _state.asStateFlow()
+
+    fun load(disciplineId: String) {
+        viewModelScope.launch {
+            _state.value = DisciplineDetailUiState.Loading
+            try {
+                val id = disciplineId.toIntOrNull()
+                val subject = id?.let { subjectDao.getSubjectById(it) }
+                if (subject == null) {
+                    _state.value = DisciplineDetailUiState.Error("Дисциплина не найдена")
+                    return@launch
+                }
+
+                val availableQuestions = subjectDao.getQuestionsCount(subject.id)
+                val userId = sessionManager.userId.first()
+                val bestScore = if (userId > 0) {
+                    attemptDao.getBestScore(userId, subject.id)
+                } else {
+                    null
+                }
+
+                _state.value = DisciplineDetailUiState.Success(
+                    subject = subject,
+                    availableQuestions = availableQuestions,
+                    bestScore = bestScore
+                )
+            } catch (e: Exception) {
+                _state.value = DisciplineDetailUiState.Error(e.message ?: "Ошибка загрузки")
+            }
+        }
+    }
+}

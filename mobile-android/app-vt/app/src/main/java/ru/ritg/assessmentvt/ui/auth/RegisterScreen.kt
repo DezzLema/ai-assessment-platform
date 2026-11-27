@@ -15,6 +15,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ru.ritg.assessmentvt.data.model.Directions
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -23,17 +24,11 @@ fun RegisterScreen(
     onRegisterClick: (String, String, String, String) -> Unit
 ) {
     var fullName by remember { mutableStateOf("") }
-    var direction by remember { mutableStateOf("09.03.01 Информатика и вычислительная техника") }
+    var direction by remember { mutableStateOf(Directions.default) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
     var expanded by remember { mutableStateOf(false) }
-    val directions = listOf(
-        "09.03.01 Информатика и вычислительная техника",
-        "09.03.02 Информационные системы и технологии",
-        "09.03.03 Прикладная информатика",
-        "09.03.04 Программная инженерия"
-    )
 
     Column(
         modifier = Modifier
@@ -104,7 +99,7 @@ fun RegisterScreen(
                 expanded = expanded,
                 onDismissRequest = { expanded = false }
             ) {
-                directions.forEach { item ->
+                Directions.list.forEach { item ->
                     DropdownMenuItem(
                         text = { Text(item) },
                         onClick = {

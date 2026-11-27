@@ -6,5 +6,7 @@ data class ExamState(
     val currentQuestionIndex: Int = 0,
     val timeLeftSeconds: Int = 0,
     val isFinished: Boolean = false,
-    val score: Int? = null
+    val score: Int? = null,
+    val isLoading: Boolean = true,
+    val disciplineTitle: String = ""
 )

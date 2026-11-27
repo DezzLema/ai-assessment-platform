@@ -9,7 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -26,17 +25,21 @@ import ru.ritg.assessmentvt.ui.disciplines.DisciplineDetailScreen
 import ru.ritg.assessmentvt.ui.exam.ExamScreen
 import ru.ritg.assessmentvt.ui.theme.AssessmentAppVtTheme
 import ru.ritg.assessmentvt.ui.viewmodels.MainViewModel
+import ru.ritg.assessmentvt.ui.viewmodels.UiState
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var sessionManager: SessionManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             AssessmentAppVtTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val navController = rememberNavController()
-                    val context = LocalContext.current
-                    val sessionManager = remember { SessionManager(context) }
                     val coroutineScope = rememberCoroutineScope()
                     val mainViewModel: MainViewModel = hiltViewModel()
 
@@ -44,36 +47,47 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(Unit) {
                         val isLoggedIn = sessionManager.isLoggedIn.first()
-                        startDestination = if (isLoggedIn) "main" else "login"
+                        // Проверяем, что пользователь из сессии реально существует в БД
+                        val user = if (isLoggedIn) mainViewModel.restoreSession() else null
+                        startDestination = when {
+                            user == null -> "login"
+                            user.role == "ADMIN" || user.role == "TEACHER" -> "admin_panel"
+                            else -> "main"
+                        }
                     }
 
                     if (startDestination == null) return@Surface
 
+                    val logoutAndRestart: () -> Unit = {
+                        coroutineScope.launch {
+                            mainViewModel.logout()
+                            this@MainActivity.restartApp()
+                        }
+                    }
+
                     NavHost(navController = navController, startDestination = startDestination!!) {
 
                         composable("login") {
+                            val loginState by mainViewModel.loginState.collectAsState()
+
                             LoginScreen(
                                 onNavigateToRegister = { navController.navigate("register") },
                                 onLoginClick = { email, pass ->
                                     mainViewModel.login(email, pass)
-                                }
+                                },
+                                errorMessage = (loginState as? UiState.Error)?.message
                             )
 
-                            val loginState by mainViewModel.loginState.collectAsState()
                             LaunchedEffect(loginState) {
-                                if (loginState is ru.ritg.assessmentvt.ui.viewmodels.UiState.Success) {
-                                    coroutineScope.launch {
-                                        sessionManager.saveSession(email = "", name = "")
-                                    }
+                                if (loginState is UiState.Success) {
                                     val user = mainViewModel.currentUser.value
-                                    if (user?.role == "ADMIN" || user?.role == "TEACHER") {
-                                        navController.navigate("admin_panel") {
-                                            popUpTo("login") { inclusive = true }
-                                        }
+                                    val destination = if (user?.role == "ADMIN" || user?.role == "TEACHER") {
+                                        "admin_panel"
                                     } else {
-                                        navController.navigate("main") {
-                                            popUpTo("login") { inclusive = true }
-                                        }
+                                        "main"
+                                    }
+                                    navController.navigate(destination) {
+                                        popUpTo("login") { inclusive = true }
                                     }
                                 }
                             }
@@ -88,7 +102,7 @@ class MainActivity : ComponentActivity() {
                             )
                             val regState by mainViewModel.registerState.collectAsState()
                             LaunchedEffect(regState) {
-                                if (regState is ru.ritg.assessmentvt.ui.viewmodels.UiState.Success) {
+                                if (regState is UiState.Success) {
                                     navController.navigate("main") {
                                         popUpTo("login") { inclusive = true }
                                     }
@@ -99,37 +113,20 @@ class MainActivity : ComponentActivity() {
                         composable("main") {
                             MainScreen(
                                 onDisciplineClick = { id -> navController.navigate("discipline_detail/$id") },
-                                onLogout = {
-                                    coroutineScope.launch {
-                                        sessionManager.clearSession()
-                                        // ПРИНУДИТЕЛЬНО ПЕРЕЗАПУСКАЕМ АКТИВИТИ
-                                        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                                        intent?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                                        context.startActivity(intent)
-                                        (context as? android.app.Activity)?.finish()
-                                    }
-                                }
+                                onLogout = logoutAndRestart
                             )
                         }
 
                         composable("admin_panel") {
                             AdminPanelScreen(
-                                onLogout = {
-                                    coroutineScope.launch {
-                                        sessionManager.clearSession()
-                                        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                                        intent?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                                        context.startActivity(intent)
-                                        (context as? android.app.Activity)?.finish()
-                                    }
-                                }
+                                onLogout = logoutAndRestart
                             )
                         }
 
                         composable("discipline_detail/{id}") { backStackEntry ->
                             val id = backStackEntry.arguments?.getString("id") ?: ""
                             DisciplineDetailScreen(
-                                disciplineTitle = "Тестирование программного обеспечения",
+                                disciplineId = id,
                                 onStartTest = { navController.navigate("exam/$id") },
                                 onBackClick = { navController.popBackStack() }
                             )
@@ -146,5 +143,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun restartApp() {
+        val intent = packageManager.getLaunchIntentForPackage(packageName)
+        if (intent != null) {
+            intent.addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK
+            )
+            startActivity(intent)
+        }
+        finish()
     }
 }

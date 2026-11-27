@@ -2,6 +2,7 @@ package ru.ritg.assessmentvt.ui.exam
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -16,7 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -94,6 +95,78 @@ fun ExamScreen(
         onDispose { voiceManager.destroy() }
     }
 
+    var showExitConfirmation by remember { mutableStateOf(false) }
+
+    // Не даём выйти из активного теста через системный «назад»:
+    // выход возможен только через завершение попытки.
+    BackHandler(enabled = !state.isLoading && !state.isFinished && state.questions.isNotEmpty()) {
+        showExitConfirmation = true
+    }
+
+    if (showExitConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirmation = false },
+            title = { Text("Завершить тестирование?") },
+            text = {
+                Text(
+                    "Если выйти сейчас, текущая попытка будет завершена: ответы сохранятся, " +
+                        "а результат засчитается."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitConfirmation = false
+                        viewModel.finishExam()
+                    }
+                ) {
+                    Text("Закончить тестирование")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitConfirmation = false }) {
+                    Text("Остаться")
+                }
+            }
+        )
+    }
+
+    if (state.isLoading) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(backgroundColor),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = primaryBlue)
+        }
+        return
+    }
+
+    if (state.questions.isEmpty() && !state.isFinished) {
+        Column(
+            modifier = Modifier.fillMaxSize().background(backgroundColor).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "Вопросы для этой дисциплины не добавлены",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                onClick = onFinish,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = primaryBlue),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Вернуться к дисциплинам", fontSize = 16.sp, color = Color.White)
+            }
+        }
+        return
+    }
+
     if (state.isFinished) {
         // Экран результатов
         Column(
@@ -142,7 +215,15 @@ fun ExamScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Тестирование программ...", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = textColor)
+            Text(
+                text = state.disciplineTitle.ifBlank { "Тестирование" },
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
 
             val minutes = state.timeLeftSeconds / 60
             val seconds = state.timeLeftSeconds % 60
@@ -175,14 +256,16 @@ fun ExamScreen(
                 ) {
                     Text("Вопрос ${state.currentQuestionIndex + 1}", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = textColor)
                 }
-                Text("Пока нет ответа", fontSize = 12.sp, color = textSecondaryColor)
-                Text("Балл: 1,00", fontSize = 12.sp, color = textSecondaryColor)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Flag, contentDescription = null, tint = primaryBlue, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Отметить вопрос", color = primaryBlue, fontSize = 14.sp)
-                }
+                Text(
+                    text = if (currentAnswer.isBlank()) "Пока нет ответа" else "Ответ введён",
+                    fontSize = 12.sp,
+                    color = textSecondaryColor
+                )
+                Text(
+                    text = "Максимальный балл: ${currentQuestion?.maxScore ?: 1}",
+                    fontSize = 12.sp,
+                    color = textSecondaryColor
+                )
             }
         }
 

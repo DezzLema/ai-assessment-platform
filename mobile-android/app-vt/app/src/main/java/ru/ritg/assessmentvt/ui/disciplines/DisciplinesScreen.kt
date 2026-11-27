@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentvt.data.model.Discipline
+import ru.ritg.assessmentvt.data.model.Grading
 import ru.ritg.assessmentvt.ui.viewmodels.MainViewModel
 import ru.ritg.assessmentvt.ui.viewmodels.UiState
 
@@ -98,15 +99,20 @@ fun DisciplineCard(discipline: Discipline, onClick: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (discipline.bestScore != null) {
-                    Text(
-                        text = "✅ Выполнено (${discipline.bestScore}%)",
+                val bestScore = discipline.bestScore
+                when {
+                    bestScore == null -> Text(
+                        text = "Доступно к прохождению",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                    bestScore >= Grading.PASS_SCORE -> Text(
+                        text = "✅ Выполнено ($bestScore%)",
                         color = MaterialTheme.colorScheme.primary,
                         fontSize = 12.sp
                     )
-                } else {
-                    Text(
-                        text = "Доступно к прохождению",
+                    else -> Text(
+                        text = "Лучший балл: $bestScore%",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )

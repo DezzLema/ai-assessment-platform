@@ -17,6 +17,9 @@ interface SubjectDao {
     @Query("SELECT * FROM subjects")
     suspend fun getAllSubjects(): List<SubjectEntity>
 
+    @Query("SELECT * FROM subjects WHERE id = :id LIMIT 1")
+    suspend fun getSubjectById(id: Int): SubjectEntity?
+
     @Query("DELETE FROM subjects WHERE id = :id")
     suspend fun deleteSubjectById(id: Int)
 
@@ -29,6 +32,9 @@ interface SubjectDao {
 
     @Query("SELECT * FROM questions WHERE subjectId = :subjectId")
     suspend fun getQuestionsForSubject(subjectId: Int): List<QuestionEntity>
+
+    @Query("SELECT COUNT(*) FROM questions WHERE subjectId = :subjectId")
+    suspend fun getQuestionsCount(subjectId: Int): Int
 
     @Query("DELETE FROM questions WHERE subjectId = :subjectId")
     suspend fun deleteQuestionsForSubject(subjectId: Int)

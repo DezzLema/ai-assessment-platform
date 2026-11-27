@@ -19,6 +19,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentvt.data.local.QuestionEntity
 import ru.ritg.assessmentvt.data.local.SubjectEntity
 import ru.ritg.assessmentvt.data.local.UserEntity
+import ru.ritg.assessmentvt.data.model.Directions
+import ru.ritg.assessmentvt.ui.admin.results.AdminResultsTab
 import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -28,7 +30,7 @@ fun AdminPanelScreen(
     viewModel: AdminViewModel = hiltViewModel()
 ) {
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("Пользователи", "Предметы", "Вопросы")
+    val tabs = listOf("Пользователи", "Предметы", "Вопросы", "Результаты")
 
     val users by viewModel.users.collectAsState()
     val subjects by viewModel.subjects.collectAsState()
@@ -52,7 +54,10 @@ fun AdminPanelScreen(
         }
     ) { paddingValues ->
         Column(modifier = Modifier.padding(paddingValues).fillMaxSize()) {
-            TabRow(selectedTabIndex = selectedTab) {
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 0.dp
+            ) {
                 tabs.forEachIndexed { index, title ->
                     Tab(
                         selected = selectedTab == index,
@@ -66,6 +71,7 @@ fun AdminPanelScreen(
                 0 -> UsersTab(users, viewModel)
                 1 -> SubjectsTab(subjects, viewModel)
                 2 -> QuestionsTab(subjects, viewModel)
+                3 -> AdminResultsTab()
             }
         }
     }
@@ -81,8 +87,8 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
             Text(if (showAddForm) "Скрыть форму" else "Добавить пользователя")
         }
         if (showAddForm) {
-            AddUserForm(onAdd = { name, email, pass, role ->
-                viewModel.addUser(name, email, pass, role)
+            AddUserForm(onAdd = { name, email, pass, role, direction ->
+                viewModel.addUser(name, email, pass, role, direction)
                 showAddForm = false
             })
         }
@@ -94,6 +100,9 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(user.fullName, fontWeight = FontWeight.Bold)
                             Text("${user.email} • ${user.role}", fontSize = 12.sp)
+                            if (user.direction.isNotBlank()) {
+                                Text(user.direction, fontSize = 12.sp)
+                            }
                         }
                         IconButton(onClick = { viewModel.deleteUser(user.id) }) {
                             Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
@@ -105,17 +114,48 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddUserForm(onAdd: (String, String, String, String) -> Unit) {
+fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("STUDENT") }
+    var direction by remember { mutableStateOf(Directions.default) }
+    var directionExpanded by remember { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("ФИО") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Пароль") }, modifier = Modifier.fillMaxWidth())
+            ExposedDropdownMenuBox(
+                expanded = directionExpanded,
+                onExpandedChange = { directionExpanded = it },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = direction,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Направление") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = directionExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = directionExpanded,
+                    onDismissRequest = { directionExpanded = false }
+                ) {
+                    Directions.list.forEach { item ->
+                        DropdownMenuItem(
+                            text = { Text(item) },
+                            onClick = {
+                                direction = item
+                                directionExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
                 Text("Роль: ")
                 FilterChip(selected = role == "STUDENT", onClick = { role = "STUDENT" }, label = { Text("Студент") })
@@ -124,7 +164,7 @@ fun AddUserForm(onAdd: (String, String, String, String) -> Unit) {
                 Spacer(modifier = Modifier.width(8.dp))
                 FilterChip(selected = role == "ADMIN", onClick = { role = "ADMIN" }, label = { Text("Админ") })
             }
-            Button(onClick = { onAdd(name, email, pass, role) }, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { onAdd(name, email, pass, role, direction) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Создать")
             }
         }

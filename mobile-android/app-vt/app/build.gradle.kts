@@ -45,6 +45,11 @@ android {
     }
 }
 
+ksp {
+    // Схема Room нужна для проверки и написания миграций
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

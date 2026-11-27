@@ -33,9 +33,17 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch { _users.value = userDao.getAllUsers() }
     }
 
-    fun addUser(fullName: String, email: String, pass: String, role: String) {
+    fun addUser(fullName: String, email: String, pass: String, role: String, direction: String) {
         viewModelScope.launch {
-            userDao.insertUser(UserEntity(fullName = fullName, email = email, password = pass, role = role))
+            userDao.insertUser(
+                UserEntity(
+                    fullName = fullName,
+                    email = email,
+                    password = pass,
+                    role = role,
+                    direction = direction
+                )
+            )
             loadUsers()
         }
     }
