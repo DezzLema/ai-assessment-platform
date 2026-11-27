@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material3.*
@@ -174,6 +175,9 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
 @Composable
 fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
     var showAddForm by remember { mutableStateOf(false) }
+    val materialsState by viewModel.materialsState.collectAsState()
+    val materialSubject = subjects.firstOrNull { it.id == materialsState.subjectId }
+
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.Add, contentDescription = null)
@@ -195,12 +199,27 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                             Text(subject.title, fontWeight = FontWeight.Bold)
                             Text("Дедлайн: ${subject.deadline} • Вопросов: ${subject.questionsCount}", fontSize = 12.sp)
                         }
+                        IconButton(onClick = { viewModel.openMaterials(subject.id) }) {
+                            Icon(
+                                Icons.Default.AttachFile,
+                                contentDescription = "Материалы",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(onClick = { viewModel.deleteSubject(subject) }) {
                             Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
             }
+        }
+
+        if (materialSubject != null) {
+            MaterialsDialog(
+                subject = materialSubject,
+                viewModel = viewModel,
+                onClose = viewModel::closeMaterials
+            )
         }
     }
 }

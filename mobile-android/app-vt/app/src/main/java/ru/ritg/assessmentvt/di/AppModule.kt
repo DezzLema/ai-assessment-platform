@@ -40,6 +40,25 @@ object AppModule {
         }
     }
 
+    /**
+     * Миграция 5 -> 6: файлы-материалы, привязанные к предмету.
+     */
+    private val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `materials` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`subjectId` INTEGER NOT NULL, " +
+                    "`originalName` TEXT NOT NULL, " +
+                    "`mimeType` TEXT NOT NULL, " +
+                    "`sizeBytes` INTEGER NOT NULL, " +
+                    "`storedFileName` TEXT NOT NULL, " +
+                    "`addedAt` INTEGER NOT NULL)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_materials_subjectId` ON `materials` (`subjectId`)")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideMockRepository(): MockRepository = MockRepository()
@@ -56,7 +75,7 @@ object AppModule {
             AppDatabase::class.java,
             "assessment_database"
         )
-            .addMigrations(MIGRATION_4_5)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -67,6 +86,11 @@ object AppModule {
         SessionManager(context)
 
     @Provides
+    @Singleton
+    fun provideMaterialStorage(@ApplicationContext context: Context): MaterialStorage =
+        MaterialStorage(context)
+
+    @Provides
     fun provideDialogLogDao(db: AppDatabase): DialogLogDao = db.dialogLogDao()
     @Provides
     fun provideUserDao(db: AppDatabase): UserDao = db.userDao()
@@ -74,4 +98,6 @@ object AppModule {
     fun provideSubjectDao(db: AppDatabase): SubjectDao = db.subjectDao()
     @Provides
     fun provideAttemptDao(db: AppDatabase): AttemptDao = db.attemptDao()
+    @Provides
+    fun provideMaterialDao(db: AppDatabase): MaterialDao = db.materialDao()
 }

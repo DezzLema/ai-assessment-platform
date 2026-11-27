@@ -15,11 +15,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import ru.ritg.assessmentvt.ui.components.MaterialRow
+import ru.ritg.assessmentvt.utils.formatFileSize
+import ru.ritg.assessmentvt.utils.materialTypeLabel
+import ru.ritg.assessmentvt.utils.openMaterial
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -33,6 +38,7 @@ fun DisciplineDetailScreen(
     viewModel: DisciplineDetailViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
 
     LaunchedEffect(disciplineId) {
         viewModel.load(disciplineId)
@@ -225,11 +231,22 @@ fun DisciplineDetailScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Text(
-                        text = "Материалы не загружены",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (currentState.materials.isEmpty()) {
+                        Text(
+                            text = "Материалы не загружены",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        currentState.materials.forEach { material ->
+                            MaterialRow(
+                                name = material.originalName,
+                                details = "${materialTypeLabel(material.mimeType, material.originalName)} • " +
+                                    formatFileSize(material.sizeBytes),
+                                onClick = { openMaterial(context, material) }
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(24.dp))
                 }

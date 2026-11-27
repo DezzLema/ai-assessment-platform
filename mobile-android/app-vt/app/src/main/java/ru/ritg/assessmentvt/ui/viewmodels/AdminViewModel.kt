@@ -1,11 +1,17 @@
 package ru.ritg.assessmentvt.ui.viewmodels
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.local.MaterialDao
+import ru.ritg.assessmentvt.data.local.MaterialEntity
+import ru.ritg.assessmentvt.data.local.MaterialStorage
 import ru.ritg.assessmentvt.data.local.QuestionEntity
 import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.local.SubjectEntity
@@ -13,10 +19,20 @@ import ru.ritg.assessmentvt.data.local.UserDao
 import ru.ritg.assessmentvt.data.local.UserEntity
 import javax.inject.Inject
 
+data class MaterialsUiState(
+    val subjectId: Int? = null,
+    val isLoading: Boolean = false,
+    val isUploading: Boolean = false,
+    val materials: List<MaterialEntity> = emptyList(),
+    val error: String? = null
+)
+
 @HiltViewModel
 class AdminViewModel @Inject constructor(
     private val userDao: UserDao,
-    private val subjectDao: SubjectDao
+    private val subjectDao: SubjectDao,
+    private val materialDao: MaterialDao,
+    private val materialStorage: MaterialStorage
 ) : ViewModel() {
 
     private val _users = MutableStateFlow<List<UserEntity>>(emptyList())
@@ -28,6 +44,10 @@ class AdminViewModel @Inject constructor(
     // Состояние для вопросов текущего выбранного предмета
     private val _questions = MutableStateFlow<List<QuestionEntity>>(emptyList())
     val questions: StateFlow<List<QuestionEntity>> = _questions
+
+    // Состояние диалога материалов конкретного предмета
+    private val _materialsState = MutableStateFlow(MaterialsUiState())
+    val materialsState: StateFlow<MaterialsUiState> = _materialsState.asStateFlow()
 
     fun loadUsers() {
         viewModelScope.launch { _users.value = userDao.getAllUsers() }
@@ -69,7 +89,12 @@ class AdminViewModel @Inject constructor(
     fun deleteSubject(subject: SubjectEntity) {
         viewModelScope.launch {
             subjectDao.deleteQuestionsForSubject(subject.id)
+            materialDao.deleteForSubject(subject.id)
+            materialStorage.deleteAll(subject.id)
             subjectDao.deleteSubject(subject)
+            if (_materialsState.value.subjectId == subject.id) {
+                _materialsState.value = MaterialsUiState()
+            }
             loadSubjects()
         }
     }
@@ -94,6 +119,70 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             subjectDao.updateQuestion(question)
             loadQuestionsForSubject(question.subjectId)
+        }
+    }
+
+    // --- Материалы предмета ---
+
+    fun openMaterials(subjectId: Int) {
+        _materialsState.value = MaterialsUiState(subjectId = subjectId, isLoading = true)
+        viewModelScope.launch {
+            try {
+                val materials = materialDao.getForSubject(subjectId)
+                _materialsState.update { it.copy(isLoading = false, materials = materials) }
+            } catch (e: Exception) {
+                _materialsState.update {
+                    it.copy(isLoading = false, error = e.message ?: "Ошибка загрузки материалов")
+                }
+            }
+        }
+    }
+
+    fun closeMaterials() {
+        _materialsState.value = MaterialsUiState()
+    }
+
+    fun addMaterial(uri: Uri) {
+        val subjectId = _materialsState.value.subjectId ?: return
+        viewModelScope.launch {
+            _materialsState.update { it.copy(isUploading = true, error = null) }
+            try {
+                materialStorage.save(subjectId, uri).fold(
+                    onSuccess = { material -> materialDao.insert(material) },
+                    onFailure = { error ->
+                        _materialsState.update {
+                            it.copy(error = error.message ?: "Не удалось прикрепить файл")
+                        }
+                    }
+                )
+                _materialsState.update {
+                    it.copy(
+                        isUploading = false,
+                        materials = materialDao.getForSubject(subjectId)
+                    )
+                }
+            } catch (e: Exception) {
+                _materialsState.update {
+                    it.copy(isUploading = false, error = e.message ?: "Ошибка загрузки файла")
+                }
+            }
+        }
+    }
+
+    fun deleteMaterial(material: MaterialEntity) {
+        viewModelScope.launch {
+            try {
+                materialStorage.delete(material)
+                materialDao.delete(material)
+                val subjectId = _materialsState.value.subjectId ?: material.subjectId
+                _materialsState.update {
+                    it.copy(materials = materialDao.getForSubject(subjectId))
+                }
+            } catch (e: Exception) {
+                _materialsState.update {
+                    it.copy(error = e.message ?: "Не удалось удалить файл")
+                }
+            }
         }
     }
 }

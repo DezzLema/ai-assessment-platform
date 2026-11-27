@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.local.AttemptDao
+import ru.ritg.assessmentvt.data.local.MaterialDao
+import ru.ritg.assessmentvt.data.local.MaterialEntity
 import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.local.SubjectEntity
@@ -20,7 +22,8 @@ sealed interface DisciplineDetailUiState {
     data class Success(
         val subject: SubjectEntity,
         val availableQuestions: Int,
-        val bestScore: Int?
+        val bestScore: Int?,
+        val materials: List<MaterialEntity>
     ) : DisciplineDetailUiState {
         /** Сколько вопросов реально попадёт в попытку (с учётом настройки админа). */
         val questionsToPass: Int
@@ -36,6 +39,7 @@ sealed interface DisciplineDetailUiState {
 class DisciplineDetailViewModel @Inject constructor(
     private val subjectDao: SubjectDao,
     private val attemptDao: AttemptDao,
+    private val materialDao: MaterialDao,
     private val sessionManager: SessionManager
 ) : ViewModel() {
 
@@ -54,6 +58,7 @@ class DisciplineDetailViewModel @Inject constructor(
                 }
 
                 val availableQuestions = subjectDao.getQuestionsCount(subject.id)
+                val materials = materialDao.getForSubject(subject.id)
                 val userId = sessionManager.userId.first()
                 val bestScore = if (userId > 0) {
                     attemptDao.getBestScore(userId, subject.id)
@@ -64,7 +69,8 @@ class DisciplineDetailViewModel @Inject constructor(
                 _state.value = DisciplineDetailUiState.Success(
                     subject = subject,
                     availableQuestions = availableQuestions,
-                    bestScore = bestScore
+                    bestScore = bestScore,
+                    materials = materials
                 )
             } catch (e: Exception) {
                 _state.value = DisciplineDetailUiState.Error(e.message ?: "Ошибка загрузки")
