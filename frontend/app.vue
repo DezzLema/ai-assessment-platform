@@ -5,6 +5,8 @@ const mode = ref('login')
 const user = ref(null)
 const subjects = ref([])
 const attempts = ref([])
+const currentAttempt = ref(null)
+const draftMessage = ref('')
 const busy = ref(false)
 const message = ref('')
 const errorMessage = ref('')
@@ -80,6 +82,95 @@ async function loadDashboard() {
   attempts.value = attemptResult.data
 }
 
+async function selectAttempt(attemptId) {
+  errorMessage.value = ''
+
+  try {
+    const result = await apiRequest(`/api/attempts/${attemptId}`)
+    currentAttempt.value = result.data
+    draftMessage.value = ''
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  }
+}
+
+async function startAttempt(subject) {
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    const result = await apiRequest(`/api/subjects/${subject.id}/attempts`, {
+      method: 'POST',
+    })
+
+    await loadDashboard()
+    await selectAttempt(result.data.id)
+    message.value = 'Попытка начата.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function sendMessage() {
+  const content = draftMessage.value.trim()
+
+  if (!content || !currentAttempt.value || busy.value) return
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    const result = await apiRequest(
+      `/api/attempts/${currentAttempt.value.id}/messages`,
+      {
+        method: 'POST',
+        body: { content },
+      },
+    )
+
+    currentAttempt.value.messages = [
+      ...(currentAttempt.value.messages || []),
+      result.data,
+    ]
+    draftMessage.value = ''
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function completeAttempt() {
+  if (!currentAttempt.value || busy.value) return
+
+  const confirmed = window.confirm('Завершить попытку? После этого отправлять сообщения будет нельзя.')
+  if (!confirmed) return
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    const attemptId = currentAttempt.value.id
+
+    await apiRequest(`/api/attempts/${attemptId}/complete`, {
+      method: 'POST',
+    })
+
+    await loadDashboard()
+    await selectAttempt(attemptId)
+    message.value = 'Попытка завершена.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
 async function login() {
   busy.value = true
   message.value = ''
@@ -141,34 +232,17 @@ async function verifyRegistration() {
   }
 }
 
-async function startAttempt(subject) {
-  busy.value = true
-  message.value = ''
-  errorMessage.value = ''
-
-  try {
-    await apiRequest(`/api/subjects/\${subject.id}/attempts`, {
-      method: 'POST',
-    })
-
-    await loadDashboard()
-    message.value = 'Попытка создана.'
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    busy.value = false
-  }
-}
-
 async function logout() {
   busy.value = true
   errorMessage.value = ''
 
   try {
     await apiRequest('/api/logout', { method: 'POST' })
+
     user.value = null
     subjects.value = []
     attempts.value = []
+    currentAttempt.value = null
     message.value = 'Вы вышли из системы.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
@@ -182,6 +256,12 @@ function selectMode(nextMode) {
   message.value = ''
   errorMessage.value = ''
   codeRequested.value = false
+}
+
+function formatDate(value) {
+  if (!value) return '—'
+
+  return new Date(value).toLocaleString('ru-RU')
 }
 
 onMounted(async () => {
@@ -205,43 +285,119 @@ onMounted(async () => {
         <p>Вы вошли как <strong>{{ user.role }}</strong>.</p>
         <p>{{ user.email }}</p>
 
-        <section class="dashboard-section">
-          <h3>Доступные предметы</h3>
+        <div class="dashboard">
+          <section class="dashboard-section">
+            <h3>Доступные предметы</h3>
 
-          <p v-if="subjects.length === 0">
-            Активных предметов пока нет.
-          </p>
+            <p v-if="subjects.length === 0" class="muted">
+              Активных предметов пока нет.
+            </p>
 
-          <article
-            v-for="subject in subjects"
-            :key="subject.id"
-            class="item"
-          >
-            <h4>{{ subject.name }}</h4>
-            <p v-if="subject.description">{{ subject.description }}</p>
-            <button :disabled="busy" @click="startAttempt(subject)">
-              {{ busy ? 'Подождите…' : 'Начать попытку' }}
-            </button>
-          </article>
-        </section>
+            <article
+              v-for="subject in subjects"
+              :key="subject.id"
+              class="item"
+            >
+              <h4>{{ subject.name }}</h4>
+              <p v-if="subject.description">{{ subject.description }}</p>
+              <p v-if="subject.max_attempts" class="muted">
+                Максимум попыток: {{ subject.max_attempts }}
+              </p>
 
-        <section class="dashboard-section">
-          <h3>Мои попытки</h3>
+              <button :disabled="busy" @click="startAttempt(subject)">
+                {{ busy ? 'Подождите…' : 'Начать попытку' }}
+              </button>
+            </article>
+          </section>
 
-          <p v-if="attempts.length === 0">
-            Попыток пока нет.
-          </p>
+          <section class="dashboard-section">
+            <h3>Мои попытки</h3>
 
-          <ul v-else class="attempt-list">
-            <li v-for="attempt in attempts" :key="attempt.id">
-              {{ attempt.subject?.name || 'Предмет' }}
-              — {{ attempt.status }}
-              — {{ new Date(attempt.started_at).toLocaleString('ru-RU') }}
-            </li>
-          </ul>
-        </section>
+            <p v-if="attempts.length === 0" class="muted">
+              Попыток пока нет.
+            </p>
 
-        <button :disabled="busy" @click="logout">
+            <ul v-else class="attempt-list">
+              <li v-for="attempt in attempts" :key="attempt.id">
+                <button
+                  class="attempt-link"
+                  :class="{ selected: currentAttempt?.id === attempt.id }"
+                  @click="selectAttempt(attempt.id)"
+                >
+                  <span>
+                    {{ attempt.subject?.name || 'Предмет' }}
+                    — {{ attempt.status }}
+                  </span>
+                  <small>{{ formatDate(attempt.started_at) }}</small>
+                </button>
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="currentAttempt" class="chat-section">
+            <div class="chat-heading">
+              <div>
+                <h3>{{ currentAttempt.subject?.name || 'Попытка' }}</h3>
+                <p class="muted">
+                  Статус: {{ currentAttempt.status }}
+                </p>
+              </div>
+
+              <button
+                v-if="currentAttempt.status === 'in_progress'"
+                class="secondary-button"
+                :disabled="busy"
+                @click="completeAttempt"
+              >
+                Завершить
+              </button>
+            </div>
+
+            <div class="messages">
+              <p v-if="!currentAttempt.messages?.length" class="muted">
+                Сообщений пока нет. Отправьте первый ответ.
+              </p>
+
+              <article
+                v-for="chatMessage in currentAttempt.messages"
+                :key="chatMessage.id"
+                class="chat-message"
+                :class="`chat-message--\${chatMessage.role}`"
+              >
+                <strong>
+                  {{ chatMessage.role === 'user' ? 'Вы' : 'Ассистент' }}
+                </strong>
+                <p>{{ chatMessage.content }}</p>
+                <small>{{ formatDate(chatMessage.created_at) }}</small>
+              </article>
+            </div>
+
+            <form
+              v-if="currentAttempt.status === 'in_progress'"
+              class="message-form"
+              @submit.prevent="sendMessage"
+            >
+              <label for="attempt-message">Ваше сообщение</label>
+              <textarea
+                id="attempt-message"
+                v-model="draftMessage"
+                rows="3"
+                maxlength="10000"
+                placeholder="Введите ответ…"
+                required
+              />
+              <button :disabled="busy || !draftMessage.trim()" type="submit">
+                {{ busy ? 'Отправляем…' : 'Отправить' }}
+              </button>
+            </form>
+
+            <p v-else class="muted">
+              Попытка завершена. Отправка сообщений недоступна.
+            </p>
+          </section>
+        </div>
+
+        <button class="logout-button" :disabled="busy" @click="logout">
           {{ busy ? 'Подождите…' : 'Выйти' }}
         </button>
       </template>
@@ -263,7 +419,7 @@ onMounted(async () => {
           </button>
         </div>
 
-        <form v-if="mode === 'login'" @submit.prevent="login">
+        <form v-if="mode === 'login'" class="auth-form" @submit.prevent="login">
           <label>
             Электронная почта
             <input
@@ -291,6 +447,7 @@ onMounted(async () => {
 
         <form
           v-else
+          class="auth-form"
           @submit.prevent="codeRequested ? verifyRegistration() : requestRegistrationCode()"
         >
           <label>
@@ -380,6 +537,12 @@ body {
   background: #f3f5f9;
 }
 
+button,
+input,
+textarea {
+  font: inherit;
+}
+
 .page {
   min-height: 100vh;
   display: grid;
@@ -388,7 +551,7 @@ body {
 }
 
 .card {
-  width: min(100%, 520px);
+  width: min(100%, 780px);
   padding: 32px;
   border-radius: 16px;
   background: white;
@@ -417,7 +580,8 @@ h1 {
   color: white;
 }
 
-form {
+.auth-form,
+.message-form {
   display: grid;
   gap: 16px;
 }
@@ -428,21 +592,24 @@ label {
   font-size: 14px;
 }
 
-input {
+input,
+textarea {
   width: 100%;
   padding: 11px 12px;
   border: 1px solid #cbd3df;
   border-radius: 8px;
-  font: inherit;
+}
+
+textarea {
+  resize: vertical;
 }
 
 button {
-  padding: 12px 16px;
+  padding: 11px 15px;
   border: 0;
   border-radius: 8px;
   background: #263c70;
   color: white;
-  font: inherit;
   cursor: pointer;
 }
 
@@ -451,8 +618,14 @@ button:disabled {
   cursor: wait;
 }
 
-.dashboard-section {
-  margin-top: 28px;
+.dashboard {
+  display: grid;
+  gap: 12px;
+}
+
+.dashboard-section,
+.chat-section {
+  margin-top: 20px;
 }
 
 .item {
@@ -467,11 +640,91 @@ button:disabled {
 }
 
 .attempt-list {
-  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
 }
 
-.attempt-list li {
+.attempt-link {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  text-align: left;
+  background: #edf1f7;
+  color: #24324a;
+}
+
+.attempt-link.selected {
+  outline: 2px solid #263c70;
+}
+
+.attempt-link small {
+  color: #5a6475;
+}
+
+.chat-section {
+  padding-top: 18px;
+  border-top: 1px solid #e0e5ed;
+}
+
+.chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.chat-heading h3 {
+  margin-bottom: 4px;
+}
+
+.secondary-button {
+  background: #59677e;
+}
+
+.messages {
+  display: grid;
+  gap: 12px;
+  max-height: 420px;
+  overflow-y: auto;
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid #e0e5ed;
+  border-radius: 10px;
+  background: #f8f9fb;
+}
+
+.chat-message {
+  max-width: 85%;
+  padding: 12px;
+  border-radius: 10px;
+  background: white;
+  border: 1px solid #e0e5ed;
+  overflow-wrap: anywhere;
+}
+
+.chat-message--user {
+  justify-self: end;
+  background: #eaf0ff;
+}
+
+.chat-message p {
   margin: 8px 0;
+  white-space: pre-wrap;
+}
+
+.chat-message small {
+  color: #667085;
+}
+
+.logout-button {
+  margin-top: 20px;
+}
+
+.muted {
+  color: #667085;
 }
 
 .message {
@@ -480,5 +733,21 @@ button:disabled {
 
 .error {
   color: #b42318;
+}
+
+@media (max-width: 600px) {
+  .card {
+    padding: 22px;
+  }
+
+  .chat-heading,
+  .attempt-link {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .chat-message {
+    max-width: 100%;
+  }
 }
 </style>
