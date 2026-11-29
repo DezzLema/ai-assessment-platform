@@ -5,12 +5,15 @@ const mode = ref('login')
 const user = ref(null)
 const subjects = ref([])
 const attempts = ref([])
+const adminSubjects = ref([])
+const adminUsers = ref([])
 const currentAttempt = ref(null)
 const draftMessage = ref('')
 const busy = ref(false)
 const message = ref('')
 const errorMessage = ref('')
 const codeRequested = ref(false)
+const editingSubjectId = ref(null)
 
 const loginForm = reactive({
   email: '',
@@ -24,6 +27,19 @@ const registrationForm = reactive({
   password: '',
   password_confirmation: '',
 })
+
+const subjectForm = reactive({
+  name: '',
+  description: '',
+  is_active: true,
+  max_attempts: '',
+})
+
+const availableRoles = [
+  { value: 'user', label: 'Пользователь' },
+  { value: 'staff', label: 'Сотрудник' },
+  { value: 'admin', label: 'Администратор' },
+]
 
 function readCsrfToken() {
   const cookie = document.cookie
@@ -73,13 +89,30 @@ function getErrorMessage(error) {
 }
 
 async function loadDashboard() {
-  const [subjectResult, attemptResult] = await Promise.all([
+  const requests = [
     apiRequest('/api/subjects'),
     apiRequest('/api/attempts'),
-  ])
+  ]
 
-  subjects.value = subjectResult.data
-  attempts.value = attemptResult.data
+  if (user.value?.role === 'admin') {
+    requests.push(
+      apiRequest('/api/admin/subjects'),
+      apiRequest('/api/admin/users'),
+    )
+  }
+
+  const results = await Promise.all(requests)
+
+  subjects.value = results[0].data
+  attempts.value = results[1].data
+
+  if (user.value?.role === 'admin') {
+    adminSubjects.value = results[2].data
+    adminUsers.value = results[3].data
+  } else {
+    adminSubjects.value = []
+    adminUsers.value = []
+  }
 }
 
 async function selectAttempt(attemptId) {
@@ -147,7 +180,9 @@ async function sendMessage() {
 async function completeAttempt() {
   if (!currentAttempt.value || busy.value) return
 
-  const confirmed = window.confirm('Завершить попытку? После этого отправлять сообщения будет нельзя.')
+  const confirmed = window.confirm(
+    'Завершить попытку? После этого отправлять сообщения будет нельзя.',
+  )
   if (!confirmed) return
 
   busy.value = true
@@ -169,6 +204,144 @@ async function completeAttempt() {
   } finally {
     busy.value = false
   }
+}
+
+function resetSubjectForm() {
+  editingSubjectId.value = null
+  subjectForm.name = ''
+  subjectForm.description = ''
+  subjectForm.is_active = true
+  subjectForm.max_attempts = ''
+}
+
+function editSubject(subject) {
+  editingSubjectId.value = subject.id
+  subjectForm.name = subject.name
+  subjectForm.description = subject.description || ''
+  subjectForm.is_active = subject.is_active
+  subjectForm.max_attempts = subject.max_attempts ?? ''
+  message.value = ''
+  errorMessage.value = ''
+}
+
+async function saveSubject() {
+  if (busy.value) return
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  const payload = {
+    name: subjectForm.name.trim(),
+    description: subjectForm.description.trim() || null,
+    is_active: subjectForm.is_active,
+    max_attempts:
+      subjectForm.max_attempts === '' ? null : Number(subjectForm.max_attempts),
+  }
+
+  try {
+    if (editingSubjectId.value) {
+      await apiRequest(`/api/admin/subjects/${editingSubjectId.value}`, {
+        method: 'PATCH',
+        body: payload,
+      })
+      message.value = 'Предмет обновлён.'
+    } else {
+      await apiRequest('/api/admin/subjects', {
+        method: 'POST',
+        body: payload,
+      })
+      message.value = 'Предмет создан.'
+    }
+
+    resetSubjectForm()
+    await loadDashboard()
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function toggleSubject(subject) {
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    await apiRequest(`/api/admin/subjects/${subject.id}`, {
+      method: 'PATCH',
+      body: { is_active: !subject.is_active },
+    })
+
+    await loadDashboard()
+    message.value = subject.is_active
+      ? 'Предмет деактивирован.'
+      : 'Предмет активирован.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteSubject(subject) {
+  if (busy.value) return
+
+  const confirmed = window.confirm(
+    `Удалить предмет «${subject.name}»? Это действие нельзя отменить.`,
+  )
+  if (!confirmed) return
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    await apiRequest(`/api/admin/subjects/${subject.id}`, {
+      method: 'DELETE',
+    })
+
+    await loadDashboard()
+    message.value = 'Предмет удалён.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function updateUserRole(account, event) {
+  const newRole = event.target.value
+  const previousRole = account.role
+
+  if (newRole === previousRole || account.id === user.value?.id || busy.value) {
+    event.target.value = previousRole
+    return
+  }
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    const result = await apiRequest(`/api/admin/users/${account.id}/role`, {
+      method: 'PATCH',
+      body: { role: newRole },
+    })
+
+    account.role = result.data.role
+    message.value = `Роль пользователя ${account.email} обновлена.`
+  } catch (error) {
+    event.target.value = previousRole
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+function roleLabel(role) {
+  return availableRoles.find((item) => item.value === role)?.label || role
 }
 
 async function login() {
@@ -242,6 +415,8 @@ async function logout() {
     user.value = null
     subjects.value = []
     attempts.value = []
+    adminSubjects.value = []
+    adminUsers.value = []
     currentAttempt.value = null
     message.value = 'Вы вышли из системы.'
   } catch (error) {
@@ -284,6 +459,161 @@ onMounted(async () => {
         <h2>Здравствуйте, {{ user.name }}!</h2>
         <p>Вы вошли как <strong>{{ user.role }}</strong>.</p>
         <p>{{ user.email }}</p>
+
+        <section v-if="user.role === 'admin'" class="admin-section">
+          <h2>Управление предметами</h2>
+
+          <form class="subject-form" @submit.prevent="saveSubject">
+            <h3>{{ editingSubjectId ? 'Редактировать предмет' : 'Новый предмет' }}</h3>
+
+            <label>
+              Название
+              <input
+                v-model.trim="subjectForm.name"
+                type="text"
+                maxlength="255"
+                required
+              >
+            </label>
+
+            <label>
+              Описание
+              <textarea
+                v-model="subjectForm.description"
+                rows="3"
+                maxlength="10000"
+              />
+            </label>
+
+            <label>
+              Максимальное количество попыток
+              <input
+                v-model="subjectForm.max_attempts"
+                type="number"
+                min="1"
+                placeholder="Не задано"
+              >
+              <small class="muted">
+                Оставь пустым, пока лимит не подтверждён заказчиком.
+              </small>
+            </label>
+
+            <label class="checkbox-label">
+              <input v-model="subjectForm.is_active" type="checkbox">
+              Активный предмет
+            </label>
+
+            <div class="button-row">
+              <button :disabled="busy" type="submit">
+                {{ busy ? 'Сохраняем…' : editingSubjectId ? 'Сохранить изменения' : 'Создать предмет' }}
+              </button>
+
+              <button
+                v-if="editingSubjectId"
+                class="secondary-button"
+                :disabled="busy"
+                type="button"
+                @click="resetSubjectForm"
+              >
+                Отмена
+              </button>
+            </div>
+          </form>
+
+          <h3>Все предметы</h3>
+
+          <p v-if="adminSubjects.length === 0" class="muted">
+            Предметов пока нет.
+          </p>
+
+          <article
+            v-for="subject in adminSubjects"
+            :key="subject.id"
+            class="item admin-item"
+          >
+            <div>
+              <h4>{{ subject.name }}</h4>
+              <p v-if="subject.description">{{ subject.description }}</p>
+              <p class="muted">
+                {{ subject.is_active ? 'Активен' : 'Неактивен' }}
+                <span v-if="subject.max_attempts">
+                  · Лимит попыток: {{ subject.max_attempts }}
+                </span>
+              </p>
+            </div>
+
+            <div class="button-row">
+              <button
+                class="secondary-button"
+                :disabled="busy"
+                @click="editSubject(subject)"
+              >
+                Изменить
+              </button>
+
+              <button
+                class="secondary-button"
+                :disabled="busy"
+                @click="toggleSubject(subject)"
+              >
+                {{ subject.is_active ? 'Деактивировать' : 'Активировать' }}
+              </button>
+
+              <button
+                class="danger-button"
+                :disabled="busy"
+                @click="deleteSubject(subject)"
+              >
+                Удалить
+              </button>
+            </div>
+          </article>
+
+          <section class="user-management">
+            <h2>Управление пользователями</h2>
+
+            <p v-if="adminUsers.length === 0" class="muted">
+              Пользователей пока нет.
+            </p>
+
+            <article
+              v-for="account in adminUsers"
+              :key="account.id"
+              class="item user-item"
+            >
+              <div class="user-details">
+                <strong>{{ account.name }}</strong>
+                <span>{{ account.email }}</span>
+                <small class="muted">
+                  {{ account.email_verified_at ? 'Почта подтверждена' : 'Почта не подтверждена' }}
+                  <span v-if="account.direction">
+                    · {{ account.direction.name }}
+                  </span>
+                </small>
+              </div>
+
+              <label class="role-field">
+                Роль
+                <select
+                  :value="account.role"
+                  :disabled="busy || account.id === user.id"
+                  @change="updateUserRole(account, $event)"
+                >
+                  <option
+                    v-for="role in availableRoles"
+                    :key="role.value"
+                    :value="role.value"
+                  >
+                    {{ role.label }}
+                  </option>
+                </select>
+                <small v-if="account.id === user.id" class="muted">
+                  Нельзя изменить собственную роль.
+                </small>
+              </label>
+            </article>
+          </section>
+        </section>
 
         <div class="dashboard">
           <section class="dashboard-section">
@@ -338,9 +668,7 @@ onMounted(async () => {
             <div class="chat-heading">
               <div>
                 <h3>{{ currentAttempt.subject?.name || 'Попытка' }}</h3>
-                <p class="muted">
-                  Статус: {{ currentAttempt.status }}
-                </p>
+                <p class="muted">Статус: {{ currentAttempt.status }}</p>
               </div>
 
               <button
@@ -362,7 +690,7 @@ onMounted(async () => {
                 v-for="chatMessage in currentAttempt.messages"
                 :key="chatMessage.id"
                 class="chat-message"
-                :class="`chat-message--\${chatMessage.role}`"
+                :class="`chat-message--${chatMessage.role}`"
               >
                 <strong>
                   {{ chatMessage.role === 'user' ? 'Вы' : 'Ассистент' }}
@@ -539,7 +867,8 @@ body {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
 }
 
@@ -551,7 +880,7 @@ textarea {
 }
 
 .card {
-  width: min(100%, 780px);
+  width: min(100%, 900px);
   padding: 32px;
   border-radius: 16px;
   background: white;
@@ -581,6 +910,7 @@ h1 {
 }
 
 .auth-form,
+.subject-form,
 .message-form {
   display: grid;
   gap: 16px;
@@ -593,11 +923,17 @@ label {
 }
 
 input,
-textarea {
+textarea,
+select {
   width: 100%;
   padding: 11px 12px;
   border: 1px solid #cbd3df;
   border-radius: 8px;
+  background: white;
+}
+
+input[type='checkbox'] {
+  width: auto;
 }
 
 textarea {
@@ -613,14 +949,76 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
+button:disabled,
+select:disabled {
   opacity: 0.6;
-  cursor: wait;
+  cursor: not-allowed;
 }
 
-.dashboard {
+.dashboard,
+.admin-section {
   display: grid;
   gap: 12px;
+}
+
+.admin-section {
+  margin-top: 30px;
+  padding-top: 20px;
+  border-top: 1px solid #e0e5ed;
+}
+
+.subject-form {
+  padding: 18px;
+  border: 1px solid #e0e5ed;
+  border-radius: 10px;
+  background: #f8f9fb;
+}
+
+.subject-form h3 {
+  margin: 0;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.secondary-button {
+  background: #59677e;
+}
+
+.danger-button {
+  background: #a63838;
+}
+
+.admin-item,
+.user-item {
+  display: grid;
+  gap: 12px;
+}
+
+.user-management {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid #e0e5ed;
+}
+
+.user-details {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+
+.role-field {
+  max-width: 320px;
 }
 
 .dashboard-section,
@@ -680,10 +1078,6 @@ button:disabled {
   margin-bottom: 4px;
 }
 
-.secondary-button {
-  background: #59677e;
-}
-
 .messages {
   display: grid;
   gap: 12px;
@@ -699,9 +1093,9 @@ button:disabled {
 .chat-message {
   max-width: 85%;
   padding: 12px;
+  border: 1px solid #e0e5ed;
   border-radius: 10px;
   background: white;
-  border: 1px solid #e0e5ed;
   overflow-wrap: anywhere;
 }
 

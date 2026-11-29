@@ -3,6 +3,8 @@
 use App\Http\Controllers\Api\AssessmentAttemptController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\RegistrationController;
+use App\Http\Controllers\Api\SubjectController;
+use App\Http\Controllers\Api\UserManagementController;
 use App\Models\Direction;
 use Illuminate\Support\Facades\Route;
 
@@ -34,6 +36,14 @@ Route::middleware('throttle:5,1')->post(
 );
 
 Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/admin/subjects', [SubjectController::class, 'index']);
+    Route::post('/admin/subjects', [SubjectController::class, 'store']);
+    Route::patch('/admin/subjects/{subject}', [SubjectController::class, 'update']);
+    Route::delete('/admin/subjects/{subject}', [SubjectController::class, 'destroy']);
+
+    Route::get('/admin/users', [UserManagementController::class, 'index']);
+    Route::patch('/admin/users/{user}/role', [UserManagementController::class, 'updateRole']);
+
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
