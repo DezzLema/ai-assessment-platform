@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AssessmentAttempt;
 use App\Models\Subject;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,9 +24,18 @@ class AssessmentAttemptController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $attempts = $request->user()
-            ->assessmentAttempts()
+        $canViewAllAttempts = $this->canViewAllAttempts($request);
+
+        $attempts = AssessmentAttempt::query()
             ->with('subject:id,name')
+            ->when(
+                $canViewAllAttempts,
+                fn ($query) => $query->with('user:id,name,email')
+            )
+            ->when(
+                ! $canViewAllAttempts,
+                fn ($query) => $query->where('user_id', $request->user()->id)
+            )
             ->orderByDesc('started_at')
             ->get([
                 'id',
@@ -57,13 +67,25 @@ class AssessmentAttemptController extends Controller
 
     public function show(Request $request, int $attemptId): JsonResponse
     {
-        $attempt = $request->user()
-            ->assessmentAttempts()
-            ->with([
-                'subject:id,name',
-                'messages:id,assessment_attempt_id,role,content,metadata,created_at',
-            ])
-            ->findOrFail($attemptId);
+        $canViewAllAttempts = $this->canViewAllAttempts($request);
+
+        $relations = [
+            'subject:id,name',
+            'messages:id,assessment_attempt_id,role,content,metadata,created_at',
+        ];
+
+        if ($canViewAllAttempts) {
+            $relations[] = 'user:id,name,email';
+        }
+
+        $query = AssessmentAttempt::query()
+            ->with($relations)
+            ->when(
+                ! $canViewAllAttempts,
+                fn ($query) => $query->where('user_id', $request->user()->id)
+            );
+
+        $attempt = $query->findOrFail($attemptId);
 
         return response()->json(['data' => $attempt]);
     }
@@ -80,7 +102,11 @@ class AssessmentAttemptController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($attemptId);
 
-            abort_unless($attempt->status === 'in_progress', 422, 'Попытка уже завершена.');
+            abort_unless(
+                $attempt->status === 'in_progress',
+                422,
+                'Попытка уже завершена.'
+            );
 
             return $attempt->messages()->create([
                 'role' => 'user',
@@ -99,7 +125,11 @@ class AssessmentAttemptController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($attemptId);
 
-            abort_unless($attempt->status === 'in_progress', 422, 'Попытка уже завершена.');
+            abort_unless(
+                $attempt->status === 'in_progress',
+                422,
+                'Попытка уже завершена.'
+            );
 
             $attempt->forceFill([
                 'status' => 'completed',
@@ -110,5 +140,14 @@ class AssessmentAttemptController extends Controller
         });
 
         return response()->json(['data' => $attempt]);
+    }
+
+    private function canViewAllAttempts(Request $request): bool
+    {
+        return in_array(
+            $request->user()->role,
+            [User::ROLE_ADMIN, User::ROLE_STAFF],
+            true
+        );
     }
 }

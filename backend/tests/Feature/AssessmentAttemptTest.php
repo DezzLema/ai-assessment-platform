@@ -122,6 +122,67 @@ class AssessmentAttemptTest extends TestCase
             ->assertJsonPath('data.0.id', $ownAttempt->id);
     }
 
+    public function test_admin_and_staff_can_list_all_attempts(): void
+    {
+        $owner = User::factory()->create();
+        $otherUser = User::factory()->create();
+        $admin = User::factory()->create();
+        $staff = User::factory()->create();
+
+        $admin->forceFill(['role' => User::ROLE_ADMIN])->save();
+        $staff->forceFill(['role' => User::ROLE_STAFF])->save();
+
+        $subject = Subject::create(['name' => 'Тестовый предмет']);
+
+        $owner->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'completed',
+            'started_at' => now(),
+            'result' => ['score' => 80],
+        ]);
+
+        $otherUser->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'completed',
+            'started_at' => now()->subMinute(),
+            'result' => ['score' => 65],
+        ]);
+
+        foreach ([$admin, $staff] as $manager) {
+            $this->actingAs($manager)
+                ->getJson('/api/attempts')
+                ->assertOk()
+                ->assertJsonCount(2, 'data')
+                ->assertJsonFragment([
+                    'id' => $owner->id,
+                    'email' => $owner->email,
+                ]);
+        }
+    }
+
+    public function test_staff_can_view_another_users_attempt_and_result(): void
+    {
+        $owner = User::factory()->create();
+        $staff = User::factory()->create();
+        $staff->forceFill(['role' => User::ROLE_STAFF])->save();
+
+        $subject = Subject::create(['name' => 'Тестовый предмет']);
+
+        $attempt = $owner->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => 'completed',
+            'started_at' => now(),
+            'result' => ['score' => 80],
+        ]);
+
+        $this->actingAs($staff)
+            ->getJson("/api/attempts/{$attempt->id}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $attempt->id)
+            ->assertJsonPath('data.result.score', 80)
+            ->assertJsonPath('data.user.email', $owner->email);
+    }
+
     public function test_user_can_view_messages_in_their_attempt(): void
     {
         $user = User::factory()->create();
