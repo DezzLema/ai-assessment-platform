@@ -17,3 +17,6 @@ captures/
 
 # Прочее
 local.properties
+
+# Артефакты ручного тестирования
+artifacts/

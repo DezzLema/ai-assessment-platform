@@ -14,13 +14,13 @@ class MockAiEvaluator : AnswerEvaluator {
         // Простейшая логика: если ответ длиннее 10 символов, считаем его правильным
         return if (userAnswer.length > 10) {
             EvaluationResult(
-                score = 1,
+                score = 1.0,
                 maxScore = 1,
                 feedback = "Отличный ответ! Вы хорошо владеете темой."
             )
         } else {
             EvaluationResult(
-                score = 0,
+                score = 0.0,
                 maxScore = 1,
                 feedback = "Ответ слишком короткий. Попробуйте раскрыть тему подробнее."
             )

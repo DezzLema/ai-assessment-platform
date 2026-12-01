@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.ai.AiModelRegistry
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
+import ru.ritg.assessmentvt.data.ai.QuestionPointsCodec
 import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.AttemptEntity
 import ru.ritg.assessmentvt.data.local.DialogLog
@@ -24,6 +25,7 @@ import ru.ritg.assessmentvt.data.model.Question
 import ru.ritg.assessmentvt.data.model.QuestionResult
 import ru.ritg.assessmentvt.data.repository.EvaluationResult
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 @HiltViewModel
 class ExamViewModel @Inject constructor(
@@ -59,7 +61,12 @@ class ExamViewModel @Inject constructor(
 
                 // Конвертируем QuestionEntity в Question для UI
                 val allQuestions = dbQuestions.map {
-                    Question(id = it.id.toString(), text = it.text, maxScore = it.maxScore)
+                    Question(
+                        id = it.id.toString(),
+                        text = it.text,
+                        maxScore = it.maxScore,
+                        points = QuestionPointsCodec.decode(it.pointsJson)
+                    )
                 }
 
                 // Если админ задал количество вопросов — берём случайную выборку, иначе все
@@ -172,7 +179,7 @@ class ExamViewModel @Inject constructor(
                     val answer = answers[question.id]?.trim().orEmpty()
                     val evaluation = if (answer.isBlank()) {
                         EvaluationResult(
-                            score = 0,
+                            score = 0.0,
                             maxScore = question.maxScore,
                             feedback = "Ответ не дан"
                         )
@@ -181,9 +188,10 @@ class ExamViewModel @Inject constructor(
                             evaluator.evaluate(question, answer)
                         } catch (e: Exception) {
                             EvaluationResult(
-                                score = 0,
+                                score = 0.0,
                                 maxScore = question.maxScore,
-                                feedback = "Не удалось проверить ответ"
+                                feedback = e.message?.let { "Не удалось проверить ответ: $it" }
+                                    ?: "Не удалось проверить ответ"
                             )
                         }
                     }
@@ -203,8 +211,8 @@ class ExamViewModel @Inject constructor(
 
                 // Итоговый процент по оценкам ИИ
                 val maxScore = snapshot.questions.sumOf { it.maxScore }.coerceAtLeast(1)
-                val earnedScore = results.sumOf { it.score }.coerceIn(0, maxScore)
-                val score = (earnedScore * 100) / maxScore
+                val earnedScore = results.sumOf { it.score }.coerceIn(0.0, maxScore.toDouble())
+                val score = ((earnedScore / maxScore) * 100).roundToInt()
 
                 attemptDao.insertAttempt(
                     AttemptEntity(

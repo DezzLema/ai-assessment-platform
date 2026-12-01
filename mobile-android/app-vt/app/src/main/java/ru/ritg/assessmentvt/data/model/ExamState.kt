@@ -19,7 +19,7 @@ data class ExamState(
 /** Результат проверки одного вопроса ИИ после завершения теста. */
 data class QuestionResult(
     val questionId: String,
-    val score: Int,
+    val score: Double,
     val maxScore: Int,
     val feedback: String,
     val hasAnswer: Boolean

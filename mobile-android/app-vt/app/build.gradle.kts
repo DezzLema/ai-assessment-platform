@@ -69,6 +69,8 @@ dependencies {
     implementation(libs.retrofit)
     implementation(libs.retrofit.serialization)
     implementation(libs.okhttp.logging)
+    implementation(libs.okhttp.core)
+    implementation(libs.pdfbox)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
 

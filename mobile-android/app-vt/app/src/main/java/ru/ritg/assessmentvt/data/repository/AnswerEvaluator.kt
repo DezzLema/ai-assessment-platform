@@ -16,7 +16,7 @@ interface AnswerEvaluator {
 }
 
 data class EvaluationResult(
-    val score: Int, // 0 или 1 (или больше, если система баллов сложнее)
+    val score: Double, // дробный балл: 0.5 — частично верный ответ
     val maxScore: Int,
     val feedback: String // Комментарий от "ИИ" (например, "Верно, но не хватает деталей")
 )

@@ -1,6 +1,7 @@
 package ru.ritg.assessmentvt.data.repository
 
 import kotlinx.coroutines.delay
+import ru.ritg.assessmentvt.data.ai.GeneratedQuestion
 import ru.ritg.assessmentvt.data.ai.MaterialSource
 import ru.ritg.assessmentvt.data.ai.QuestionGenerationRequest
 import ru.ritg.assessmentvt.data.ai.QuestionGenerator
@@ -13,7 +14,7 @@ class MockQuestionGenerator : QuestionGenerator {
     override val modelId: String = "mock-generator"
     override val modelTitle: String = "Заглушка (Mock)"
 
-    override suspend fun generate(request: QuestionGenerationRequest): List<String> {
+    override suspend fun generate(request: QuestionGenerationRequest): List<GeneratedQuestion> {
         delay(400)
 
         val materials = request.materials.ifEmpty {
@@ -29,7 +30,7 @@ class MockQuestionGenerator : QuestionGenerator {
         return (1..request.count).map { index ->
             val material = materials[(index - 1) % materials.size]
             val template = templates[(index - 1) % templates.size]
-            template.replace("%s", material.fileName)
+            GeneratedQuestion(text = template.replace("%s", material.fileName))
         }
     }
 }

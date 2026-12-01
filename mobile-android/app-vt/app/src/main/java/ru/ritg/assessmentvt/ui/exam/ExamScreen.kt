@@ -36,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentvt.ui.viewmodels.ExamViewModel
 import ru.ritg.assessmentvt.utils.VoiceManager
+import ru.ritg.assessmentvt.utils.formatScore
 
 @Composable
 fun ExamScreen(
@@ -275,7 +276,7 @@ fun ExamScreen(
                                     color = textColor
                                 )
                                 Text(
-                                    text = "${result.score}/${result.maxScore}",
+                                    text = "${formatScore(result.score)}/${result.maxScore}",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (result.score > 0) Color(0xFF2E7D32) else Color(0xFFC62828)

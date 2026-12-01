@@ -1,5 +1,7 @@
 package ru.ritg.assessmentvt.data.model
 
+import kotlinx.serialization.Serializable
+
 data class User(
     val id: String,
     val fullName: String,
@@ -30,7 +32,16 @@ data class Material(
 data class Question(
     val id: String,
     val text: String,
-    val maxScore: Int = 1
+    val maxScore: Int = 1,
+    val points: List<QuestionPoint> = emptyList()
+)
+
+/** Ключевой пункт эталонного ответа с дословной цитатой из материала. */
+@Serializable
+data class QuestionPoint(
+    val id: Int = 0,
+    val text: String,
+    val quote: String = ""
 )
 
 data class Answer(

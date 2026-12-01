@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.ai.AiModelRegistry
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
+import ru.ritg.assessmentvt.data.ai.QuestionPointsCodec
 import ru.ritg.assessmentvt.data.ai.MaterialSource
 import ru.ritg.assessmentvt.data.ai.QuestionGenerationRequest
 import ru.ritg.assessmentvt.data.local.MaterialDao
@@ -206,12 +207,13 @@ class AdminViewModel @Inject constructor(
                     )
                 )
 
-                generated.forEach { text ->
+                generated.forEach { item ->
                     subjectDao.insertQuestion(
                         QuestionEntity(
                             subjectId = subjectId,
-                            text = text,
-                            isGenerated = true
+                            text = item.text,
+                            isGenerated = true,
+                            pointsJson = QuestionPointsCodec.encode(item.points)
                         )
                     )
                 }

@@ -12,6 +12,10 @@ import dagger.hilt.components.SingletonComponent
 import ru.ritg.assessmentvt.data.ai.AiModelInfo
 import ru.ritg.assessmentvt.data.ai.AiModelRegistry
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
+import ru.ritg.assessmentvt.data.ai.ollama.MaterialTextExtractor
+import ru.ritg.assessmentvt.data.ai.ollama.OllamaAnswerEvaluator
+import ru.ritg.assessmentvt.data.ai.ollama.OllamaClient
+import ru.ritg.assessmentvt.data.ai.ollama.OllamaQuestionGenerator
 import ru.ritg.assessmentvt.data.local.*
 import ru.ritg.assessmentvt.data.repository.MockAiEvaluator
 import ru.ritg.assessmentvt.data.repository.MockQuestionGenerator
@@ -71,49 +75,94 @@ object AppModule {
         }
     }
 
+    /**
+     * Миграция 7 -> 8: ключевые пункты ответа для проверки моделью.
+     */
+    private val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `questions` ADD COLUMN `pointsJson` TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideMockRepository(): MockRepository = MockRepository()
 
+    @Provides
+    @Singleton
+    fun provideOllamaClient(): OllamaClient = OllamaClient()
+
+    @Provides
+    @Singleton
+    fun provideMaterialTextExtractor(): MaterialTextExtractor = MaterialTextExtractor()
+
     /**
      * Здесь регистрируются все доступные ИИ-модели.
-     * Для подключения реальной модели достаточно добавить её реализацию в списки.
+     * Первая модель в списке используется по умолчанию.
      */
     @Provides
     @Singleton
-    fun provideAiModelRegistry(): AiModelRegistry {
-        val questionGenerator = MockQuestionGenerator()
-        val answerEvaluator = MockAiEvaluator()
+    fun provideAiModelRegistry(
+        aiSettingsRepository: AiSettingsRepository,
+        ollamaClient: OllamaClient,
+        materialTextExtractor: MaterialTextExtractor
+    ): AiModelRegistry {
+        val mockGenerator = MockQuestionGenerator()
+        val mockEvaluator = MockAiEvaluator()
+        val ollamaGenerator = OllamaQuestionGenerator(
+            client = ollamaClient,
+            settingsRepository = aiSettingsRepository,
+            extractor = materialTextExtractor
+        )
+        val ollamaEvaluator = OllamaAnswerEvaluator(
+            client = ollamaClient,
+            settingsRepository = aiSettingsRepository
+        )
 
         return AiModelRegistry(
             generationModels = listOf(
                 AiModelInfo(
-                    id = questionGenerator.modelId,
-                    title = questionGenerator.modelTitle,
-                    description = "Генерирует вопросы по материалам теста (временная заглушка)"
+                    id = ollamaGenerator.modelId,
+                    title = ollamaGenerator.modelTitle,
+                    description = "Пишет вопросы по материалам через локальную Ollama"
+                ),
+                AiModelInfo(
+                    id = mockGenerator.modelId,
+                    title = mockGenerator.modelTitle,
+                    description = "Генерирует вопросы по названиям материалов (временная заглушка)"
                 )
             ),
-            generators = mapOf(questionGenerator.modelId to questionGenerator),
+            generators = mapOf(
+                ollamaGenerator.modelId to ollamaGenerator,
+                mockGenerator.modelId to mockGenerator
+            ),
             evaluationModels = listOf(
                 AiModelInfo(
-                    id = answerEvaluator.modelId,
-                    title = answerEvaluator.modelTitle,
-                    description = "Проверяет ответы после завершения теста (временная заглушка)"
+                    id = ollamaEvaluator.modelId,
+                    title = ollamaEvaluator.modelTitle,
+                    description = "Проверяет ответы по ключевым пунктам через локальную Ollama"
+                ),
+                AiModelInfo(
+                    id = mockEvaluator.modelId,
+                    title = mockEvaluator.modelTitle,
+                    description = "Простая проверка длины ответа (временная заглушка)"
                 )
             ),
-            evaluators = mapOf(answerEvaluator.modelId to answerEvaluator)
+            evaluators = mapOf(
+                ollamaEvaluator.modelId to ollamaEvaluator,
+                mockEvaluator.modelId to mockEvaluator
+            )
         )
     }
 
     @Provides
     @Singleton
     fun provideAiSettingsRepository(
-        @ApplicationContext context: Context,
-        aiModelRegistry: AiModelRegistry
+        @ApplicationContext context: Context
     ): AiSettingsRepository = AiSettingsRepository(
         context = context,
-        defaultGenerationModelId = aiModelRegistry.defaultGenerationModelId,
-        defaultEvaluationModelId = aiModelRegistry.defaultEvaluationModelId
+        defaultGenerationModelId = OllamaQuestionGenerator.MODEL_ID,
+        defaultEvaluationModelId = OllamaAnswerEvaluator.MODEL_ID
     )
 
     @Provides
@@ -124,7 +173,7 @@ object AppModule {
             AppDatabase::class.java,
             "assessment_database"
         )
-            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }

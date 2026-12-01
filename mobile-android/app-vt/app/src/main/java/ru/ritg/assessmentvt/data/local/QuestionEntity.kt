@@ -9,5 +9,6 @@ data class QuestionEntity(
     val subjectId: Int, // Связь с предметом
     val text: String,
     val maxScore: Int = 1,
-    val isGenerated: Boolean = false // Вопрос создан ИИ-генератором
+    val isGenerated: Boolean = false, // Вопрос создан ИИ-генератором
+    val pointsJson: String = "" // Ключевые пункты ответа (JSON), нужны для проверки моделью
 )
