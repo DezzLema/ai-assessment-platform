@@ -1,6 +1,7 @@
 package ru.ritg.assessmentvt.ui.admin.results
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -131,7 +133,7 @@ fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
                             is GroupedResults.BySubject -> items(
                                 items = groupedResults.groups,
                                 key = { it.subjectId }
-                            ) { SubjectResultCard(it) }
+                            ) { SubjectResultCard(it, onOpenAnswers = viewModel::openAnswers) }
 
                             is GroupedResults.ByDirection -> items(
                                 items = groupedResults.groups,
@@ -141,12 +143,22 @@ fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
                             is GroupedResults.ByStudent -> items(
                                 items = groupedResults.groups,
                                 key = { it.userId }
-                            ) { StudentResultCard(it) }
+                            ) { StudentResultCard(it, onOpenAnswers = viewModel::openAnswers) }
                         }
                     }
                 }
             }
         }
+    }
+
+    val answersTarget = state.answersTarget
+    if (answersTarget != null) {
+        StudentAnswersDialog(
+            target = answersTarget,
+            attempts = state.answers,
+            isLoading = state.answersLoading,
+            onDismiss = viewModel::closeAnswers
+        )
     }
 }
 
@@ -369,7 +381,10 @@ private fun ErrorState(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun SubjectResultCard(group: SubjectResults) {
+private fun SubjectResultCard(
+    group: SubjectResults,
+    onOpenAnswers: (userId: Int, subjectId: Int, studentName: String, subjectTitle: String) -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -414,6 +429,14 @@ private fun SubjectResultCard(group: SubjectResults) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable {
+                            onOpenAnswers(
+                                student.userId,
+                                group.subjectId,
+                                student.name,
+                                group.subjectTitle
+                            )
+                        }
                         .padding(vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -443,6 +466,12 @@ private fun SubjectResultCard(group: SubjectResults) {
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     GradeBadge(student.grade)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Показать ответы",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -533,7 +562,10 @@ private fun DirectionResultCard(group: DirectionResults) {
 }
 
 @Composable
-private fun StudentResultCard(group: StudentResults) {
+private fun StudentResultCard(
+    group: StudentResults,
+    onOpenAnswers: (userId: Int, subjectId: Int, studentName: String, subjectTitle: String) -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -595,6 +627,14 @@ private fun StudentResultCard(group: StudentResults) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable {
+                            onOpenAnswers(
+                                group.userId,
+                                discipline.subjectId,
+                                group.name,
+                                discipline.subjectTitle
+                            )
+                        }
                         .padding(vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -621,6 +661,12 @@ private fun StudentResultCard(group: StudentResults) {
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     GradeBadge(discipline.grade)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Показать ответы",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -628,7 +674,7 @@ private fun StudentResultCard(group: StudentResults) {
 }
 
 @Composable
-private fun GradeBadge(grade: Grade) {
+internal fun GradeBadge(grade: Grade) {
     val color = gradeColor(grade)
     Surface(
         color = color.copy(alpha = 0.14f),
@@ -644,7 +690,7 @@ private fun GradeBadge(grade: Grade) {
     }
 }
 
-private fun gradeColor(grade: Grade): Color = when (grade) {
+internal fun gradeColor(grade: Grade): Color = when (grade) {
     Grade.EXCELLENT -> Color(0xFF2E7D32)
     Grade.GOOD -> Color(0xFF1565C0)
     Grade.SATISFACTORY -> Color(0xFFEF6C00)

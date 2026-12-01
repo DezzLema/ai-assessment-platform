@@ -44,6 +44,14 @@ data class QuestionPoint(
     val quote: String = ""
 )
 
+/** Как модель оценила один ключевой пункт ответа студента. */
+@Serializable
+data class PointEvaluation(
+    val id: Int = 0,
+    val status: String = "none",
+    val evidence: String = ""
+)
+
 data class Answer(
     val questionId: String,
     val text: String

@@ -22,5 +22,6 @@ data class QuestionResult(
     val score: Double,
     val maxScore: Int,
     val feedback: String,
-    val hasAnswer: Boolean
+    val hasAnswer: Boolean,
+    val points: List<PointEvaluation> = emptyList()
 )

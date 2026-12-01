@@ -14,6 +14,9 @@ import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.ai.AiModelRegistry
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
 import ru.ritg.assessmentvt.data.ai.QuestionPointsCodec
+import ru.ritg.assessmentvt.data.ai.ReviewPointsCodec
+import ru.ritg.assessmentvt.data.local.AnswerReviewDao
+import ru.ritg.assessmentvt.data.local.AnswerReviewEntity
 import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.AttemptEntity
 import ru.ritg.assessmentvt.data.local.DialogLog
@@ -32,6 +35,7 @@ class ExamViewModel @Inject constructor(
     private val logDao: DialogLogDao,
     private val subjectDao: SubjectDao, // Внедряем SubjectDao для получения вопросов из БД
     private val attemptDao: AttemptDao,
+    private val answerReviewDao: AnswerReviewDao,
     private val sessionManager: SessionManager,
     private val aiSettingsRepository: AiSettingsRepository,
     private val aiModelRegistry: AiModelRegistry
@@ -205,7 +209,8 @@ class ExamViewModel @Inject constructor(
                         score = evaluation.score,
                         maxScore = evaluation.maxScore,
                         feedback = evaluation.feedback,
-                        hasAnswer = answer.isNotBlank()
+                        hasAnswer = answer.isNotBlank(),
+                        points = evaluation.points
                     )
                 }
 
@@ -214,16 +219,39 @@ class ExamViewModel @Inject constructor(
                 val earnedScore = results.sumOf { it.score }.coerceIn(0.0, maxScore.toDouble())
                 val score = ((earnedScore / maxScore) * 100).roundToInt()
 
-                attemptDao.insertAttempt(
+                val subjectId = currentDisciplineId.toIntOrNull() ?: 0
+                val attemptId = attemptDao.insertAttempt(
                     AttemptEntity(
                         userId = userId,
-                        disciplineId = currentDisciplineId.toIntOrNull() ?: 0,
+                        disciplineId = subjectId,
                         score = score,
                         questionsTotal = snapshot.questions.size,
                         questionsAnswered = answers.values.count { it.isNotBlank() },
                         startedAt = examStartedAt
                     )
                 )
+
+                // Сохраняем разбор ответов, чтобы администратор видел, что ответил студент
+                // и как это оценила модель.
+                runCatching {
+                    val questionById = snapshot.questions.associateBy { it.id }
+                    answerReviewDao.insertAll(
+                        results.map { result ->
+                            AnswerReviewEntity(
+                                attemptId = attemptId,
+                                userId = userId,
+                                subjectId = subjectId,
+                                questionId = result.questionId,
+                                questionText = questionById[result.questionId]?.text.orEmpty(),
+                                userAnswer = answers[result.questionId].orEmpty(),
+                                score = result.score,
+                                maxScore = result.maxScore,
+                                feedback = result.feedback,
+                                pointsJson = ReviewPointsCodec.encode(result.points)
+                            )
+                        }
+                    )
+                }
 
                 _state.update {
                     it.copy(

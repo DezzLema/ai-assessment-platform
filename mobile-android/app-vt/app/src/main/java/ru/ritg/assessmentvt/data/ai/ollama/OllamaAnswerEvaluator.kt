@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
+import ru.ritg.assessmentvt.data.model.PointEvaluation
 import ru.ritg.assessmentvt.data.model.Question
 import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
 import ru.ritg.assessmentvt.data.repository.EvaluationResult
@@ -70,6 +71,7 @@ class OllamaAnswerEvaluator(
 
         var total = 0.0
         var needsReview = false
+        val evaluations = mutableListOf<PointEvaluation>()
         question.points.forEach { point ->
             val entry = statuses[point.id]
             val status = entry?.first?.takeIf { it in WEIGHTS } ?: "none"
@@ -78,6 +80,7 @@ class OllamaAnswerEvaluator(
                 needsReview = true
             }
             total += WEIGHTS[status] ?: 0.0
+            evaluations += PointEvaluation(id = point.id, status = status, evidence = evidence)
         }
 
         val fraction = total / question.points.size
@@ -93,7 +96,8 @@ class OllamaAnswerEvaluator(
         return EvaluationResult(
             score = fraction * question.maxScore,
             maxScore = question.maxScore,
-            feedback = feedback
+            feedback = feedback,
+            points = evaluations
         )
     }
 

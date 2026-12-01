@@ -84,6 +84,37 @@ object AppModule {
         }
     }
 
+    /**
+     * Миграция 8 -> 9: сохранённые ответы студентов и разбор от модели.
+     */
+    private val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `answer_reviews` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`attemptId` INTEGER NOT NULL, " +
+                    "`userId` INTEGER NOT NULL, " +
+                    "`subjectId` INTEGER NOT NULL, " +
+                    "`questionId` TEXT NOT NULL, " +
+                    "`questionText` TEXT NOT NULL, " +
+                    "`userAnswer` TEXT NOT NULL, " +
+                    "`score` REAL NOT NULL, " +
+                    "`maxScore` INTEGER NOT NULL, " +
+                    "`feedback` TEXT NOT NULL, " +
+                    "`pointsJson` TEXT NOT NULL, " +
+                    "`createdAt` INTEGER NOT NULL)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_answer_reviews_userId_subjectId` " +
+                    "ON `answer_reviews` (`userId`, `subjectId`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_answer_reviews_attemptId` " +
+                    "ON `answer_reviews` (`attemptId`)"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideMockRepository(): MockRepository = MockRepository()
@@ -173,7 +204,7 @@ object AppModule {
             AppDatabase::class.java,
             "assessment_database"
         )
-            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -198,4 +229,7 @@ object AppModule {
     fun provideAttemptDao(db: AppDatabase): AttemptDao = db.attemptDao()
     @Provides
     fun provideMaterialDao(db: AppDatabase): MaterialDao = db.materialDao()
+
+    @Provides
+    fun provideAnswerReviewDao(db: AppDatabase): AnswerReviewDao = db.answerReviewDao()
 }
