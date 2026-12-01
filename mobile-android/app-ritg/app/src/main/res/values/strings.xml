@@ -1,0 +1,11 @@
+<resources>
+    <!-- Название приложения в лаунчере и магазинах (≤ 30 символов для GP/App Store) -->
+    <string name="app_name">РИТГ · Аттестация</string>
+
+    <!-- Подписи, которые нужны системе и не дублируются на экранах -->
+    <string name="brand_short">РИТГ</string>
+    <string name="brand_portal">Корпоративный портал</string>
+    <string name="brand_tagline">Аттестация сотрудников</string>
+
+    <string name="mic_permission_rationale">Микрофон нужен для голосового ввода ответа и озвучивания вопросов.</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Фирменная палитра РИТГ в цветах платформы (используется в темах и иконке) -->
+    <color name="ritg_ink">#FF1B1E24</color>
+    <color name="ritg_ink_soft">#FF3B4049</color>
+    <color name="ritg_gold">#FFB08A34</color>
+    <color name="ritg_gold_pale">#FFF1E6CC</color>
+    <color name="ritg_paper">#FFF6F3EC</color>
+    <color name="ritg_night">#FF0E1013</color>
+    <color name="ritg_night_surface">#FF171A1F</color>
+
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

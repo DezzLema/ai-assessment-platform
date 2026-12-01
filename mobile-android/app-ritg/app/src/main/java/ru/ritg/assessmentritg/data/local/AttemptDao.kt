@@ -1,0 +1,51 @@
+package ru.ritg.assessmentritg.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+
+@Dao
+interface AttemptDao {
+    @Insert
+    suspend fun insertAttempt(attempt: AttemptEntity): Long
+
+    @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId")
+    suspend fun getAttemptsCount(userId: Int): Int
+
+    @Query("SELECT COUNT(DISTINCT disciplineId) FROM attempts WHERE userId = :userId AND score >= :passScore")
+    suspend fun getPassedDisciplinesCount(userId: Int, passScore: Int): Int
+
+    @Query("SELECT AVG(score) FROM attempts WHERE userId = :userId")
+    suspend fun getAverageScore(userId: Int): Double?
+
+    @Query("SELECT MAX(score) FROM attempts WHERE userId = :userId AND disciplineId = :disciplineId")
+    suspend fun getBestScore(userId: Int, disciplineId: Int): Int?
+
+    @Query("SELECT * FROM attempts WHERE userId = :userId ORDER BY finishedAt DESC")
+    suspend fun getAttemptsForUser(userId: Int): List<AttemptEntity>
+
+    @Query("SELECT * FROM attempts ORDER BY finishedAt DESC")
+    suspend fun getAllAttempts(): List<AttemptEntity>
+
+    @Query(
+        """
+        SELECT a.id AS id,
+               a.userId AS userId,
+               a.disciplineId AS disciplineId,
+               a.score AS score,
+               a.questionsTotal AS questionsTotal,
+               a.questionsAnswered AS questionsAnswered,
+               a.startedAt AS startedAt,
+               a.finishedAt AS finishedAt,
+               u.fullName AS userName,
+               u.email AS userEmail,
+               u.direction AS userDirection,
+               s.title AS subjectTitle
+        FROM attempts a
+        LEFT JOIN users u ON u.id = a.userId
+        LEFT JOIN subjects s ON s.id = a.disciplineId
+        ORDER BY a.finishedAt DESC
+        """
+    )
+    suspend fun getAttemptResults(): List<AttemptResult>
+}

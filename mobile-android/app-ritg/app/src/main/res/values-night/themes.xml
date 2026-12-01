@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Тёмная тема: графитовая подложка и золотые акценты -->
+    <style name="Theme.AssessmentAppRitg" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ritg_night</item>
+        <item name="android:statusBarColor">@color/ritg_night</item>
+        <item name="android:navigationBarColor">@color/ritg_night</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">@color/ritg_gold</item>
+    </style>
+</resources>
