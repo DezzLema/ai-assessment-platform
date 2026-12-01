@@ -1,9 +1,5 @@
 package ru.ritg.assessmentritg.data.local
 
-/**
- * Результат попытки вместе с данными сотрудника и аттестации.
- * Возвращается JOIN-запросом для админской статистики.
- */
 data class AttemptResult(
     val id: Long,
     val userId: Int,

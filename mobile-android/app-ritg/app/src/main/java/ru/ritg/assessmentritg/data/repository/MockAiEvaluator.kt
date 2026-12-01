@@ -8,10 +8,9 @@ class MockAiEvaluator : AnswerEvaluator {
     override val modelTitle: String = "Заглушка (Mock)"
 
     override suspend fun evaluate(question: Question, userAnswer: String): EvaluationResult {
-        // Небольшая задержка, имитирующая работу модели при проверке ответа
+
         delay(350)
 
-        // Простейшая логика: если ответ длиннее 10 символов, считаем его правильным
         return if (userAnswer.length > 10) {
             EvaluationResult(
                 score = 1,

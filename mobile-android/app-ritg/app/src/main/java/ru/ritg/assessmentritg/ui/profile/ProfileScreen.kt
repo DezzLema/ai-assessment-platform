@@ -290,4 +290,3 @@ private fun InfoRow(icon: ImageVector, title: String, value: String) {
         }
     }
 }
-

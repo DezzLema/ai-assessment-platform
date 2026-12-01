@@ -5,10 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import ru.ritg.assessmentritg.data.model.Grade
 
-/**
- * Цвет уровня аттестации в фирменной палитре:
- * A — зелёный (пройдено с запасом), B — золото, C — предупреждение, D — красный.
- */
 @Composable
 fun gradeColor(grade: Grade): Color {
     val dark = isSystemInDarkTheme()
@@ -20,19 +16,15 @@ fun gradeColor(grade: Grade): Color {
     }
 }
 
-/** Нейтральный цвет «ожидает прохождения». */
 @Composable
 fun pendingColor(): Color =
     if (isSystemInDarkTheme()) NightMuted else Muted
 
-/** «Чернильная» панель: графит в светлой теме, тёмная поверхность в тёмной. */
 @Composable
 fun panelColor(): Color = if (isSystemInDarkTheme()) NightSurface else Ink
 
-/** Текст на чернильной панели. */
 @Composable
 fun onPanelColor(): Color = if (isSystemInDarkTheme()) NightText else Paper
 
-/** Золотой акцент, читаемый на чернильной панели. */
 @Composable
 fun panelAccentColor(): Color = if (isSystemInDarkTheme()) NightGold else Gold

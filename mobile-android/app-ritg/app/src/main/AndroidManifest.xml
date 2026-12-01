@@ -2,13 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Доступ к сети: работа с API портала и загрузка материалов -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Микрофон: голосовой ввод ответа и озвучивание вопросов (TTS) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Возможности объявляются как необязательные — приложение работает и без микрофона -->
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />
@@ -24,11 +21,6 @@
         android:usesCleartextTraffic="false"
         tools:targetApi="31">
 
-        <!--
-        Резервное копирование отключено: на устройстве хранятся ответы сотрудников
-        и журнал диалогов (корпоративные данные). Трафик — только HTTPS.
-        -->
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -41,7 +33,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Открытие прикреплённых материалов из приватного хранилища приложения -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -21,10 +21,8 @@ PKG = "ru.ritg.assessmentritg"
 REMOTE = f"/data/data/{PKG}/databases/assessment_database"
 LOCAL = Path(__file__).resolve().parent.parent / "artifacts" / "assessment_database"
 
-
 def adb(*args: str, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run([str(ADB), *args], capture_output=True, **kwargs)
-
 
 def main() -> int:
     LOCAL.parent.mkdir(parents=True, exist_ok=True)
@@ -51,18 +49,15 @@ def main() -> int:
     )]
     print("tables:", tables)
 
-    # 1. Первый зарегистрированный пользователь становится администратором.
     con.execute("UPDATE users SET role='ADMIN', fullName='Иванов Иван Иванович' "
                 "WHERE email='ivanov@ritg.ru'")
 
-    # 2. Сотрудник для проверки пользовательского сценария.
     con.execute(
         "INSERT OR REPLACE INTO users (id, fullName, email, password, role, direction) "
         "VALUES (2, 'Петров Пётр Петрович', 'petrov@ritg.ru', '1234', 'STUDENT', "
         "'Информационные технологии')"
     )
 
-    # 3. Аттестация с вопросами и вторая — с истёкшим сроком.
     con.execute(
         "INSERT OR REPLACE INTO subjects "
         "(id, title, description, deadline, timeLimitMinutes, questionsCount) "
@@ -106,8 +101,6 @@ def main() -> int:
     adb("shell", "run-as", PKG, "rm", "-f",
         f"{REMOTE}-wal", f"{REMOTE}-shm")
 
-    # Запись в приватный каталог приложения: редирект должен выполняться
-    # внутри run-as, иначе его делает оболочка устройства (uid shell).
     pushed = subprocess.run(
         [str(ADB), "shell", f"run-as {PKG} sh -c 'cat > {REMOTE}'"],
         input=LOCAL.read_bytes(),
@@ -117,7 +110,6 @@ def main() -> int:
           pushed.stdout.decode("utf-8", "replace").strip(),
           pushed.stderr.decode("utf-8", "replace").strip())
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

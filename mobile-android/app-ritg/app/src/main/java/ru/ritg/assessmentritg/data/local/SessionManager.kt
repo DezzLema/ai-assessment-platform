@@ -31,7 +31,7 @@ class SessionManager(private val context: Context) {
 
     suspend fun clearSession() {
         context.dataStore.edit { prefs ->
-            prefs.clear() // Полностью очищаем все данные сессии
+            prefs.clear()
         }
     }
 

@@ -58,15 +58,12 @@ class AdminViewModel @Inject constructor(
     private val _subjects = MutableStateFlow<List<SubjectEntity>>(emptyList())
     val subjects: StateFlow<List<SubjectEntity>> = _subjects
 
-    // Состояние для вопросов текущей выбранной аттестации
     private val _questions = MutableStateFlow<List<QuestionEntity>>(emptyList())
     val questions: StateFlow<List<QuestionEntity>> = _questions
 
-    // Состояние диалога материалов конкретной аттестации
     private val _materialsState = MutableStateFlow(MaterialsUiState())
     val materialsState: StateFlow<MaterialsUiState> = _materialsState.asStateFlow()
 
-    // Состояние генерации вопросов ИИ
     private val _generationState = MutableStateFlow<QuestionGenerationState>(QuestionGenerationState.Idle)
     val generationState: StateFlow<QuestionGenerationState> = _generationState.asStateFlow()
 
@@ -135,14 +132,12 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    // Загрузка вопросов для конкретной аттестации
     fun loadQuestionsForSubject(subjectId: Int) {
         viewModelScope.launch {
             _questions.value = subjectDao.getQuestionsForSubject(subjectId)
         }
     }
 
-    // Добавление нового вопроса
     fun addQuestion(subjectId: Int, text: String) {
         viewModelScope.launch {
             subjectDao.insertQuestion(QuestionEntity(subjectId = subjectId, text = text))
@@ -150,7 +145,6 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    // Редактирование существующего вопроса
     fun updateQuestion(question: QuestionEntity) {
         viewModelScope.launch {
             subjectDao.updateQuestion(question)
@@ -169,10 +163,6 @@ class AdminViewModel @Inject constructor(
         _generationState.value = QuestionGenerationState.Idle
     }
 
-    /**
-     * Генерирует вопросы по прикреплённым материалам и добавляет их в банк аттестации.
-     * Модель берётся из настроек ИИ (сейчас — заглушка).
-     */
     fun generateQuestions(subjectId: Int, count: Int) {
         viewModelScope.launch {
             _generationState.value = QuestionGenerationState.Loading
@@ -229,8 +219,6 @@ class AdminViewModel @Inject constructor(
     private companion object {
         const val MAX_GENERATED_QUESTIONS = 100
     }
-
-    // --- Материалы аттестации ---
 
     fun openMaterials(subjectId: Int) {
         _materialsState.value = MaterialsUiState(subjectId = subjectId, isLoading = true)

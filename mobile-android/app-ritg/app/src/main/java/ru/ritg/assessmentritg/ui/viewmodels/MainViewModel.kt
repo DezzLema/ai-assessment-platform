@@ -94,10 +94,6 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Восстанавливает пользователя из БД по сохранённой сессии.
-     * Если пользователь был удалён администратором, сессия очищается.
-     */
     suspend fun restoreSession(): UserEntity? {
         val savedId = sessionManager.userId.first()
         val savedEmail = sessionManager.userEmail.first()
@@ -126,7 +122,7 @@ class MainViewModel @Inject constructor(
             try {
                 val subjectsFromDb = subjectDao.getAllSubjects()
                 val userId = sessionManager.userId.first()
-                // Конвертируем SubjectEntity в Discipline для UI
+
                 val disciplines = subjectsFromDb.map { subject ->
                     Discipline(
                         id = subject.id.toString(),

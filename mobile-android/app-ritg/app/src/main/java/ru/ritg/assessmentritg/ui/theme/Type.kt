@@ -6,10 +6,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/**
- * Типографика портала: плотные заголовки, аккуратные надзаголовки (overline)
- * и компактный основной текст — «документный» тон вместо учебного.
- */
 val Typography = Typography(
     displaySmall = TextStyle(
         fontFamily = FontFamily.Default,

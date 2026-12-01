@@ -28,7 +28,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ExamViewModel @Inject constructor(
     private val logDao: DialogLogDao,
-    private val subjectDao: SubjectDao, // Внедряем SubjectDao для получения вопросов из БД
+    private val subjectDao: SubjectDao,
     private val attemptDao: AttemptDao,
     private val sessionManager: SessionManager,
     private val aiSettingsRepository: AiSettingsRepository,
@@ -54,15 +54,12 @@ class ExamViewModel @Inject constructor(
                 val subjectId = disciplineId.toIntOrNull() ?: 0
                 val subject = subjectDao.getSubjectById(subjectId)
 
-                // Загружаем вопросы из БД по ID аттестации
                 val dbQuestions = subjectDao.getQuestionsForSubject(subjectId)
 
-                // Конвертируем QuestionEntity в Question для UI
                 val allQuestions = dbQuestions.map {
                     Question(id = it.id.toString(), text = it.text, maxScore = it.maxScore)
                 }
 
-                // Если админ задал количество вопросов — берём случайную выборку, иначе все
                 val questionsCount = subject?.questionsCount ?: 0
                 val questions = if (questionsCount in 1..allQuestions.size) {
                     allQuestions.shuffled().take(questionsCount)
@@ -70,7 +67,6 @@ class ExamViewModel @Inject constructor(
                     allQuestions.shuffled()
                 }
 
-                // Лимит времени берём из аттестации, 20 минут — запасной вариант
                 val timeLimitMinutes = (subject?.timeLimitMinutes ?: 20).coerceAtLeast(1)
 
                 _state.value = ExamState(
@@ -123,10 +119,6 @@ class ExamViewModel @Inject constructor(
         _state.update { it.copy(currentQuestionIndex = index) }
     }
 
-    /**
-     * Завершает попытку и отдаёт все ответы на проверку ИИ.
-     * Во время проверки показывается прогресс, затем — результат по каждому вопросу.
-     */
     fun finishExam() {
         val snapshot = _state.value
         if (isFinishing || snapshot.isFinished || snapshot.isChecking ||
@@ -143,7 +135,6 @@ class ExamViewModel @Inject constructor(
                 val answers = snapshot.answers
                 val answeredQuestions = snapshot.questions.filter { !answers[it.id].isNullOrBlank() }
 
-                // Логируем диалог: вопрос + ответ пользователя (в т.ч. пропущенные)
                 snapshot.questions.forEach { question ->
                     val log = DialogLog(
                         userId = userId,
@@ -163,7 +154,6 @@ class ExamViewModel @Inject constructor(
                     )
                 }
 
-                // Модель проверки выбирается в админке; сейчас это заглушка
                 val evaluator = aiModelRegistry.answerEvaluator(
                     aiSettingsRepository.evaluationModelId.first()
                 )
@@ -201,7 +191,6 @@ class ExamViewModel @Inject constructor(
                     )
                 }
 
-                // Итоговый процент по оценкам ИИ
                 val maxScore = snapshot.questions.sumOf { it.maxScore }.coerceAtLeast(1)
                 val earnedScore = results.sumOf { it.score }.coerceIn(0, maxScore)
                 val score = (earnedScore * 100) / maxScore
@@ -226,7 +215,7 @@ class ExamViewModel @Inject constructor(
                     )
                 }
             } catch (e: Exception) {
-                // Даже при сбое проверки не оставляем сотрудника на экране аттестации
+
                 _state.update {
                     it.copy(isChecking = false, isFinished = true, score = it.score ?: 0)
                 }

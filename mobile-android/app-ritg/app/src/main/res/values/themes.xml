@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <!-- Базовая тема приложения: тёплая «документная» подложка, без ActionBar -->
     <style name="Theme.AssessmentAppRitg" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/ritg_paper</item>
         <item name="android:statusBarColor">@color/ritg_ink</item>

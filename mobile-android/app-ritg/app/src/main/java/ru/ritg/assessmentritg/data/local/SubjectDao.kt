@@ -26,12 +26,11 @@ interface SubjectDao {
     @Query("DELETE FROM subjects WHERE id = :id")
     suspend fun deleteSubjectById(id: Int)
 
-    // --- Вопросы ---
     @Insert
     suspend fun insertQuestion(question: QuestionEntity)
 
     @Update
-    suspend fun updateQuestion(question: QuestionEntity) // <-- ДОБАВИЛИ
+    suspend fun updateQuestion(question: QuestionEntity)
 
     @Query("SELECT * FROM questions WHERE subjectId = :subjectId")
     suspend fun getQuestionsForSubject(subjectId: Int): List<QuestionEntity>

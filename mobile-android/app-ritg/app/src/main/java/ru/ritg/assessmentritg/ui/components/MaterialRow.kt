@@ -24,10 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/**
- * Строка материала аттестации: золотая плитка с иконкой файла,
- * название и подпись «тип • размер».
- */
 @Composable
 fun MaterialRow(
     name: String,

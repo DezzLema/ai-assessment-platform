@@ -5,10 +5,6 @@ import ru.ritg.assessmentritg.data.ai.MaterialSource
 import ru.ritg.assessmentritg.data.ai.QuestionGenerationRequest
 import ru.ritg.assessmentritg.data.ai.QuestionGenerator
 
-/**
- * Заглушка модели генерации вопросов: реальная модель пока не подключена.
- * Создаёт правдоподобные вопросы по названиям прикреплённых материалов.
- */
 class MockQuestionGenerator : QuestionGenerator {
     override val modelId: String = "mock-generator"
     override val modelTitle: String = "Заглушка (Mock)"

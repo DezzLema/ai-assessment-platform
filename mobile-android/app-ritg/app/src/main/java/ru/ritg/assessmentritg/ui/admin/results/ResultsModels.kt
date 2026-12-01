@@ -18,7 +18,6 @@ data class ResultsSummary(
     val averageScore: Int
 )
 
-/** Лучший результат сотрудника по аттестации (одна строка в срезе по аттестации). */
 data class StudentBestResult(
     val userId: Int,
     val name: String,
@@ -77,10 +76,6 @@ data class StudentResults(
     val disciplines: List<StudentDisciplineResults>
 )
 
-/**
- * Чистая логика агрегации попыток для статистики методиста.
- * Вынесена отдельно, чтобы её можно было покрыть unit-тестами.
- */
 object ResultsAggregator {
 
     const val UNKNOWN_DIRECTION = "Направление не указано"
@@ -90,7 +85,7 @@ object ResultsAggregator {
         return ResultsSummary(
             attemptsCount = attempts.size,
             studentsCount = attempts.map { it.userId }.distinct().size,
-            // «Прошли» — сотрудники, у которых есть хотя бы одна пройденная аттестация
+
             passedCount = attempts
                 .filter { it.score >= Grading.PASS_SCORE }
                 .map { it.userId }
@@ -183,7 +178,6 @@ object ResultsAggregator {
             }
             .sortedBy { it.name.lowercase() }
 
-    /** Лучший балл по каждой паре «сотрудник — аттестация». */
     private fun bestByPair(rows: List<AttemptResult>): Map<Pair<Int, Int>, Int> =
         rows.groupBy { it.userId to it.disciplineId }
             .mapValues { (_, pairRows) -> pairRows.maxOf { it.score } }

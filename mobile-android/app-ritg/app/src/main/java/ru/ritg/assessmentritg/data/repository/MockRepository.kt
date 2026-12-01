@@ -6,10 +6,6 @@ import ru.ritg.assessmentritg.data.model.Material
 import ru.ritg.assessmentritg.data.model.Question
 import ru.ritg.assessmentritg.data.model.User
 
-/**
- * Демонстрационные данные портала РИТГ.
- * Используются только для предпросмотра интерфейса без наполненной базы.
- */
 class MockRepository {
 
     suspend fun login(email: String, password: String): Result<User> {

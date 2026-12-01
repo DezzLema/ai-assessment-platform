@@ -21,10 +21,8 @@ STORE = Path(__file__).resolve().parent.parent / "store"
 
 DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 
-# Геометрия в системе координат 108x108 (как в vector drawable)
 FRAME = (32, 32, 76, 76)
 BARS = [(40, 46, 56, 68), (51, 57, 48, 68), (62, 68, 40, 68)]
-
 
 def emblem(side: int, shape: str) -> Image.Image:
     """Рисует иконку с суперсэмплингом и сглаживанием."""
@@ -62,11 +60,9 @@ def emblem(side: int, shape: str) -> Image.Image:
 
     return image.resize((side, side), Image.LANCZOS)
 
-
 def save_webp(image: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path, "WEBP", lossless=True, quality=100, method=6)
-
 
 def store_assets() -> None:
     STORE.mkdir(parents=True, exist_ok=True)
@@ -98,7 +94,6 @@ def store_assets() -> None:
     )
     feature.save(STORE / "feature-graphic-1024x500.png", "PNG")
 
-
 def main() -> None:
     for density, size in DENSITIES.items():
         folder = RES / f"mipmap-{density}"
@@ -108,7 +103,6 @@ def main() -> None:
 
     store_assets()
     print("store: icon-512.png, feature-graphic-1024x500.png")
-
 
 if __name__ == "__main__":
     main()

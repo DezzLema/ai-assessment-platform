@@ -9,10 +9,6 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 
-/**
- * Копирует выбранные админом файлы в приватное хранилище приложения,
- * чтобы не зависеть от временного доступа к документам и внешнего хранилища.
- */
 class MaterialStorage(private val context: Context) {
 
     suspend fun save(subjectId: Int, uri: Uri): Result<MaterialEntity> = withContext(Dispatchers.IO) {

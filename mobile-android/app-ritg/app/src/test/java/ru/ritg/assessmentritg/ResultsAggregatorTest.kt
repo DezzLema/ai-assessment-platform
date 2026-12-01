@@ -43,7 +43,7 @@ class ResultsAggregatorTest {
         assertEquals(3, firstSubject.attemptsCount)
         assertEquals(2, firstSubject.passedCount)
         assertEquals(80, firstSubject.averageScore)
-        // Лучший результат сверху
+
         assertEquals(90, firstSubject.students.first().bestScore)
         assertEquals(1, firstSubject.students.last().userId)
         assertEquals(70, firstSubject.students.last().bestScore)

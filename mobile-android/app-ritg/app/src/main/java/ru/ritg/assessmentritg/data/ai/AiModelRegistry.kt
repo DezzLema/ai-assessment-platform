@@ -2,14 +2,6 @@ package ru.ritg.assessmentritg.data.ai
 
 import ru.ritg.assessmentritg.data.repository.AnswerEvaluator
 
-/**
- * Реестр доступных ИИ-моделей.
- *
- * Чтобы подключить реальную модель:
- * 1. Реализуйте [QuestionGenerator] и/или [AnswerEvaluator].
- * 2. Добавьте модель в [generationModels]/[evaluationModels] и в соответствующую map.
- * 3. Всё остальное (выбор в админке, генерация, проверка) подхватится автоматически.
- */
 class AiModelRegistry(
     val generationModels: List<AiModelInfo>,
     private val generators: Map<String, QuestionGenerator>,

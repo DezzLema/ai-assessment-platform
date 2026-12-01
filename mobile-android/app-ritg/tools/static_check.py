@@ -58,7 +58,6 @@ VT_TERMS = [
 
 GENERATED_WHITELIST = {"R", "BuildConfig"}
 
-
 def main() -> int:
     files = sorted(SRC.rglob("*.kt"))
     problems: list[str] = []
@@ -116,7 +115,6 @@ def main() -> int:
 
     print(f"OK: {len(files)} файлов; импорты, скобки и терминология в порядке")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

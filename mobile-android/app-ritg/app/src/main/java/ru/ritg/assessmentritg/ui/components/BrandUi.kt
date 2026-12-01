@@ -39,10 +39,6 @@ import ru.ritg.assessmentritg.ui.theme.NightSurface
 import ru.ritg.assessmentritg.ui.theme.NightText
 import ru.ritg.assessmentritg.ui.theme.Paper
 
-/**
- * Эмблема РИТГ: золотая рамка и три восходящих уровня.
- * Тот же знак, что и в иконке приложения.
- */
 @Composable
 fun RitgEmblem(
     modifier: Modifier = Modifier,
@@ -76,7 +72,6 @@ fun RitgEmblem(
     }
 }
 
-/** Надзаголовок раздела: мелкий, разреженный, с заглавных букв. */
 @Composable
 fun Overline(
     text: String,
@@ -92,7 +87,6 @@ fun Overline(
     )
 }
 
-/** Золотая черта-акцент под заголовком. */
 @Composable
 fun GoldRule(modifier: Modifier = Modifier, width: Dp = 44.dp) {
     Box(
@@ -103,7 +97,6 @@ fun GoldRule(modifier: Modifier = Modifier, width: Dp = 44.dp) {
     )
 }
 
-/** Карточка портала: тонкая граница вместо мягкой тени. */
 @Composable
 fun BrandCard(
     modifier: Modifier = Modifier,
@@ -122,7 +115,6 @@ fun BrandCard(
     }
 }
 
-/** Статус-пилюля: «назначена», «пройдена», «срок истёк». */
 @Composable
 fun StatusPill(
     text: String,
@@ -144,7 +136,6 @@ fun StatusPill(
     }
 }
 
-/** Заголовок блока с необязательным значением справа. */
 @Composable
 fun SectionHeader(
     text: String,
@@ -163,7 +154,6 @@ fun SectionHeader(
     }
 }
 
-/** Метка-плитка: значение и подпись — для метрик аттестации. */
 @Composable
 fun MetricTile(
     value: String,
@@ -191,10 +181,6 @@ fun MetricTile(
     }
 }
 
-/**
- * Тёмная фирменная панель: эмблема, название портала и назначение.
- * Используется на экранах входа и регистрации.
- */
 @Composable
 fun BrandPanel(
     modifier: Modifier = Modifier,
@@ -246,7 +232,6 @@ fun BrandPanel(
     }
 }
 
-/** Единое оформление полей ввода: золотой фокус, тонкая граница, светлая подложка. */
 @Composable
 fun brandFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = MaterialTheme.colorScheme.tertiary,

@@ -2,31 +2,21 @@ package ru.ritg.assessmentritg.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-/**
- * Палитра корпоративного портала РИТГ.
- *
- * Основа — «графит и золото»: сдержанный тёмный графит для акцентов и текста,
- * тёплое золото как единственный цветовой акцент, тёплая бумажная подложка.
- * Это сознательно отличается от синей студенческой темы кафедры ВТ.
- */
-
-// --- Светлая тема ---
-val Ink = Color(0xFF1B1E24)          // основной графит: кнопки, заголовки
-val InkSoft = Color(0xFF3B4049)      // второстепенный графит
-val Gold = Color(0xFFB08A34)         // фирменное золото: акценты, линии
-val GoldDeep = Color(0xFF8A6820)     // золото для текста на светлом фоне
-val GoldPale = Color(0xFFF1E6CC)     // светлая золотая подложка
-val Paper = Color(0xFFF6F3EC)        // фон приложения
-val CardWhite = Color(0xFFFFFFFF)    // поверхность карточек
-val CardMuted = Color(0xFFEFEADF)    // вторичная поверхность
-val Hairline = Color(0xFFDBD4C5)     // тонкие границы
-val HairlineSoft = Color(0xFFE9E4D8) // ещё более тонкие разделители
-val Muted = Color(0xFF6B675E)        // второстепенный текст
+val Ink = Color(0xFF1B1E24)
+val InkSoft = Color(0xFF3B4049)
+val Gold = Color(0xFFB08A34)
+val GoldDeep = Color(0xFF8A6820)
+val GoldPale = Color(0xFFF1E6CC)
+val Paper = Color(0xFFF6F3EC)
+val CardWhite = Color(0xFFFFFFFF)
+val CardMuted = Color(0xFFEFEADF)
+val Hairline = Color(0xFFDBD4C5)
+val HairlineSoft = Color(0xFFE9E4D8)
+val Muted = Color(0xFF6B675E)
 val Success = Color(0xFF2E6B50)
 val Warning = Color(0xFF9C5E14)
 val Danger = Color(0xFF9C2B2B)
 
-// --- Тёмная тема ---
 val NightBg = Color(0xFF0E1013)
 val NightSurface = Color(0xFF171A1F)
 val NightSurfaceAlt = Color(0xFF20242B)

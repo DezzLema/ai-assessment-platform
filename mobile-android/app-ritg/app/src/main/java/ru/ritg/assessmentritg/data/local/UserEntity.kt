@@ -8,7 +8,7 @@ data class UserEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val fullName: String,
     val email: String,
-    val password: String, // В реальном проекте нужно хешировать!
-    val role: String, // STUDENT, TEACHER, ADMIN
+    val password: String,
+    val role: String,
     val direction: String = ""
 )

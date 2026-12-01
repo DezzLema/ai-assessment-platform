@@ -19,7 +19,6 @@ ADB = Path(r"C:\Users\DezzLem\AppData\Local\Android\Sdk\platform-tools\adb.exe")
 PKG = "ru.ritg.assessmentritg"
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 
-
 def adb(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(ADB), *args],
@@ -29,11 +28,9 @@ def adb(*args: str) -> subprocess.CompletedProcess:
         errors="replace",
     )
 
-
 def dump_xml() -> str:
     adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
     return adb("exec-out", "cat", "/sdcard/ui.xml").stdout
-
 
 def nodes() -> list[tuple[str, str, tuple[int, int, int, int], bool]]:
     xml = dump_xml()
@@ -53,7 +50,6 @@ def nodes() -> list[tuple[str, str, tuple[int, int, int, int], bool]]:
         result.append((label.strip(), node.get("class", ""), (x1, y1, x2, y2), clickable))
     return result
 
-
 def find(text: str):
     """Ищет элемент: сначала точное совпадение, затем начало строки, затем подстроку."""
     all_nodes = nodes()
@@ -65,7 +61,6 @@ def find(text: str):
     if prefix:
         return prefix
     return [n for n in all_nodes if lowered in n[0].lower()]
-
 
 def main() -> int:
     if len(sys.argv) < 2:
@@ -115,7 +110,6 @@ def main() -> int:
 
     print(__doc__)
     return 2
-
 
 if __name__ == "__main__":
     sys.exit(main())

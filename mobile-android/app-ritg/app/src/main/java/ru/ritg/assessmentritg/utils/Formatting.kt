@@ -4,7 +4,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Инициалы для аватарки: «Иванов Иван Иванович» -> «ИИ». */
 fun initialsOf(fullName: String): String {
     val parts = fullName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
     val letters = when {
@@ -15,11 +14,9 @@ fun initialsOf(fullName: String): String {
     return letters.uppercase()
 }
 
-/** Дата и время попытки в локальном формате. */
 fun formatDateTime(timestamp: Long): String =
     SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
 
-/** Русская форма слова в зависимости от числа: 1 попытка, 2 попытки, 5 попыток. */
 fun pluralRu(count: Int, one: String, few: String, many: String): String {
     val mod100 = count % 100
     val mod10 = count % 10

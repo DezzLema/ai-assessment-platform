@@ -97,11 +97,9 @@ fun ExamScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-        onResult = { isGranted -> /* Результат используется при следующем нажатии */ }
+        onResult = { isGranted ->  }
     )
 
-    // Голосовой ввод читает актуальный снимок состояния, чтобы не терять ответы
-    // при переходах между вопросами.
     val voiceManager = remember {
         VoiceManager(
             context = context,

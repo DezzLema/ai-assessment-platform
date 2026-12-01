@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(Unit) {
                         val isLoggedIn = sessionManager.isLoggedIn.first()
-                        // Проверяем, что пользователь из сессии реально существует в БД
+
                         val user = if (isLoggedIn) mainViewModel.restoreSession() else null
                         startDestination = when {
                             user == null -> "login"

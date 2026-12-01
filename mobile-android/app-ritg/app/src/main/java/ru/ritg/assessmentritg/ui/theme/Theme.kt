@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-/** Геометрия портала: сдержанные, почти прямые углы вместо «мягких» студенческих карточек. */
 private val RitgShapes = Shapes(
     extraSmall = RoundedCornerShape(2.dp),
     small = RoundedCornerShape(4.dp),
@@ -91,7 +90,7 @@ fun AssessmentAppRitgTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            // Статус-бар — фирменный графит с золотой шапкой портала, навигация — фон темы.
+
             window.statusBarColor = if (darkTheme) NightBg.toArgb() else Ink.toArgb()
             window.navigationBarColor = colorScheme.background.toArgb()
             WindowCompat.getInsetsController(window, view).apply {

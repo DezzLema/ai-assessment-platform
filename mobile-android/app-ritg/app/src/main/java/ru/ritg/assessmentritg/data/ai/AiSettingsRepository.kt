@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.map
 
 private val Context.aiSettingsDataStore by preferencesDataStore(name = "ai_settings")
 
-/** Хранит выбранные админом модели для генерации вопросов и проверки ответов. */
 class AiSettingsRepository(
     private val context: Context,
     private val defaultGenerationModelId: String,

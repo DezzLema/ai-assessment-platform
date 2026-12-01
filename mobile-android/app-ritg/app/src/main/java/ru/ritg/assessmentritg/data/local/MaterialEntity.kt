@@ -4,10 +4,6 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/**
- * Файл-материал, прикреплённый к конкретной аттестации.
- * Физически лежит в filesDir/materials/<subjectId>/.
- */
 @Entity(
     tableName = "materials",
     indices = [Index(value = ["subjectId"])]

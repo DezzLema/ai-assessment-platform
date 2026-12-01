@@ -4,8 +4,8 @@ data class User(
     val id: String,
     val fullName: String,
     val email: String,
-    val role: String, // "STUDENT" (Сотрудник), "TEACHER" (Методист), "ADMIN" (Администратор)
-    val direction: String = "" // Направление (для пользака)
+    val role: String,
+    val direction: String = ""
 )
 
 data class Discipline(

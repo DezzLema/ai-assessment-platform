@@ -12,7 +12,6 @@ PKG = "ru.ritg.assessmentritg"
 REMOTE = f"/data/data/{PKG}/databases/assessment_database"
 LOCAL = Path(__file__).resolve().parent.parent / "artifacts" / "verify_database"
 
-
 def main() -> int:
     subprocess.run([str(ADB), "shell", "am", "force-stop", PKG], capture_output=True)
     for suffix in ("", "-wal", "-shm"):
@@ -42,7 +41,6 @@ def main() -> int:
         print("  ", row)
     con.close()
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

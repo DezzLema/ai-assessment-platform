@@ -25,7 +25,7 @@ sealed interface DisciplineDetailUiState {
         val bestScore: Int?,
         val materials: List<MaterialEntity>
     ) : DisciplineDetailUiState {
-        /** Сколько вопросов реально попадёт в попытку (с учётом настройки админа). */
+
         val questionsToPass: Int
             get() = if (subject.questionsCount in 1..availableQuestions) {
                 subject.questionsCount
