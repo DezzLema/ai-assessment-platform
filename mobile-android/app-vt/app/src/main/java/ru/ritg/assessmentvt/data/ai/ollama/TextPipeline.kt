@@ -19,16 +19,33 @@ object TextPipeline {
         val chunks = mutableListOf<String>()
         var current = ""
 
-        text.split(Regex("\\n\\s*\\n")).forEach { paragraph ->
-            val cleaned = paragraph.trim()
-            if (cleaned.isEmpty()) return@forEach
-            if (current.isNotEmpty() && current.length + cleaned.length > CHUNK_MAX_CHARS) {
-                chunks.add(current)
+        fun flush() {
+            if (current.isNotBlank()) {
+                chunks.add(current.trim())
                 current = ""
             }
-            current = if (current.isEmpty()) cleaned else "$current\n\n$cleaned"
         }
-        if (current.isNotEmpty()) chunks.add(current)
+
+        fun append(piece: String) {
+            val trimmed = piece.trim()
+            if (trimmed.isEmpty()) return
+            if (current.isNotEmpty() && current.length + trimmed.length + 2 > CHUNK_MAX_CHARS) {
+                flush()
+            }
+            current = if (current.isEmpty()) trimmed else "$current\n\n$trimmed"
+        }
+
+        text.replace("\r\n", "\n")
+            .split(Regex("\\n\\s*\\n"))
+            .forEach { block ->
+                val trimmed = block.trim()
+                when {
+                    trimmed.isEmpty() -> Unit
+                    trimmed.length <= CHUNK_MAX_CHARS -> append(trimmed)
+                    else -> packLongBlock(trimmed, ::append)
+                }
+            }
+        flush()
 
         if (chunks.size > 1 && chunks.last().length < MIN_CHUNK_CHARS) {
             val tail = chunks.removeAt(chunks.lastIndex)
@@ -36,6 +53,44 @@ object TextPipeline {
         }
         return chunks
     }
+
+    /**
+     * Делит слишком длинный абзац на куски не больше CHUNK_MAX_CHARS:
+     * сначала по предложениям, без пунктуации — по строкам и жёстко по длине.
+     * Нужно для PDF, где текст часто идёт без пустых строк между абзацами.
+     */
+    private fun packLongBlock(block: String, emit: (String) -> Unit) {
+        var current = StringBuilder()
+
+        splitSentences(block).forEach { piece ->
+            val sentence = piece.trim()
+            if (sentence.isEmpty()) return@forEach
+
+            if (sentence.length > CHUNK_MAX_CHARS) {
+                if (current.isNotEmpty()) {
+                    emit(current.toString())
+                    current = StringBuilder()
+                }
+                sentence.chunked(CHUNK_MAX_CHARS).forEach { emit(it) }
+                return@forEach
+            }
+
+            if (current.isNotEmpty() && current.length + sentence.length + 1 > CHUNK_MAX_CHARS) {
+                emit(current.toString())
+                current = StringBuilder()
+            }
+            if (current.isNotEmpty()) current.append(' ')
+            current.append(sentence)
+        }
+        if (current.isNotEmpty()) emit(current.toString())
+    }
+
+    private fun splitSentences(text: String): List<String> =
+        Regex("[^.!?…\\n]+[.!?…]?|[^\\n]+")
+            .findAll(text)
+            .map { it.value.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
 
     fun isMeaningful(chunk: String): Boolean {
         if (chunk.length < MIN_CHUNK_CHARS) return false

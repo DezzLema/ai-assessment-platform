@@ -1,6 +1,8 @@
 package ru.ritg.assessmentvt.data.ai.ollama
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -42,8 +44,14 @@ class OllamaQuestionGenerator(
             )
         }
 
-        val chunks = TextPipeline.splitChunks(materialText)
-        val targets = TextPipeline.pickChunks(chunks, request.count)
+        val (chunks, targets) = withContext(Dispatchers.Default) {
+            val parsed = TextPipeline.splitChunks(materialText)
+            val candidates = minOf(
+                parsed.count { TextPipeline.isMeaningful(it) },
+                maxOf(request.count * 3, request.count + 2)
+            )
+            parsed to TextPipeline.pickChunks(parsed, candidates)
+        }
         if (targets.isEmpty()) {
             throw IllegalStateException("В материалах слишком мало связного текста для вопросов")
         }
@@ -51,6 +59,7 @@ class OllamaQuestionGenerator(
         val generated = mutableListOf<GeneratedQuestion>()
         val existing = mutableListOf<String>()
         targets.forEach { chunk ->
+            if (generated.size >= request.count) return@forEach
             val question = generateForChunk(chunk, existing, settings) ?: return@forEach
             generated += question
             existing += question.text

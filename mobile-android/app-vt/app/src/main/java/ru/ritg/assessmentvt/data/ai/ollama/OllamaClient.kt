@@ -21,7 +21,7 @@ class OllamaClient {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(120, TimeUnit.SECONDS)
-        .readTimeout(1800, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
         .build()
 
     private val json = Json {
@@ -29,6 +29,10 @@ class OllamaClient {
         encodeDefaults = true
         explicitNulls = false
     }
+
+    /** Модели без режима рассуждений: запоминаем, чтобы не тратить запрос на отказ. */
+    @Volatile
+    private var thinkingUnsupportedFor: String? = null
 
     suspend fun chat(
         settings: OllamaSettings,
@@ -40,12 +44,12 @@ class OllamaClient {
         require(settings.baseUrl.isNotBlank()) { "Не задан адрес Ollama" }
         require(settings.model.isNotBlank()) { "Не задана модель Ollama" }
 
-        var thinking = think
+        var thinking = think && settings.model != thinkingUnsupportedFor
         var answer = try {
             requestChat(settings, messages, schema, thinking, options)
         } catch (e: OllamaException) {
-            // Не все модели умеют режим рассуждений — повторяем запрос без него.
             if (thinking && e.isThinkingUnsupported()) {
+                thinkingUnsupportedFor = settings.model
                 thinking = false
                 requestChat(settings, messages, schema, false, options)
             } else {

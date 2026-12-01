@@ -65,6 +65,21 @@ class TextPipelineTest {
     }
 
     @Test
+    fun `long block without blank lines is split into bounded chunks`() {
+        val sentence = "Паводок это подъём уровня воды в реке, который приводит к затоплению. "
+        val paragraph = sentence.repeat(300)
+
+        val chunks = TextPipeline.splitChunks(paragraph)
+
+        assertTrue("ожидалось несколько фрагментов, получено ${chunks.size}", chunks.size > 1)
+        assertTrue(
+            "есть фрагмент длиннее лимита: ${chunks.maxOf { it.length }}",
+            chunks.all { it.length <= TextPipeline.CHUNK_MAX_CHARS + 50 }
+        )
+        assertTrue(chunks.all { it.contains("Паводок") || it.length > 100 })
+    }
+
+    @Test
     fun `refusals are recognised`() {
         assertTrue(TextPipeline.isRefusal("Не знаю."))
         assertTrue(TextPipeline.isRefusal("затрудняюсь ответить"))
