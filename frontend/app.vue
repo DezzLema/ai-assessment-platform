@@ -15,6 +15,10 @@ const errorMessage = ref('')
 const codeRequested = ref(false)
 const editingSubjectId = ref(null)
 
+const isManager = computed(() =>
+  ['admin', 'staff'].includes(user.value?.role),
+)
+
 const loginForm = reactive({
   email: '',
   password: '',
@@ -439,6 +443,14 @@ function formatDate(value) {
   return new Date(value).toLocaleString('ru-RU')
 }
 
+function resultSummary(result) {
+  return result == null ? 'Результат не рассчитан' : 'Результат доступен'
+}
+
+function formatResult(result) {
+  return JSON.stringify(result, null, 2)
+}
+
 onMounted(async () => {
   try {
     const result = await apiRequest('/api/me')
@@ -641,7 +653,7 @@ onMounted(async () => {
           </section>
 
           <section class="dashboard-section">
-            <h3>Мои попытки</h3>
+            <h3>{{ isManager ? 'Все попытки' : 'Мои попытки' }}</h3>
 
             <p v-if="attempts.length === 0" class="muted">
               Попыток пока нет.
@@ -656,9 +668,17 @@ onMounted(async () => {
                 >
                   <span>
                     {{ attempt.subject?.name || 'Предмет' }}
+                    <template v-if="isManager && attempt.user">
+                      — {{ attempt.user.name }} ({{ attempt.user.email }})
+                    </template>
                     — {{ attempt.status }}
                   </span>
-                  <small>{{ formatDate(attempt.started_at) }}</small>
+                  <small>
+                    {{ formatDate(attempt.started_at) }}
+                    <template v-if="attempt.result">
+                      · {{ resultSummary(attempt.result) }}
+                    </template>
+                  </small>
                 </button>
               </li>
             </ul>
@@ -669,10 +689,13 @@ onMounted(async () => {
               <div>
                 <h3>{{ currentAttempt.subject?.name || 'Попытка' }}</h3>
                 <p class="muted">Статус: {{ currentAttempt.status }}</p>
+                <p v-if="isManager && currentAttempt.user" class="muted">
+                  Пользователь: {{ currentAttempt.user.name }} · {{ currentAttempt.user.email }}
+                </p>
               </div>
 
               <button
-                v-if="currentAttempt.status === 'in_progress'"
+                v-if="user.role === 'user' && currentAttempt.status === 'in_progress'"
                 class="secondary-button"
                 :disabled="busy"
                 @click="completeAttempt"
@@ -681,9 +704,14 @@ onMounted(async () => {
               </button>
             </div>
 
+            <section v-if="currentAttempt.result" class="result-panel">
+              <h4>Результат</h4>
+              <pre>{{ formatResult(currentAttempt.result) }}</pre>
+            </section>
+
             <div class="messages">
               <p v-if="!currentAttempt.messages?.length" class="muted">
-                Сообщений пока нет. Отправьте первый ответ.
+                Сообщений пока нет.
               </p>
 
               <article
@@ -693,7 +721,9 @@ onMounted(async () => {
                 :class="`chat-message--${chatMessage.role}`"
               >
                 <strong>
-                  {{ chatMessage.role === 'user' ? 'Вы' : 'Ассистент' }}
+                  {{ chatMessage.role === 'user'
+                    ? (isManager ? currentAttempt.user?.name || 'Пользователь' : 'Вы')
+                    : 'Ассистент' }}
                 </strong>
                 <p>{{ chatMessage.content }}</p>
                 <small>{{ formatDate(chatMessage.created_at) }}</small>
@@ -701,7 +731,7 @@ onMounted(async () => {
             </div>
 
             <form
-              v-if="currentAttempt.status === 'in_progress'"
+              v-if="user.role === 'user' && currentAttempt.status === 'in_progress'"
               class="message-form"
               @submit.prevent="sendMessage"
             >
@@ -719,8 +749,11 @@ onMounted(async () => {
               </button>
             </form>
 
-            <p v-else class="muted">
+            <p v-else-if="user.role === 'user'" class="muted">
               Попытка завершена. Отправка сообщений недоступна.
+            </p>
+            <p v-else class="muted">
+              Просмотр попытки доступен только для чтения.
             </p>
           </section>
         </div>
@@ -1076,6 +1109,25 @@ select:disabled {
 
 .chat-heading h3 {
   margin-bottom: 4px;
+}
+
+.result-panel {
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid #e0e5ed;
+  border-radius: 10px;
+  background: #f8f9fb;
+}
+
+.result-panel h4 {
+  margin: 0 0 10px;
+}
+
+.result-panel pre {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .messages {
