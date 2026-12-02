@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Models\User;
+use App\Services\AiAgentClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -81,12 +83,41 @@ class SubjectManagementTest extends TestCase
         ]);
     }
 
-    public function test_admin_can_upload_private_material_for_subject(): void
+    public function test_admin_can_upload_and_prepare_private_material(): void
     {
         Storage::fake('local');
 
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
         $subject = Subject::create(['name' => 'Предмет']);
+
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('prepareMaterial')
+                ->once()
+                ->withArgs(
+                    fn (string $contents, string $filename): bool =>
+                        $filename === 'учебный-материал.txt'
+                        && is_string($contents)
+                )
+                ->andReturn([
+                    'data' => [
+                        'summary' => [
+                            'raw_characters' => 300,
+                            'kept_characters' => 280,
+                            'dropped_items' => 1,
+                            'chunks_count' => 1,
+                            'model' => 'qwen3.5:4b',
+                        ],
+                        'chunks' => [
+                            [
+                                'index' => 0,
+                                'text' => 'Учебный фрагмент для генерации вопросов.',
+                                'eligible' => true,
+                                'skip_reason' => null,
+                            ],
+                        ],
+                    ],
+                ]);
+        });
 
         $this->actingAs($admin)
             ->postJson("/api/admin/subjects/{$subject->id}/material", [
@@ -98,12 +129,23 @@ class SubjectManagementTest extends TestCase
             ])
             ->assertCreated()
             ->assertJsonPath('data.subject_id', $subject->id)
-            ->assertJsonPath('data.material_original_name', 'учебный-материал.txt');
+            ->assertJsonPath('data.material_original_name', 'учебный-материал.txt')
+            ->assertJsonPath('data.chunks_count', 1)
+            ->assertJsonPath('data.summary.model', 'qwen3.5:4b');
 
         $subject->refresh();
 
         $this->assertNotNull($subject->material_path);
         Storage::disk('local')->assertExists($subject->material_path);
+
+        $this->assertDatabaseHas('material_chunks', [
+            'subject_id' => $subject->id,
+            'chunk_index' => 0,
+            'text' => 'Учебный фрагмент для генерации вопросов.',
+            'eligible' => true,
+        ]);
+
+        $this->assertCount(1, $subject->materialChunks);
     }
 
     public function test_admin_cannot_upload_unsupported_material(): void
@@ -127,6 +169,8 @@ class SubjectManagementTest extends TestCase
             'id' => $subject->id,
             'material_path' => null,
         ]);
+
+        $this->assertDatabaseCount('material_chunks', 0);
     }
 
     public function test_admin_can_delete_subject_without_attempts(): void
@@ -165,7 +209,9 @@ class SubjectManagementTest extends TestCase
             ->deleteJson("/api/admin/subjects/{$subject->id}")
             ->assertUnprocessable();
 
-        $this->assertDatabaseHas('subjects', ['id' => $subject->id]);
+        $this->assertDatabaseHas('subjects', [
+            'id' => $subject->id,
+        ]);
     }
 
     public function test_regular_user_and_staff_cannot_manage_subjects(): void

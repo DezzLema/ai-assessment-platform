@@ -10,7 +10,7 @@ return [
     | This file is for storing the credentials for third party services such
     | as Mailgun, Postmark, AWS and more. This file provides the de facto
     | location for this type of information, allowing packages to have
-    | a conventional file to locate the various service credentials.
+    | a conventional file to locate each service.
     |
     */
 
@@ -33,6 +33,12 @@ return [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
             'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
         ],
+    ],
+
+    'ai_agent' => [
+        'base_url' => env('AI_AGENT_URL', 'http://ai-agent:8100'),
+        'token' => env('AI_AGENT_TOKEN'),
+        'timeout' => (int) env('AI_AGENT_TIMEOUT', 1800),
     ],
 
 ];

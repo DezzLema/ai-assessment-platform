@@ -34,4 +34,13 @@ class Subject extends Model
     {
         return $this->hasMany(AssessmentAttempt::class);
     }
+
+    /**
+     * @return HasMany<MaterialChunk, $this>
+     */
+    public function materialChunks(): HasMany
+    {
+        return $this->hasMany(MaterialChunk::class)
+            ->orderBy('chunk_index');
+    }
 }

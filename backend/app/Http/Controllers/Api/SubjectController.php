@@ -3,12 +3,17 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Models\User;
+use App\Services\AiAgentClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use UnexpectedValueException;
 
 class SubjectController extends Controller
 {
@@ -61,8 +66,11 @@ class SubjectController extends Controller
         return response()->json(['data' => $subject->refresh()]);
     }
 
-    public function uploadMaterial(Request $request, Subject $subject): JsonResponse
-    {
+    public function uploadMaterial(
+        Request $request,
+        Subject $subject,
+        AiAgentClient $aiAgent
+    ): JsonResponse {
         $this->ensureAdmin($request);
 
         $validated = $request->validate([
@@ -79,18 +87,75 @@ class SubjectController extends Controller
         $newPath = $file->store("materials/{$subject->id}", 'local');
 
         if ($newPath === false) {
-            return response()->json([
-                'message' => 'Не удалось сохранить файл материала.',
-            ], 500);
+            throw new RuntimeException('Не удалось сохранить загруженный материал.');
         }
 
         try {
-            $subject->forceFill([
-                'material_path' => $newPath,
-                'material_original_name' => $file->getClientOriginalName(),
-                'material_mime_type' => $file->getMimeType(),
-                'material_uploaded_at' => now(),
-            ])->save();
+            $contents = Storage::disk('local')->get($newPath);
+
+            if (! is_string($contents)) {
+                throw new RuntimeException('Не удалось прочитать загруженный материал.');
+            }
+
+            $prepared = $aiAgent->prepareMaterial(
+                $contents,
+                $file->getClientOriginalName()
+            );
+
+            $chunks = $prepared['data']['chunks'] ?? null;
+
+            if (! is_array($chunks)) {
+                throw new UnexpectedValueException(
+                    'ИИ-сервис вернул подготовленные фрагменты в неизвестном формате.'
+                );
+            }
+
+            $chunkRows = [];
+
+            foreach ($chunks as $chunk) {
+                if (
+                    ! is_array($chunk)
+                    || ! isset($chunk['index'], $chunk['text'])
+                    || ! is_numeric($chunk['index'])
+                    || ! is_string($chunk['text'])
+                    || ! array_key_exists('eligible', $chunk)
+                ) {
+                    throw new UnexpectedValueException(
+                        'ИИ-сервис вернул некорректный фрагмент материала.'
+                    );
+                }
+
+                $chunkRows[] = [
+                    'chunk_index' => (int) $chunk['index'],
+                    'text' => $chunk['text'],
+                    'eligible' => (bool) $chunk['eligible'],
+                    'skip_reason' => isset($chunk['skip_reason'])
+                        ? (string) $chunk['skip_reason']
+                        : null,
+                ];
+            }
+
+            DB::transaction(function () use (
+                $subject,
+                $file,
+                $newPath,
+                $chunkRows
+            ): void {
+                MaterialChunk::query()
+                    ->where('subject_id', $subject->id)
+                    ->delete();
+
+                if ($chunkRows !== []) {
+                    $subject->materialChunks()->createMany($chunkRows);
+                }
+
+                $subject->forceFill([
+                    'material_path' => $newPath,
+                    'material_original_name' => $file->getClientOriginalName(),
+                    'material_mime_type' => $file->getMimeType(),
+                    'material_uploaded_at' => now(),
+                ])->save();
+            });
         } catch (\Throwable $exception) {
             Storage::disk('local')->delete($newPath);
 
@@ -107,6 +172,8 @@ class SubjectController extends Controller
                 'material_original_name' => $subject->material_original_name,
                 'material_mime_type' => $subject->material_mime_type,
                 'material_uploaded_at' => $subject->material_uploaded_at,
+                'summary' => $prepared['data']['summary'] ?? null,
+                'chunks_count' => count($chunkRows),
             ],
         ], 201);
     }

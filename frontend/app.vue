@@ -15,6 +15,9 @@ const errorMessage = ref('')
 const codeRequested = ref(false)
 const editingSubjectId = ref(null)
 
+const materialFiles = reactive({})
+const materialInputKeys = reactive({})
+
 const isManager = computed(() =>
   ['admin', 'staff'].includes(user.value?.role),
 )
@@ -161,19 +164,25 @@ async function sendMessage() {
   errorMessage.value = ''
 
   try {
-    const result = await apiRequest(
-      `/api/attempts/${currentAttempt.value.id}/messages`,
-      {
-        method: 'POST',
-        body: { content },
-      },
-    )
+    const attemptId = currentAttempt.value.id
+    const result = await apiRequest(`/api/attempts/${attemptId}/messages`, {
+      method: 'POST',
+      body: { content },
+    })
 
-    currentAttempt.value.messages = [
-      ...(currentAttempt.value.messages || []),
-      result.data,
-    ]
-    draftMessage.value = ''
+    if (result.assistant_message) {
+      await loadDashboard()
+      await selectAttempt(attemptId)
+      message.value = result.result?.needs_review
+        ? 'Ответ проверен и отправлен преподавателю на дополнительную проверку.'
+        : 'Ответ проверен.'
+    } else {
+      currentAttempt.value.messages = [
+        ...(currentAttempt.value.messages || []),
+        result.data,
+      ]
+      draftMessage.value = ''
+    }
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -260,6 +269,50 @@ async function saveSubject() {
 
     resetSubjectForm()
     await loadDashboard()
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+function selectMaterial(subject, event) {
+  materialFiles[subject.id] = event.target.files?.[0] || null
+}
+
+async function uploadMaterial(subject) {
+  const file = materialFiles[subject.id]
+
+  if (!file || busy.value) {
+    if (!file) {
+      errorMessage.value = 'Выберите файл учебного материала.'
+    }
+    return
+  }
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    const formData = new FormData()
+    formData.append('material', file)
+
+    const result = await apiRequest(
+      `/api/admin/subjects/${subject.id}/material`,
+      {
+        method: 'POST',
+        body: formData,
+      },
+    )
+
+    materialFiles[subject.id] = null
+    materialInputKeys[subject.id] = (materialInputKeys[subject.id] || 0) + 1
+
+    await loadDashboard()
+
+    const chunkCount = result.data.chunks_count ?? 0
+    message.value = `Материал загружен и обработан. Подготовлено фрагментов: ${chunkCount}.`
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -444,6 +497,13 @@ function formatDate(value) {
 }
 
 function resultSummary(result) {
+  if (typeof result?.score === 'number') {
+    const score = `${Math.round(result.score * 100)}%`
+    return result.needs_review
+      ? `${score}, нужна проверка`
+      : score
+  }
+
   return result == null ? 'Результат не рассчитан' : 'Результат доступен'
 }
 
@@ -457,7 +517,6 @@ onMounted(async () => {
     user.value = result.data
     await loadDashboard()
   } catch {
-    // Пользователь не авторизован — показываем форму входа.
   }
 })
 </script>
@@ -469,7 +528,7 @@ onMounted(async () => {
 
       <template v-if="user">
         <h2>Здравствуйте, {{ user.name }}!</h2>
-        <p>Вы вошли как <strong>{{ user.role }}</strong>.</p>
+        <p>Вы вошли как <strong>{{ roleLabel(user.role) }}</strong>.</p>
         <p>{{ user.email }}</p>
 
         <section v-if="user.role === 'admin'" class="admin-section">
@@ -552,7 +611,43 @@ onMounted(async () => {
                   · Лимит попыток: {{ subject.max_attempts }}
                 </span>
               </p>
+              <p v-if="subject.material_original_name" class="muted">
+                Учебный материал: {{ subject.material_original_name }}
+                <span v-if="subject.material_uploaded_at">
+                  · загружен {{ formatDate(subject.material_uploaded_at) }}
+                </span>
+              </p>
+              <p v-else class="muted">
+                Учебный материал ещё не загружен.
+              </p>
             </div>
+
+            <form
+              class="material-upload"
+              @submit.prevent="uploadMaterial(subject)"
+            >
+              <label>
+                Учебный материал
+                <input
+                  :key="materialInputKeys[subject.id] || 0"
+                  type="file"
+                  accept=".pdf,.txt,.md,.doc,.docx"
+                  :disabled="busy"
+                  @change="selectMaterial(subject, $event)"
+                >
+                <small class="muted">
+                  Поддерживаются PDF, TXT, MD, DOC и DOCX. Максимальный размер — 50 МБ.
+                </small>
+              </label>
+
+              <button
+                class="secondary-button"
+                type="submit"
+                :disabled="busy || !materialFiles[subject.id]"
+              >
+                {{ busy ? 'Обрабатываем…' : 'Загрузить и обработать' }}
+              </button>
+            </form>
 
             <div class="button-row">
               <button
@@ -706,7 +801,19 @@ onMounted(async () => {
 
             <section v-if="currentAttempt.result" class="result-panel">
               <h4>Результат</h4>
-              <pre>{{ formatResult(currentAttempt.result) }}</pre>
+              <p v-if="typeof currentAttempt.result.score === 'number'" class="result-score">
+                Итог: {{ Math.round(currentAttempt.result.score * 100) }}%
+              </p>
+              <p v-if="currentAttempt.result.needs_review" class="muted">
+                Требуется дополнительная проверка преподавателем.
+              </p>
+              <p v-if="currentAttempt.result.comment">
+                {{ currentAttempt.result.comment }}
+              </p>
+              <details>
+                <summary>Подробности оценки</summary>
+                <pre>{{ formatResult(currentAttempt.result) }}</pre>
+              </details>
             </section>
 
             <div class="messages">
@@ -718,7 +825,7 @@ onMounted(async () => {
                 v-for="chatMessage in currentAttempt.messages"
                 :key="chatMessage.id"
                 class="chat-message"
-                :class="`chat-message--${chatMessage.role}`"
+                :class="`chat-message--\${chatMessage.role}`"
               >
                 <strong>
                   {{ chatMessage.role === 'user'
@@ -735,7 +842,7 @@ onMounted(async () => {
               class="message-form"
               @submit.prevent="sendMessage"
             >
-              <label for="attempt-message">Ваше сообщение</label>
+              <label for="attempt-message">Ваш ответ</label>
               <textarea
                 id="attempt-message"
                 v-model="draftMessage"
@@ -745,10 +852,13 @@ onMounted(async () => {
                 required
               />
               <button :disabled="busy || !draftMessage.trim()" type="submit">
-                {{ busy ? 'Отправляем…' : 'Отправить' }}
+                {{ busy ? 'Проверяем…' : 'Отправить ответ' }}
               </button>
             </form>
 
+            <p v-else-if="user.role === 'user' && currentAttempt.status === 'in_progress'" class="muted">
+              Попытка ожидает ответа.
+            </p>
             <p v-else-if="user.role === 'user'" class="muted">
               Попытка завершена. Отправка сообщений недоступна.
             </p>
@@ -944,6 +1054,7 @@ h1 {
 
 .auth-form,
 .subject-form,
+.material-upload,
 .message-form {
   display: grid;
   gap: 16px;
@@ -967,6 +1078,10 @@ select {
 
 input[type='checkbox'] {
   width: auto;
+}
+
+input[type='file'] {
+  padding: 9px;
 }
 
 textarea {
@@ -1034,6 +1149,13 @@ select:disabled {
 .user-item {
   display: grid;
   gap: 12px;
+}
+
+.material-upload {
+  padding: 14px;
+  border: 1px dashed #cbd3df;
+  border-radius: 10px;
+  background: #f8f9fb;
 }
 
 .user-management {
@@ -1123,11 +1245,22 @@ select:disabled {
   margin: 0 0 10px;
 }
 
+.result-score {
+  font-size: 20px;
+  font-weight: 700;
+  color: #176b3a;
+}
+
 .result-panel pre {
-  margin: 0;
+  margin: 12px 0 0;
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.result-panel summary {
+  cursor: pointer;
+  color: #263c70;
 }
 
 .messages {
