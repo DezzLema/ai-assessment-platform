@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class SubjectManagementTest extends TestCase
@@ -79,10 +81,59 @@ class SubjectManagementTest extends TestCase
         ]);
     }
 
+    public function test_admin_can_upload_private_material_for_subject(): void
+    {
+        Storage::fake('local');
+
+        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
+        $subject = Subject::create(['name' => 'Предмет']);
+
+        $this->actingAs($admin)
+            ->postJson("/api/admin/subjects/{$subject->id}/material", [
+                'material' => UploadedFile::fake()->create(
+                    'учебный-материал.txt',
+                    10,
+                    'text/plain'
+                ),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.subject_id', $subject->id)
+            ->assertJsonPath('data.material_original_name', 'учебный-материал.txt');
+
+        $subject->refresh();
+
+        $this->assertNotNull($subject->material_path);
+        Storage::disk('local')->assertExists($subject->material_path);
+    }
+
+    public function test_admin_cannot_upload_unsupported_material(): void
+    {
+        Storage::fake('local');
+
+        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
+        $subject = Subject::create(['name' => 'Предмет']);
+
+        $this->actingAs($admin)
+            ->postJson("/api/admin/subjects/{$subject->id}/material", [
+                'material' => UploadedFile::fake()->create(
+                    'script.exe',
+                    10,
+                    'application/octet-stream'
+                ),
+            ])
+            ->assertUnprocessable();
+
+        $this->assertDatabaseHas('subjects', [
+            'id' => $subject->id,
+            'material_path' => null,
+        ]);
+    }
+
     public function test_admin_can_delete_subject_without_attempts(): void
     {
-        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
+        Storage::fake('local');
 
+        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
         $subject = Subject::create([
             'name' => 'Предмет для удаления',
         ]);
@@ -139,6 +190,16 @@ class SubjectManagementTest extends TestCase
             $this->actingAs($user)
                 ->patchJson("/api/admin/subjects/{$subject->id}", [
                     'name' => 'Изменённое название',
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($user)
+                ->postJson("/api/admin/subjects/{$subject->id}/material", [
+                    'material' => UploadedFile::fake()->create(
+                        'материал.txt',
+                        10,
+                        'text/plain'
+                    ),
                 ])
                 ->assertForbidden();
 

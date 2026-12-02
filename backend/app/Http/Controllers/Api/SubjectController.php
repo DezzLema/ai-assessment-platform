@@ -7,6 +7,7 @@ use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 class SubjectController extends Controller
@@ -60,14 +61,70 @@ class SubjectController extends Controller
         return response()->json(['data' => $subject->refresh()]);
     }
 
+    public function uploadMaterial(Request $request, Subject $subject): JsonResponse
+    {
+        $this->ensureAdmin($request);
+
+        $validated = $request->validate([
+            'material' => [
+                'required',
+                'file',
+                'mimes:pdf,txt,md,doc,docx',
+                'max:51200',
+            ],
+        ]);
+
+        $file = $validated['material'];
+        $oldPath = $subject->material_path;
+        $newPath = $file->store("materials/{$subject->id}", 'local');
+
+        if ($newPath === false) {
+            return response()->json([
+                'message' => 'Не удалось сохранить файл материала.',
+            ], 500);
+        }
+
+        try {
+            $subject->forceFill([
+                'material_path' => $newPath,
+                'material_original_name' => $file->getClientOriginalName(),
+                'material_mime_type' => $file->getMimeType(),
+                'material_uploaded_at' => now(),
+            ])->save();
+        } catch (\Throwable $exception) {
+            Storage::disk('local')->delete($newPath);
+
+            throw $exception;
+        }
+
+        if ($oldPath && $oldPath !== $newPath) {
+            Storage::disk('local')->delete($oldPath);
+        }
+
+        return response()->json([
+            'data' => [
+                'subject_id' => $subject->id,
+                'material_original_name' => $subject->material_original_name,
+                'material_mime_type' => $subject->material_mime_type,
+                'material_uploaded_at' => $subject->material_uploaded_at,
+            ],
+        ], 201);
+    }
+
     public function destroy(Request $request, Subject $subject): JsonResponse
     {
         $this->ensureAdmin($request);
 
         if ($subject->attempts()->exists()) {
             throw ValidationException::withMessages([
-                'subject' => ['У предмета уже есть попытки. Вместо удаления деактивируйте его.'],
+                'subject' => [
+                    'У предмета уже есть попытки. Вместо удаления деактивируйте его.',
+                ],
             ]);
+        }
+
+        if ($subject->material_path) {
+            Storage::disk('local')->delete($subject->material_path);
         }
 
         $subject->delete();

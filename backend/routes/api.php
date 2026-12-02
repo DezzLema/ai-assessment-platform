@@ -39,6 +39,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/admin/subjects', [SubjectController::class, 'index']);
     Route::post('/admin/subjects', [SubjectController::class, 'store']);
     Route::patch('/admin/subjects/{subject}', [SubjectController::class, 'update']);
+    Route::post(
+        '/admin/subjects/{subject}/material',
+        [SubjectController::class, 'uploadMaterial']
+    );
     Route::delete('/admin/subjects/{subject}', [SubjectController::class, 'destroy']);
 
     Route::get('/admin/users', [UserManagementController::class, 'index']);

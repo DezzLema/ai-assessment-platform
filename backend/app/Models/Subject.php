@@ -12,6 +12,10 @@ class Subject extends Model
         'description',
         'is_active',
         'max_attempts',
+        'material_path',
+        'material_original_name',
+        'material_mime_type',
+        'material_uploaded_at',
     ];
 
     protected function casts(): array
@@ -19,6 +23,7 @@ class Subject extends Model
         return [
             'is_active' => 'boolean',
             'max_attempts' => 'integer',
+            'material_uploaded_at' => 'immutable_datetime',
         ];
     }
 
