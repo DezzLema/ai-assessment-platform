@@ -6,13 +6,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.local.AttemptDao
-import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.local.UserDao
 import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.data.model.Grading
+import ru.ritg.assessmentvt.data.repository.AuthRepository
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -24,15 +23,23 @@ data class ProfileStats(
 
 sealed interface ProfileUiState {
     data object Loading : ProfileUiState
-    data class Success(val user: UserEntity, val stats: ProfileStats) : ProfileUiState
+    data class Success(
+        val user: UserEntity,
+        val directionTitle: String?,
+        val stats: ProfileStats
+    ) : ProfileUiState
+
     data class Error(val message: String) : ProfileUiState
+
+    /** Аккаунт удалён по запросу пользователя. */
+    data object Deleted : ProfileUiState
 }
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
+    private val authRepository: AuthRepository,
     private val userDao: UserDao,
-    private val attemptDao: AttemptDao,
-    private val sessionManager: SessionManager
+    private val attemptDao: AttemptDao
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<ProfileUiState>(ProfileUiState.Loading)
@@ -42,7 +49,7 @@ class ProfileViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = ProfileUiState.Loading
             try {
-                val user = resolveCurrentUser()
+                val user = authRepository.currentUser()
                 if (user == null) {
                     _state.value = ProfileUiState.Error(
                         "Не удалось загрузить профиль. Войдите в аккаунт заново."
@@ -51,24 +58,30 @@ class ProfileViewModel @Inject constructor(
                 }
 
                 val stats = ProfileStats(
-                    attempts = attemptDao.getAttemptsCount(user.id),
-                    passedDisciplines = attemptDao.getPassedDisciplinesCount(user.id, Grading.PASS_SCORE),
-                    averageScore = attemptDao.getAverageScore(user.id)?.roundToInt()
+                    attempts = attemptDao.countFinishedAttempts(user.id),
+                    passedDisciplines = attemptDao.countPassedAssessments(user.id, Grading.PASS_SCORE),
+                    averageScore = attemptDao.averagePercent(user.id)?.roundToInt()
                 )
-                _state.value = ProfileUiState.Success(user, stats)
+                val directionTitle = userDao.rowById(user.id)?.directionTitle
+                _state.value = ProfileUiState.Success(user, directionTitle, stats)
             } catch (e: Exception) {
                 _state.value = ProfileUiState.Error(e.message ?: "Ошибка загрузки профиля")
             }
         }
     }
 
-    private suspend fun resolveCurrentUser(): UserEntity? {
-        val savedId = sessionManager.userId.first()
-        val savedEmail = sessionManager.userEmail.first()
-        return when {
-            savedId > 0 -> userDao.getUserById(savedId)
-            savedEmail.isNotBlank() -> userDao.getUserByEmail(savedEmail)
-            else -> null
+    fun deleteAccount(onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            val user = authRepository.currentUser() ?: return@launch
+            val deleted = authRepository.requestAccountDeletion(user.id, reason = null)
+            if (deleted) {
+                _state.value = ProfileUiState.Deleted
+                onDeleted()
+            } else {
+                _state.value = ProfileUiState.Error(
+                    "Не удалось удалить аккаунт. Обратитесь к администратору."
+                )
+            }
         }
     }
 }

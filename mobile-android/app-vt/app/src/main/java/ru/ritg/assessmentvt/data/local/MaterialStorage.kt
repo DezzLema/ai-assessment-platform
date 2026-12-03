@@ -7,15 +7,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * Копирует выбранные админом файлы в приватное хранилище приложения,
- * чтобы не зависеть от временного доступа к документам и внешнего хранилища.
+ * Копирует выбранные админом файлы в приватное хранилище приложения.
+ *
+ * В БД попадает только `storage_key` (относительный путь внутри filesDir),
+ * размер и SHA-256. Ссылок на файлы в таблицах нет — при переезде на сервер
+ * ключ будет заменён на объект в S3/MinIO без изменения схемы.
  */
 class MaterialStorage(private val context: Context) {
 
-    suspend fun save(subjectId: Int, uri: Uri): Result<MaterialEntity> = withContext(Dispatchers.IO) {
+    suspend fun save(
+        subjectId: String,
+        uploadedBy: String?,
+        uri: Uri
+    ): Result<MaterialEntity> = withContext(Dispatchers.IO) {
         try {
             val resolver = context.contentResolver
             var displayName = "file"
@@ -47,9 +55,9 @@ class MaterialStorage(private val context: Context) {
             }
 
             val safeName = sanitizeFileName(displayName)
-            val storedFileName = "${UUID.randomUUID()}_$safeName"
-            val directory = File(context.filesDir, "materials/$subjectId").apply { mkdirs() }
-            val target = File(directory, storedFileName)
+            val storageKey = "materials/$subjectId/${UUID.randomUUID()}_$safeName"
+            val target = File(context.filesDir, storageKey)
+            target.parentFile?.mkdirs()
 
             resolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
@@ -61,6 +69,10 @@ class MaterialStorage(private val context: Context) {
                     IllegalArgumentException("Файл больше ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} МБ")
                 )
             }
+            if (target.length() <= 0L) {
+                target.delete()
+                return@withContext Result.failure(IOException("Файл пустой"))
+            }
 
             val mimeType = resolver.getType(uri)
                 ?.takeIf { it.isNotBlank() }
@@ -69,10 +81,14 @@ class MaterialStorage(private val context: Context) {
             Result.success(
                 MaterialEntity(
                     subjectId = subjectId,
+                    uploadedBy = uploadedBy,
                     originalName = displayName,
+                    storageDisk = "local",
+                    storageKey = storageKey,
                     mimeType = mimeType,
                     sizeBytes = target.length(),
-                    storedFileName = storedFileName
+                    checksumSha256 = sha256(target),
+                    status = MaterialStatus.READY
                 )
             )
         } catch (e: Exception) {
@@ -80,15 +96,28 @@ class MaterialStorage(private val context: Context) {
         }
     }
 
-    fun fileFor(material: MaterialEntity): File =
-        File(context.filesDir, "materials/${material.subjectId}/${material.storedFileName}")
+    fun fileFor(material: MaterialEntity): File = File(context.filesDir, material.storageKey)
 
     fun delete(material: MaterialEntity) {
         fileFor(material).delete()
     }
 
-    fun deleteAll(subjectId: Int) {
+    /** Удаляет каталог материалов предмета (для новых материалов он назван UUID предмета). */
+    fun deleteAll(subjectId: String) {
         File(context.filesDir, "materials/$subjectId").deleteRecursively()
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
     }
 
     private fun sanitizeFileName(name: String): String {
@@ -101,15 +130,16 @@ class MaterialStorage(private val context: Context) {
         return if (cleaned.length <= 80) cleaned else cleaned.takeLast(80)
     }
 
-    private fun guessMimeType(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
-        "pdf" -> "application/pdf"
-        "doc" -> "application/msword"
-        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        "ppt" -> "application/vnd.ms-powerpoint"
-        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        "txt" -> "text/plain"
-        else -> "application/octet-stream"
-    }
+    private fun guessMimeType(fileName: String): String =
+        when (fileName.substringAfterLast('.', "").lowercase()) {
+            "pdf" -> "application/pdf"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "ppt" -> "application/vnd.ms-powerpoint"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "txt" -> "text/plain"
+            else -> "application/octet-stream"
+        }
 
     companion object {
         const val MAX_FILE_SIZE_BYTES = 20L * 1024 * 1024

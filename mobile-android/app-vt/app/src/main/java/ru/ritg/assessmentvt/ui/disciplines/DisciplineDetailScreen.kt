@@ -22,12 +22,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentvt.ui.components.MaterialRow
+import ru.ritg.assessmentvt.utils.formatDate
 import ru.ritg.assessmentvt.utils.formatFileSize
 import ru.ritg.assessmentvt.utils.materialTypeLabel
 import ru.ritg.assessmentvt.utils.openMaterial
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,7 +43,8 @@ fun DisciplineDetailScreen(
     }
 
     val successState = state as? DisciplineDetailUiState.Success
-    val deadlinePassed = successState?.subject?.deadline?.let { isDeadlinePassed(it) } ?: false
+    val deadlinePassed = successState?.assessment?.availableUntil
+        ?.let { it < System.currentTimeMillis() } ?: false
     val canStart = successState != null && !deadlinePassed && successState.questionsToPass > 0
     val startButtonText = when {
         successState == null -> "Начать тестирование"
@@ -142,7 +141,6 @@ fun DisciplineDetailScreen(
             }
 
             is DisciplineDetailUiState.Success -> {
-                val subject = currentState.subject
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -158,14 +156,16 @@ fun DisciplineDetailScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = subject.title,
+                                text = currentState.subjectTitle,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = subject.description.ifBlank { "Описание не добавлено" },
+                                text = currentState.subjectDescription
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: "Описание не добавлено",
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -180,7 +180,7 @@ fun DisciplineDetailScreen(
                             ) {
                                 InfoItem(
                                     title = "Лимит времени",
-                                    value = "${subject.timeLimitMinutes} мин"
+                                    value = "${currentState.assessment.durationMinutes} мин"
                                 )
                                 InfoItem(
                                     title = "Вопросов",
@@ -201,11 +201,9 @@ fun DisciplineDetailScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             Text(
-                                text = if (subject.deadline.isBlank()) {
-                                    "Срок сдачи не установлен"
-                                } else {
-                                    "Срок сдачи до: ${subject.deadline}"
-                                },
+                                text = currentState.assessment.availableUntil?.let {
+                                    "Срок сдачи до: ${formatDate(it)}"
+                                } ?: "Срок сдачи не установлен",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -262,26 +260,4 @@ fun InfoItem(title: String, value: String) {
         Spacer(modifier = Modifier.height(4.dp))
         Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     }
-}
-
-/**
- * Дедлайн хранится строкой в формате ДД.ММ.ГГГГ. Если формат другой — считаем, что ограничения нет.
- */
-private fun isDeadlinePassed(deadline: String): Boolean {
-    if (deadline.isBlank()) return false
-    val format = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).apply { isLenient = false }
-    val deadlineDate = try {
-        format.parse(deadline.trim())
-    } catch (e: Exception) {
-        null
-    } ?: return false
-
-    val todayStart = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.time
-
-    return deadlineDate.before(todayStart)
 }

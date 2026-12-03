@@ -262,11 +262,11 @@ private fun FiltersRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         FilterDropdownChip(
-            label = state.subjects.firstOrNull { it.id == state.subjectFilterId }?.title
+            label = state.subjects.firstOrNull { it.assessmentId == state.subjectFilterId }?.title
                 ?: "Все дисциплины",
             active = state.subjectFilterId != null,
-            options = listOf<Pair<Int?, String>>(null to "Все дисциплины") +
-                state.subjects.map { it.id to it.title },
+            options = listOf<Pair<String?, String>>(null to "Все дисциплины") +
+                state.subjects.map { it.assessmentId to it.title },
             onSelect = viewModel::setSubjectFilter
         )
         FilterDropdownChip(
@@ -383,7 +383,7 @@ private fun ErrorState(message: String, onRetry: () -> Unit) {
 @Composable
 private fun SubjectResultCard(
     group: SubjectResults,
-    onOpenAnswers: (userId: Int, subjectId: Int, studentName: String, subjectTitle: String) -> Unit
+    onOpenAnswers: (userId: String, subjectId: String, studentName: String, subjectTitle: String) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -564,7 +564,7 @@ private fun DirectionResultCard(group: DirectionResults) {
 @Composable
 private fun StudentResultCard(
     group: StudentResults,
-    onOpenAnswers: (userId: Int, subjectId: Int, studentName: String, subjectTitle: String) -> Unit
+    onOpenAnswers: (userId: String, subjectId: String, studentName: String, subjectTitle: String) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),

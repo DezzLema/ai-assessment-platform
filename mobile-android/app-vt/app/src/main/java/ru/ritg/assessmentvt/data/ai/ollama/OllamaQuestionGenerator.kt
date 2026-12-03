@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
 import ru.ritg.assessmentvt.data.ai.GeneratedQuestion
+import ru.ritg.assessmentvt.data.ai.PromptRepository
 import ru.ritg.assessmentvt.data.ai.QuestionGenerationRequest
 import ru.ritg.assessmentvt.data.ai.QuestionGenerator
 import ru.ritg.assessmentvt.data.model.QuestionPoint
@@ -22,7 +23,8 @@ import java.io.File
 class OllamaQuestionGenerator(
     private val client: OllamaClient,
     private val settingsRepository: AiSettingsRepository,
-    private val extractor: MaterialTextExtractor
+    private val extractor: MaterialTextExtractor,
+    private val prompts: PromptRepository
 ) : QuestionGenerator {
 
     override val modelId: String = MODEL_ID
@@ -58,9 +60,10 @@ class OllamaQuestionGenerator(
 
         val generated = mutableListOf<GeneratedQuestion>()
         val existing = mutableListOf<String>()
+        val systemPrompt = prompts.body(PromptCodes.QUESTION_GENERATION) ?: GENERATION_SYSTEM_PROMPT
         targets.forEach { chunk ->
             if (generated.size >= request.count) return@forEach
-            val question = generateForChunk(chunk, existing, settings) ?: return@forEach
+            val question = generateForChunk(chunk, existing, settings, systemPrompt) ?: return@forEach
             generated += question
             existing += question.text
         }
@@ -74,14 +77,15 @@ class OllamaQuestionGenerator(
     private suspend fun generateForChunk(
         chunk: String,
         existing: List<String>,
-        settings: OllamaSettings
+        settings: OllamaSettings,
+        systemPrompt: String
     ): GeneratedQuestion? {
         var fallback: GeneratedQuestion? = null
 
         repeat(MAX_ATTEMPTS) {
             val raw = client.chat(
                 settings = settings,
-                messages = generationMessages(chunk, existing, settings.language),
+                messages = generationMessages(chunk, existing, settings.language, systemPrompt),
                 schema = QUESTION_SCHEMA,
                 think = true,
                 options = GENERATION_OPTIONS

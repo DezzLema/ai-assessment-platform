@@ -37,7 +37,7 @@ class ResultsAggregatorTest {
 
         assertEquals(2, groups.size)
 
-        val firstSubject = groups.first { it.subjectId == 1 }
+        val firstSubject = groups.first { it.subjectId == "1" }
         assertEquals("Дисциплина 1", firstSubject.subjectTitle)
         assertEquals(2, firstSubject.students.size)
         assertEquals(3, firstSubject.attemptsCount)
@@ -45,11 +45,11 @@ class ResultsAggregatorTest {
         assertEquals(80, firstSubject.averageScore)
         // Лучший результат сверху
         assertEquals(90, firstSubject.students.first().bestScore)
-        assertEquals(1, firstSubject.students.last().userId)
+        assertEquals("1", firstSubject.students.last().userId)
         assertEquals(70, firstSubject.students.last().bestScore)
         assertEquals(2, firstSubject.students.last().attemptsCount)
 
-        val secondSubject = groups.first { it.subjectId == 2 }
+        val secondSubject = groups.first { it.subjectId == "2" }
         assertEquals(1, secondSubject.students.size)
         assertEquals(60, secondSubject.averageScore)
     }
@@ -66,7 +66,7 @@ class ResultsAggregatorTest {
         assertEquals(4, direction.attemptsCount)
         assertEquals(73, direction.averageScore)
 
-        val firstDiscipline = direction.disciplines.first { it.subjectId == 1 }
+        val firstDiscipline = direction.disciplines.first { it.subjectId == "1" }
         assertEquals(2, firstDiscipline.studentsCount)
         assertEquals(2, firstDiscipline.passedCount)
         assertEquals(3, firstDiscipline.attemptsCount)
@@ -79,15 +79,18 @@ class ResultsAggregatorTest {
 
         assertEquals(2, groups.size)
 
-        val firstStudent = groups.first { it.userId == 1 }
+        val firstStudent = groups.first { it.userId == "1" }
         assertEquals("Студент 1", firstStudent.name)
         assertEquals(3, firstStudent.attemptsCount)
         assertEquals(2, firstStudent.disciplines.size)
         assertEquals(2, firstStudent.passedSubjectsCount)
         assertEquals(65, firstStudent.averageScore)
-        assertEquals(14L, firstStudent.disciplines.first { it.subjectId == 1 }.lastAttemptAt)
+        assertEquals(
+            14L,
+            firstStudent.disciplines.first { it.subjectId == "1" }.lastAttemptAt
+        )
 
-        val secondStudent = groups.first { it.userId == 2 }
+        val secondStudent = groups.first { it.userId == "2" }
         assertEquals(1, secondStudent.attemptsCount)
         assertEquals(1, secondStudent.passedSubjectsCount)
         assertEquals(90, secondStudent.averageScore)
@@ -97,9 +100,9 @@ class ResultsAggregatorTest {
     fun `unknown user and direction have readable fallbacks`() {
         val rows = listOf(
             attempt(
-                id = 1,
-                userId = 99,
-                disciplineId = 7,
+                id = "1",
+                userId = "00000000-0000-0000-0000-000000000063",
+                disciplineId = "7",
                 score = 10,
                 name = null,
                 direction = "  ",
@@ -108,25 +111,25 @@ class ResultsAggregatorTest {
         )
 
         val student = ResultsAggregator.byStudents(rows).single()
-        assertEquals("Пользователь #99", student.name)
+        assertEquals("Пользователь #00000000-0000-0000-0000-000000000063", student.name)
         assertEquals(ResultsAggregator.UNKNOWN_DIRECTION, student.direction)
         assertEquals("Дисциплина #7", student.disciplines.single().subjectTitle)
         assertEquals(Grade.FAILED, student.disciplines.single().grade)
     }
 
     private fun attempts(): List<AttemptResult> = listOf(
-        attempt(id = 1, userId = 1, disciplineId = 1, score = 40, finishedAt = 10),
-        attempt(id = 2, userId = 1, disciplineId = 1, score = 70, finishedAt = 14),
-        attempt(id = 3, userId = 2, disciplineId = 1, score = 90, finishedAt = 12),
-        attempt(id = 4, userId = 1, disciplineId = 2, score = 60, finishedAt = 13)
+        attempt(id = "1", userId = "1", disciplineId = "1", score = 40, finishedAt = 10),
+        attempt(id = "2", userId = "1", disciplineId = "1", score = 70, finishedAt = 14),
+        attempt(id = "3", userId = "2", disciplineId = "1", score = 90, finishedAt = 12),
+        attempt(id = "4", userId = "1", disciplineId = "2", score = 60, finishedAt = 13)
     )
 
     private fun attempt(
-        id: Long,
-        userId: Int,
-        disciplineId: Int,
+        id: String,
+        userId: String,
+        disciplineId: String,
         score: Int,
-        finishedAt: Long = id,
+        finishedAt: Long = id.toLong(),
         name: String? = "Студент $userId",
         direction: String? = "Направление A",
         subject: String? = "Дисциплина $disciplineId"

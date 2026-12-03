@@ -34,10 +34,7 @@ fun materialTypeLabel(mimeType: String, fileName: String): String {
 
 /** Открывает прикреплённый файл во внешнем приложении через FileProvider. */
 fun openMaterial(context: Context, material: MaterialEntity) {
-    val file = File(
-        context.filesDir,
-        "materials/${material.subjectId}/${material.storedFileName}"
-    )
+    val file = File(context.filesDir, material.storageKey)
     if (!file.exists()) {
         Toast.makeText(context, "Файл не найден на устройстве", Toast.LENGTH_SHORT).show()
         return

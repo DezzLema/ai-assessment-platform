@@ -17,7 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.ritg.assessmentvt.data.local.SubjectEntity
+import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.ui.components.MaterialRow
 import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
 import ru.ritg.assessmentvt.utils.formatFileSize
@@ -34,7 +34,7 @@ private val MATERIAL_MIME_TYPES = arrayOf(
 
 @Composable
 fun MaterialsDialog(
-    subject: SubjectEntity,
+    subject: SubjectCard,
     viewModel: AdminViewModel,
     onClose: () -> Unit
 ) {

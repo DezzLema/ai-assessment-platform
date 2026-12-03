@@ -5,15 +5,20 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import ru.ritg.assessmentvt.data.local.AttemptDao
+import ru.ritg.assessmentvt.data.local.DirectionDao
+import ru.ritg.assessmentvt.data.local.DirectionEntity
 import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.local.SubjectDao
-import ru.ritg.assessmentvt.data.local.UserDao
 import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.data.model.Discipline
-import ru.ritg.assessmentvt.data.model.Material
+import ru.ritg.assessmentvt.data.repository.AuthRepository
+import ru.ritg.assessmentvt.data.repository.LoginOutcome
+import ru.ritg.assessmentvt.data.repository.RegisterOutcome
+import ru.ritg.assessmentvt.data.repository.VerifyOutcome
+import ru.ritg.assessmentvt.utils.formatDate
 import javax.inject.Inject
 
 sealed interface UiState<out T> {
@@ -24,9 +29,9 @@ sealed interface UiState<out T> {
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
-    private val userDao: UserDao,
+    private val authRepository: AuthRepository,
     private val subjectDao: SubjectDao,
-    private val attemptDao: AttemptDao,
+    private val directionDao: DirectionDao,
     private val sessionManager: SessionManager
 ) : ViewModel() {
 
@@ -36,64 +41,121 @@ class MainViewModel @Inject constructor(
     private val _loginState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
     val loginState: StateFlow<UiState<Unit>> = _loginState
 
+    private val _loginNeedsVerification = MutableStateFlow(false)
+    val loginNeedsVerification: StateFlow<Boolean> = _loginNeedsVerification
+
     private val _registerState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
     val registerState: StateFlow<UiState<Unit>> = _registerState
+
+    private val _verificationState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
+    val verificationState: StateFlow<UiState<Unit>> = _verificationState
+
+    private val _directionsState = MutableStateFlow<UiState<List<DirectionEntity>>>(UiState.Loading)
+    val directionsState: StateFlow<UiState<List<DirectionEntity>>> = _directionsState
 
     private val _disciplinesState = MutableStateFlow<UiState<List<Discipline>>>(UiState.Loading)
     val disciplinesState: StateFlow<UiState<List<Discipline>>> = _disciplinesState
 
+    /** Почта, для которой сейчас подтверждается код. */
+    private val _pendingEmail = MutableStateFlow("")
+    val pendingEmail: StateFlow<String> = _pendingEmail.asStateFlow()
+
+    /**
+     * Демонстрационный код: почтовый сервер не подключён, поэтому код показывается
+     * в интерфейсе. В рабочем контуре его присылает письмо, а это поле остаётся пустым.
+     */
+    private val _demoCode = MutableStateFlow<String?>(null)
+    val demoCode: StateFlow<String?> = _demoCode.asStateFlow()
+
     fun login(email: String, pass: String) {
         viewModelScope.launch {
             _loginState.value = UiState.Loading
-            val user = userDao.login(email.trim(), pass)
-            if (user != null) {
-                sessionManager.saveSession(user.id, user.email, user.fullName)
-                _currentUser.value = user
-                _loginState.value = UiState.Success(Unit)
-            } else {
-                _loginState.value = UiState.Error("Неверный логин или пароль")
+            _loginNeedsVerification.value = false
+            when (val outcome = authRepository.login(email, pass)) {
+                is LoginOutcome.Success -> {
+                    _currentUser.value = outcome.user
+                    _loginState.value = UiState.Success(Unit)
+                }
+
+                is LoginOutcome.Failure -> {
+                    if (outcome.needsEmailVerification) {
+                        _loginNeedsVerification.value = true
+                        _pendingEmail.value = email.trim().lowercase()
+                        _demoCode.value = outcome.demoCode
+                    }
+                    _loginState.value = UiState.Error(outcome.message)
+                }
             }
         }
     }
 
-    fun register(fullName: String, direction: String, email: String, pass: String, role: String = "STUDENT") {
+    fun register(
+        fullName: String,
+        directionId: String?,
+        email: String,
+        pass: String,
+        consentToPersonalData: Boolean
+    ) {
         viewModelScope.launch {
             _registerState.value = UiState.Loading
-            val normalizedEmail = email.trim()
-            val existingUser = userDao.getUserByEmail(normalizedEmail)
-            if (existingUser != null) {
-                _registerState.value = UiState.Error("Пользователь с такой почтой уже существует")
-                return@launch
+            when (val outcome = authRepository.register(fullName, directionId, email, pass, consentToPersonalData)) {
+                is RegisterOutcome.CodeSent -> {
+                    _pendingEmail.value = outcome.email
+                    _demoCode.value = outcome.demoCode
+                    _registerState.value = UiState.Success(Unit)
+                }
+
+                is RegisterOutcome.Failure -> _registerState.value = UiState.Error(outcome.message)
             }
-            val newUser = UserEntity(
-                fullName = fullName.trim(),
-                direction = direction,
-                email = normalizedEmail,
-                password = pass,
-                role = role
-            )
-            val newId = userDao.insertUser(newUser)
-            val savedUser = newUser.copy(id = newId.toInt())
-            sessionManager.saveSession(savedUser.id, savedUser.email, savedUser.fullName)
-            _currentUser.value = savedUser
-            _registerState.value = UiState.Success(Unit)
         }
     }
 
-    /**
-     * Восстанавливает пользователя из БД по сохранённой сессии.
-     * Если пользователь был удалён администратором, сессия очищается.
-     */
-    suspend fun restoreSession(): UserEntity? {
-        val savedId = sessionManager.userId.first()
-        val savedEmail = sessionManager.userEmail.first()
+    fun resendCode() {
+        val email = _pendingEmail.value
+        if (email.isBlank()) return
+        viewModelScope.launch {
+            _verificationState.value = UiState.Loading
+            when (val outcome = authRepository.resendCode(email)) {
+                is RegisterOutcome.CodeSent -> {
+                    _demoCode.value = outcome.demoCode
+                    _verificationState.value = UiState.Success(Unit)
+                }
 
-        val user = when {
-            savedId > 0 -> userDao.getUserById(savedId)
-            savedEmail.isNotBlank() -> userDao.getUserByEmail(savedEmail)
-            else -> null
+                is RegisterOutcome.Failure -> _verificationState.value = UiState.Error(outcome.message)
+            }
         }
+    }
 
+    fun verifyEmail(code: String) {
+        viewModelScope.launch {
+            _verificationState.value = UiState.Loading
+            when (val outcome = authRepository.verifyEmail(_pendingEmail.value, code)) {
+                VerifyOutcome.Success -> {
+                    _demoCode.value = null
+                    _verificationState.value = UiState.Success(Unit)
+                }
+
+                is VerifyOutcome.Failure -> _verificationState.value = UiState.Error(outcome.message)
+            }
+        }
+    }
+
+    fun clearVerificationState() {
+        _verificationState.value = UiState.Loading
+    }
+
+    fun loadDirections() {
+        viewModelScope.launch {
+            _directionsState.value = try {
+                UiState.Success(directionDao.listActive())
+            } catch (e: Exception) {
+                UiState.Error(e.message ?: "Не удалось загрузить направления")
+            }
+        }
+    }
+
+    suspend fun restoreSession(): UserEntity? {
+        val user = authRepository.currentUser()
         _currentUser.value = user
         if (user == null) {
             sessionManager.clearSession()
@@ -102,7 +164,7 @@ class MainViewModel @Inject constructor(
     }
 
     suspend fun logout() {
-        sessionManager.clearSession()
+        authRepository.logout()
         _currentUser.value = null
     }
 
@@ -110,27 +172,24 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             _disciplinesState.value = UiState.Loading
             try {
-                val subjectsFromDb = subjectDao.getAllSubjects()
                 val userId = sessionManager.userId.first()
-                // Конвертируем SubjectEntity в Discipline для UI
-                val disciplines = subjectsFromDb.map { subject ->
-                    Discipline(
-                        id = subject.id.toString(),
-                        title = subject.title,
-                        description = subject.description,
-                        deadline = subject.deadline,
-                        timeLimitMinutes = subject.timeLimitMinutes,
-                        questionsCount = subject.questionsCount,
-                        bestScore = if (userId > 0) {
-                            attemptDao.getBestScore(userId, subject.id)
-                        } else {
-                            null
-                        },
-                        status = "AVAILABLE",
-                        materials = emptyList()
-                    )
-                }
-                _disciplinesState.value = UiState.Success(disciplines)
+                val cards = subjectDao.assessmentCards(userId)
+                _disciplinesState.value = UiState.Success(
+                    cards.map { card ->
+                        Discipline(
+                            id = card.assessmentId,
+                            title = card.title,
+                            description = card.description.orEmpty(),
+                            deadline = card.availableUntil?.let(::formatDate).orEmpty(),
+                            timeLimitMinutes = card.durationMinutes,
+                            questionsCount = card.questionsCount,
+                            bestScore = card.bestPercent,
+                            status = card.status.wire,
+                            materials = emptyList(),
+                            availableUntil = card.availableUntil
+                        )
+                    }
+                )
             } catch (e: Exception) {
                 _disciplinesState.value = UiState.Error(e.message ?: "Ошибка загрузки")
             }

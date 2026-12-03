@@ -18,12 +18,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import ru.ritg.assessmentvt.data.local.DirectionEntity
 import ru.ritg.assessmentvt.data.local.QuestionEntity
-import ru.ritg.assessmentvt.data.local.SubjectEntity
-import ru.ritg.assessmentvt.data.local.UserEntity
-import ru.ritg.assessmentvt.data.model.Directions
+import ru.ritg.assessmentvt.data.local.SubjectCard
+import ru.ritg.assessmentvt.data.local.UserRole
+import ru.ritg.assessmentvt.data.local.UserRow
 import ru.ritg.assessmentvt.ui.admin.results.AdminResultsTab
 import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
+import ru.ritg.assessmentvt.utils.deadlineInput
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,10 +38,13 @@ fun AdminPanelScreen(
 
     val users by viewModel.users.collectAsState()
     val subjects by viewModel.subjects.collectAsState()
+    val directions by viewModel.directions.collectAsState()
+    val message by viewModel.message.collectAsState()
 
     LaunchedEffect(Unit) {
         viewModel.loadUsers()
         viewModel.loadSubjects()
+        viewModel.loadDirections()
     }
 
     Scaffold(
@@ -48,7 +53,11 @@ fun AdminPanelScreen(
                 title = { Text("Панель управления", fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = onLogout) {
-                        Icon(Icons.Default.ExitToApp, contentDescription = "Выйти", tint = MaterialTheme.colorScheme.error)
+                        Icon(
+                            Icons.Default.ExitToApp,
+                            contentDescription = "Выйти",
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -69,8 +78,29 @@ fun AdminPanelScreen(
                 }
             }
 
+            message?.let { text ->
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = text,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = viewModel::clearMessage) { Text("ОК") }
+                    }
+                }
+            }
+
             when (selectedTab) {
-                0 -> UsersTab(users, viewModel)
+                0 -> UsersTab(users, directions, viewModel)
                 1 -> SubjectsTab(subjects, viewModel)
                 2 -> QuestionsTab(subjects, viewModel)
                 3 -> AdminResultsTab()
@@ -81,7 +111,11 @@ fun AdminPanelScreen(
 }
 
 @Composable
-fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
+fun UsersTab(
+    users: List<UserRow>,
+    directions: List<DirectionEntity>,
+    viewModel: AdminViewModel
+) {
     var showAddForm by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
@@ -90,25 +124,33 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
             Text(if (showAddForm) "Скрыть форму" else "Добавить пользователя")
         }
         if (showAddForm) {
-            AddUserForm(onAdd = { name, email, pass, role, direction ->
-                viewModel.addUser(name, email, pass, role, direction)
+            AddUserForm(directions = directions, onAdd = { name, email, pass, role, directionId ->
+                viewModel.addUser(name, email, pass, role, directionId)
                 showAddForm = false
             })
         }
         Spacer(modifier = Modifier.height(16.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(users) { user ->
+            items(users, key = { it.id }) { user ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(user.fullName, fontWeight = FontWeight.Bold)
-                            Text("${user.email} • ${user.role}", fontSize = 12.sp)
-                            if (user.direction.isNotBlank()) {
-                                Text(user.direction, fontSize = 12.sp)
+                            Text("${user.email} • ${user.role.label}", fontSize = 12.sp)
+                            if (!user.directionTitle.isNullOrBlank()) {
+                                Text(user.directionTitle, fontSize = 12.sp)
                             }
                         }
                         IconButton(onClick = { viewModel.deleteUser(user.id) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Удалить",
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
@@ -119,40 +161,62 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
+fun AddUserForm(
+    directions: List<DirectionEntity>,
+    onAdd: (String, String, String, UserRole, String?) -> Unit
+) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
-    var role by remember { mutableStateOf("STUDENT") }
-    var direction by remember { mutableStateOf(Directions.default) }
+    var role by remember { mutableStateOf(UserRole.STUDENT) }
+    var directionId by remember { mutableStateOf(directions.firstOrNull()?.id) }
     var directionExpanded by remember { mutableStateOf(false) }
+    val selectedDirection = directions.firstOrNull { it.id == directionId }
+
     Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("ФИО") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Пароль") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("ФИО") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = { Text("Email") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = pass,
+                onValueChange = { pass = it },
+                label = { Text("Пароль (не короче 8 символов)") },
+                modifier = Modifier.fillMaxWidth()
+            )
             ExposedDropdownMenuBox(
                 expanded = directionExpanded,
                 onExpandedChange = { directionExpanded = it },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 OutlinedTextField(
-                    value = direction,
+                    value = selectedDirection?.title ?: "Не выбрано",
                     onValueChange = {},
                     readOnly = true,
                     label = { Text("Направление") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = directionExpanded) },
+                    trailingIcon = {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = directionExpanded)
+                    },
                     modifier = Modifier.menuAnchor().fillMaxWidth()
                 )
                 ExposedDropdownMenu(
                     expanded = directionExpanded,
                     onDismissRequest = { directionExpanded = false }
                 ) {
-                    Directions.list.forEach { item ->
+                    directions.forEach { direction ->
                         DropdownMenuItem(
-                            text = { Text(item) },
+                            text = { Text(direction.title) },
                             onClick = {
-                                direction = item
+                                directionId = direction.id
                                 directionExpanded = false
                             }
                         )
@@ -161,13 +225,21 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
                 Text("Роль: ")
-                FilterChip(selected = role == "STUDENT", onClick = { role = "STUDENT" }, label = { Text("Студент") })
-                Spacer(modifier = Modifier.width(8.dp))
-                FilterChip(selected = role == "TEACHER", onClick = { role = "TEACHER" }, label = { Text("Препод") })
-                Spacer(modifier = Modifier.width(8.dp))
-                FilterChip(selected = role == "ADMIN", onClick = { role = "ADMIN" }, label = { Text("Админ") })
+                UserRole.entries.forEach { option ->
+                    FilterChip(
+                        selected = role == option,
+                        onClick = { role = option },
+                        label = { Text(option.label) }
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
             }
-            Button(onClick = { onAdd(name, email, pass, role, direction) }, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    onAdd(name, email, pass, role, directionId.takeIf { role != UserRole.ADMIN })
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text("Создать")
             }
         }
@@ -175,11 +247,11 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
 }
 
 @Composable
-fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
+fun SubjectsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
     var showAddForm by remember { mutableStateOf(false) }
-    var editingSubject by remember { mutableStateOf<SubjectEntity?>(null) }
+    var editingSubject by remember { mutableStateOf<SubjectCard?>(null) }
     val materialsState by viewModel.materialsState.collectAsState()
-    val materialSubject = subjects.firstOrNull { it.id == materialsState.subjectId }
+    val materialSubject = subjects.firstOrNull { it.subjectId == materialsState.subjectId }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
@@ -195,12 +267,20 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
         }
         Spacer(modifier = Modifier.height(16.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(subjects) { subject ->
+            items(subjects, key = { it.subjectId }) { subject ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(subject.title, fontWeight = FontWeight.Bold)
-                            Text("Дедлайн: ${subject.deadline} • Вопросов: ${subject.questionsCount}", fontSize = 12.sp)
+                            Text(
+                                "Дедлайн: ${deadlineInput(subject.availableUntil).ifBlank { "не задан" }} • " +
+                                    "Вопросов: ${subject.questionsCount}",
+                                fontSize = 12.sp
+                            )
                         }
                         IconButton(onClick = { editingSubject = subject }) {
                             Icon(
@@ -209,7 +289,7 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { viewModel.openMaterials(subject.id) }) {
+                        IconButton(onClick = { viewModel.openMaterials(subject.subjectId) }) {
                             Icon(
                                 Icons.Default.AttachFile,
                                 contentDescription = "Материалы",
@@ -217,7 +297,11 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                             )
                         }
                         IconButton(onClick = { viewModel.deleteSubject(subject) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Удалить",
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
@@ -235,8 +319,8 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
         editingSubject?.let { subject ->
             EditSubjectDialog(
                 subject = subject,
-                onSave = { updated ->
-                    viewModel.updateSubject(updated)
+                onSave = { updated, title, description, deadline, time, count ->
+                    viewModel.updateSubject(updated, title, description, deadline, time, count)
                     editingSubject = null
                 },
                 onDismiss = { editingSubject = null }
@@ -254,15 +338,51 @@ fun AddSubjectForm(onAdd: (String, String, String, Int, Int) -> Unit) {
     var count by remember { mutableStateOf("10") }
     Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
-            OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Название предмета") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Описание") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = deadline, onValueChange = { deadline = it }, label = { Text("Дедлайн (ДД.ММ.ГГГГ)") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Название предмета") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = desc,
+                onValueChange = { desc = it },
+                label = { Text("Описание") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = deadline,
+                onValueChange = { deadline = it },
+                label = { Text("Дедлайн (ДД.ММ.ГГГГ)") },
+                modifier = Modifier.fillMaxWidth()
+            )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = time, onValueChange = { time = it }, label = { Text("Время (мин)") }, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = count, onValueChange = { count = it }, label = { Text("Кол-во вопросов") }, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = time,
+                    onValueChange = { time = it },
+                    label = { Text("Время (мин)") },
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = count,
+                    onValueChange = { count = it },
+                    label = { Text("Кол-во вопросов") },
+                    modifier = Modifier.weight(1f)
+                )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Button(onClick = { onAdd(title, desc, deadline, time.toIntOrNull() ?: 20, count.toIntOrNull() ?: 10) }, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    onAdd(
+                        title,
+                        desc,
+                        deadline,
+                        time.toIntOrNull() ?: 20,
+                        count.toIntOrNull() ?: 10
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text("Создать")
             }
         }
@@ -270,8 +390,8 @@ fun AddSubjectForm(onAdd: (String, String, String, Int, Int) -> Unit) {
 }
 
 @Composable
-fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
-    var selectedSubject by remember { mutableStateOf<SubjectEntity?>(null) }
+fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
+    var selectedSubject by remember { mutableStateOf<SubjectCard?>(null) }
     var questionText by remember { mutableStateOf("") }
     var editingQuestion by remember { mutableStateOf<QuestionEntity?>(null) }
     var showQuestionForm by remember { mutableStateOf(false) }
@@ -283,10 +403,9 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
         if (subject.questionsCount in 1..questions.size) subject.questionsCount else questions.size
     } ?: 0
 
-    // Когда выбираем предмет, загружаем его вопросы
     LaunchedEffect(selectedSubject) {
         selectedSubject?.let { subject ->
-            viewModel.loadQuestionsForSubject(subject.id)
+            viewModel.loadQuestionsForSubject(subject.subjectId)
             viewModel.clearGenerationState()
         }
     }
@@ -296,7 +415,7 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
             Text("Выберите предмет для управления вопросами:", fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(subjects) { subject ->
+                items(subjects, key = { it.subjectId }) { subject ->
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         onClick = { selectedSubject = subject }
@@ -307,7 +426,11 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selectedSubject = null; editingQuestion = null; questionText = "" }) { Text("Назад") }
+                TextButton(onClick = {
+                    selectedSubject = null
+                    editingQuestion = null
+                    questionText = ""
+                }) { Text("Назад") }
                 Text("Предмет: ${selectedSubject!!.title}", fontWeight = FontWeight.Bold)
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -337,53 +460,52 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
             Spacer(modifier = Modifier.height(16.dp))
 
             if (showQuestionForm || editingQuestion != null) {
-                // Форма добавления/редактирования
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = if (editingQuestion == null) "Новый вопрос" else "Редактирование вопроса",
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedTextField(
-                        value = questionText,
-                        onValueChange = { questionText = it },
-                        label = { Text("Текст вопроса") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                if (questionText.isNotBlank()) {
-                                    if (editingQuestion == null) {
-                                        viewModel.addQuestion(selectedSubject!!.id, questionText)
-                                    } else {
-                                        viewModel.updateQuestion(editingQuestion!!.copy(text = questionText))
-                                        editingQuestion = null
-                                    }
-                                    questionText = ""
-                                    showQuestionForm = false
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(if (editingQuestion == null) "Добавить" else "Сохранить")
-                        }
-                        if (editingQuestion != null) {
-                            OutlinedButton(
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = if (editingQuestion == null) "Новый вопрос" else "Редактирование вопроса",
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = questionText,
+                            onValueChange = { questionText = it },
+                            label = { Text("Текст вопроса") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
                                 onClick = {
-                                    editingQuestion = null
-                                    questionText = ""
-                                    showQuestionForm = false
+                                    if (questionText.isNotBlank()) {
+                                        if (editingQuestion == null) {
+                                            viewModel.addQuestion(selectedSubject!!.subjectId, questionText)
+                                        } else {
+                                            viewModel.updateQuestion(editingQuestion!!.copy(text = questionText))
+                                            editingQuestion = null
+                                        }
+                                        questionText = ""
+                                        showQuestionForm = false
+                                    }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Отмена")
+                                Text(if (editingQuestion == null) "Добавить" else "Сохранить")
+                            }
+                            if (editingQuestion != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        editingQuestion = null
+                                        questionText = ""
+                                        showQuestionForm = false
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Отмена")
+                                }
                             }
                         }
                     }
                 }
-            }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

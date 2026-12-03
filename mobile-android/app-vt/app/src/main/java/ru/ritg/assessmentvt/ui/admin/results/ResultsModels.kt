@@ -20,7 +20,7 @@ data class ResultsSummary(
 
 /** Лучший результат студента по дисциплине (одна строка в срезе по дисциплине). */
 data class StudentBestResult(
-    val userId: Int,
+    val userId: String,
     val name: String,
     val direction: String,
     val bestScore: Int,
@@ -31,7 +31,7 @@ data class StudentBestResult(
 }
 
 data class SubjectResults(
-    val subjectId: Int,
+    val subjectId: String,
     val subjectTitle: String,
     val students: List<StudentBestResult>,
     val attemptsCount: Int,
@@ -40,7 +40,7 @@ data class SubjectResults(
 )
 
 data class DirectionDisciplineResults(
-    val subjectId: Int,
+    val subjectId: String,
     val subjectTitle: String,
     val studentsCount: Int,
     val passedCount: Int,
@@ -58,7 +58,7 @@ data class DirectionResults(
 )
 
 data class StudentDisciplineResults(
-    val subjectId: Int,
+    val subjectId: String,
     val subjectTitle: String,
     val bestScore: Int,
     val attemptsCount: Int,
@@ -68,7 +68,7 @@ data class StudentDisciplineResults(
 }
 
 data class StudentResults(
-    val userId: Int,
+    val userId: String,
     val name: String,
     val direction: String,
     val attemptsCount: Int,
@@ -105,7 +105,10 @@ object ResultsAggregator {
             .map { (subjectId, rows) ->
                 val students = rows.groupBy { it.userId }
                     .map { (userId, userRows) -> bestStudent(userId, userRows) }
-                    .sortedWith(compareByDescending<StudentBestResult> { it.bestScore }.thenBy { it.name.lowercase() })
+                    .sortedWith(
+                        compareByDescending<StudentBestResult> { it.bestScore }
+                            .thenBy { it.name.lowercase() }
+                    )
 
                 SubjectResults(
                     subjectId = subjectId,
@@ -177,11 +180,11 @@ object ResultsAggregator {
             .sortedBy { it.name.lowercase() }
 
     /** Лучший балл по каждой паре «студент — дисциплина». */
-    private fun bestByPair(rows: List<AttemptResult>): Map<Pair<Int, Int>, Int> =
+    private fun bestByPair(rows: List<AttemptResult>): Map<Pair<String, String>, Int> =
         rows.groupBy { it.userId to it.disciplineId }
             .mapValues { (_, pairRows) -> pairRows.maxOf { it.score } }
 
-    private fun bestStudent(userId: Int, rows: List<AttemptResult>): StudentBestResult =
+    private fun bestStudent(userId: String, rows: List<AttemptResult>): StudentBestResult =
         StudentBestResult(
             userId = userId,
             name = studentName(userId, rows),
@@ -197,7 +200,7 @@ object ResultsAggregator {
     private fun AttemptResult.directionOrUnknown(): String =
         userDirection?.takeIf { it.isNotBlank() } ?: UNKNOWN_DIRECTION
 
-    private fun studentName(userId: Int, rows: List<AttemptResult>): String =
+    private fun studentName(userId: String, rows: List<AttemptResult>): String =
         rows.firstNotNullOfOrNull { it.userName?.takeIf { name -> name.isNotBlank() } }
             ?: "Пользователь #$userId"
 

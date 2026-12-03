@@ -11,90 +11,101 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import ru.ritg.assessmentvt.data.ai.AiModelRegistry
-import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
-import ru.ritg.assessmentvt.data.ai.QuestionPointsCodec
-import ru.ritg.assessmentvt.data.ai.ReviewPointsCodec
-import ru.ritg.assessmentvt.data.local.AnswerReviewDao
-import ru.ritg.assessmentvt.data.local.AnswerReviewEntity
-import ru.ritg.assessmentvt.data.local.AttemptDao
-import ru.ritg.assessmentvt.data.local.AttemptEntity
-import ru.ritg.assessmentvt.data.local.DialogLog
-import ru.ritg.assessmentvt.data.local.DialogLogDao
 import ru.ritg.assessmentvt.data.local.SessionManager
-import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.model.ExamState
 import ru.ritg.assessmentvt.data.model.Question
+import ru.ritg.assessmentvt.data.model.QuestionPoint
 import ru.ritg.assessmentvt.data.model.QuestionResult
-import ru.ritg.assessmentvt.data.repository.EvaluationResult
+import ru.ritg.assessmentvt.data.repository.ExamRepository
+import ru.ritg.assessmentvt.data.repository.FinishExamOutcome
+import ru.ritg.assessmentvt.data.repository.StartExamOutcome
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
+/**
+ * Экран теста.
+ *
+ * Прогресс живёт в БД: каждый ответ сохраняется как черновик (с небольшой задержкой),
+ * пропуск фиксируется статусом `skipped`, возврат к вопросу — новым визитом.
+ * Приложение можно закрыть и продолжить попытку с того же места.
+ */
 @HiltViewModel
 class ExamViewModel @Inject constructor(
-    private val logDao: DialogLogDao,
-    private val subjectDao: SubjectDao, // Внедряем SubjectDao для получения вопросов из БД
-    private val attemptDao: AttemptDao,
-    private val answerReviewDao: AnswerReviewDao,
-    private val sessionManager: SessionManager,
-    private val aiSettingsRepository: AiSettingsRepository,
-    private val aiModelRegistry: AiModelRegistry
+    private val examRepository: ExamRepository,
+    private val sessionManager: SessionManager
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ExamState())
     val state: StateFlow<ExamState> = _state.asStateFlow()
 
     private var timerJob: Job? = null
-    private var currentDisciplineId: String = ""
-    private var examStartedAt: Long = System.currentTimeMillis()
+    private var saveJob: Job? = null
+    private var attemptId: String? = null
     private var isFinishing = false
 
-    fun loadExam(disciplineId: String) {
-        currentDisciplineId = disciplineId
-        examStartedAt = System.currentTimeMillis()
-        isFinishing = false
+    fun loadExam(assessmentId: String) {
         _state.value = ExamState(isLoading = true)
-
+        isFinishing = false
         viewModelScope.launch {
-            try {
-                val subjectId = disciplineId.toIntOrNull() ?: 0
-                val subject = subjectDao.getSubjectById(subjectId)
+            val userId = sessionManager.userId.first()
+            if (userId.isBlank()) {
+                _state.value = ExamState(
+                    isLoading = false,
+                    errorMessage = "Сессия истекла. Войдите заново."
+                )
+                return@launch
+            }
 
-                // Загружаем вопросы из БД по ID предмета
-                val dbQuestions = subjectDao.getQuestionsForSubject(subjectId)
-
-                // Конвертируем QuestionEntity в Question для UI
-                val allQuestions = dbQuestions.map {
-                    Question(
-                        id = it.id.toString(),
-                        text = it.text,
-                        maxScore = it.maxScore,
-                        points = QuestionPointsCodec.decode(it.pointsJson)
+            when (val outcome = examRepository.startOrResume(assessmentId, userId)) {
+                is StartExamOutcome.Failure -> {
+                    _state.value = ExamState(
+                        isLoading = false,
+                        errorMessage = outcome.message
                     )
                 }
 
-                // Если админ задал количество вопросов — берём случайную выборку, иначе все
-                val questionsCount = subject?.questionsCount ?: 0
-                val questions = if (questionsCount in 1..allQuestions.size) {
-                    allQuestions.shuffled().take(questionsCount)
-                } else {
-                    allQuestions.shuffled()
-                }
+                is StartExamOutcome.Success -> {
+                    val exam = outcome.exam
+                    attemptId = exam.attempt.id
+                    val questions = exam.questions.map { item ->
+                        Question(
+                            id = item.attemptQuestionId,
+                            text = item.text,
+                            maxScore = item.maxScore.roundToInt().coerceAtLeast(1),
+                            points = item.points.map { point ->
+                                QuestionPoint(
+                                    id = point.position,
+                                    text = point.text,
+                                    quote = point.quote
+                                )
+                            }
+                        )
+                    }
+                    val timeLeft = ((exam.attempt.expiresAt - System.currentTimeMillis()) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
 
-                // Лимит времени берём из предмета, 20 минут — запасной вариант
-                val timeLimitMinutes = (subject?.timeLimitMinutes ?: 20).coerceAtLeast(1)
+                    _state.value = ExamState(
+                        questions = questions,
+                        answers = exam.answers,
+                        timeLeftSeconds = timeLeft,
+                        isLoading = false,
+                        disciplineTitle = exam.subjectTitle,
+                        attemptId = exam.attempt.id
+                    )
 
-                _state.value = ExamState(
-                    questions = questions,
-                    timeLeftSeconds = timeLimitMinutes * 60,
-                    isLoading = false,
-                    disciplineTitle = subject?.title ?: ""
-                )
-                if (questions.isNotEmpty()) {
-                    startTimer()
+                    questions.firstOrNull()?.let { question ->
+                        examRepository.markQuestionViewed(question.id)
+                    }
+
+                    if (questions.isNotEmpty()) {
+                        if (timeLeft <= 0) {
+                            finishExam()
+                        } else {
+                            startTimer()
+                        }
+                    }
                 }
-            } catch (e: Exception) {
-                _state.value = ExamState(isLoading = false)
             }
         }
     }
@@ -106,37 +117,52 @@ class ExamViewModel @Inject constructor(
                 delay(1000L)
                 _state.update { it.copy(timeLeftSeconds = it.timeLeftSeconds - 1) }
             }
-            if (_state.value.timeLeftSeconds <= 0) {
+            if (_state.value.timeLeftSeconds <= 0 && !_state.value.isFinished) {
                 finishExam()
             }
         }
     }
 
     fun updateAnswer(text: String) {
-        val currentQuestion = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
-        _state.update {
-            it.copy(answers = it.answers + (currentQuestion.id to text))
+        val question = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
+        _state.update { it.copy(answers = it.answers + (question.id to text)) }
+
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(SAVE_DELAY_MS)
+            examRepository.saveDraft(question.id, text)
         }
     }
 
     fun nextQuestion() {
-        val currentIndex = _state.value.currentQuestionIndex
-        if (currentIndex < _state.value.questions.size - 1) {
-            _state.update { it.copy(currentQuestionIndex = currentIndex + 1) }
-        }
+        moveTo(_state.value.currentQuestionIndex + 1)
     }
 
     fun skipQuestion() {
-        nextQuestion()
+        val question = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
+        viewModelScope.launch {
+            saveJob?.cancel()
+            examRepository.saveDraft(question.id, _state.value.answers[question.id].orEmpty())
+            examRepository.skipQuestion(question.id)
+        }
+        moveTo(_state.value.currentQuestionIndex + 1)
     }
 
     fun goToQuestion(index: Int) {
+        moveTo(index)
+    }
+
+    private fun moveTo(index: Int) {
+        val questions = _state.value.questions
+        if (index !in questions.indices) return
         _state.update { it.copy(currentQuestionIndex = index) }
+        val question = questions[index]
+        viewModelScope.launch { examRepository.markQuestionViewed(question.id) }
     }
 
     /**
-     * Завершает попытку и отдаёт все ответы на проверку ИИ.
-     * Во время проверки показывается прогресс, затем — результат по каждому вопросу.
+     * Завершает попытку: сохранённые ответы проверяет модель, результаты и разбор
+     * по ключевым пунктам записываются в БД. Повторный вызов безопасен.
      */
     fun finishExam() {
         val snapshot = _state.value
@@ -146,125 +172,66 @@ class ExamViewModel @Inject constructor(
             return
         }
         isFinishing = true
-
         timerJob?.cancel()
+
         viewModelScope.launch {
             try {
-                val userId = sessionManager.userId.first().coerceAtLeast(0)
-                val answers = snapshot.answers
-                val answeredQuestions = snapshot.questions.filter { !answers[it.id].isNullOrBlank() }
-
-                // Логируем диалог: вопрос + ответ пользователя (в т.ч. пропущенные)
-                snapshot.questions.forEach { question ->
-                    val log = DialogLog(
-                        userId = userId,
-                        disciplineId = currentDisciplineId,
-                        questionId = question.id,
-                        questionText = question.text,
-                        userAnswer = answers[question.id] ?: "(Нет ответа)"
-                    )
-                    logDao.insertLog(log)
+                saveJob?.cancel()
+                // Сохраняем всё, что успел ввести пользователь, даже если debounce
+                // последнего вопроса ещё не сработал.
+                snapshot.answers.forEach { (questionId, text) ->
+                    examRepository.saveDraft(questionId, text)
                 }
 
+                val totalToCheck = snapshot.answers.values.count { it.isNotBlank() }
                 _state.update {
                     it.copy(
                         isChecking = true,
                         checkedCount = 0,
-                        totalToCheck = answeredQuestions.size
+                        totalToCheck = totalToCheck
                     )
                 }
 
-                // Модель проверки выбирается в админке; сейчас это заглушка
-                val evaluator = aiModelRegistry.answerEvaluator(
-                    aiSettingsRepository.evaluationModelId.first()
-                )
+                val id = attemptId
+                if (id == null) {
+                    _state.update {
+                        it.copy(isChecking = false, isFinished = true, score = 0)
+                    }
+                    return@launch
+                }
 
-                val results = snapshot.questions.map { question ->
-                    val answer = answers[question.id]?.trim().orEmpty()
-                    val evaluation = if (answer.isBlank()) {
-                        EvaluationResult(
-                            score = 0.0,
-                            maxScore = question.maxScore,
-                            feedback = "Ответ не дан"
+                when (val outcome = examRepository.finish(id)) {
+                    is FinishExamOutcome.Success -> {
+                        val results = outcome.results.map { answer ->
+                            QuestionResult(
+                                questionId = answer.attemptQuestionId,
+                                score = answer.score,
+                                maxScore = answer.maxScore.roundToInt().coerceAtLeast(1),
+                                feedback = answer.feedback,
+                                hasAnswer = answer.hasAnswer,
+                                points = answer.points
+                            )
+                        }
+                        val score = outcome.attempt.percent?.roundToInt() ?: 0
+                        _state.update {
+                            it.copy(
+                                isFinished = true,
+                                isChecking = false,
+                                checkedCount = results.size,
+                                score = score,
+                                results = results
+                            )
+                        }
+                    }
+
+                    is FinishExamOutcome.Failure -> _state.update {
+                        it.copy(
+                            isChecking = false,
+                            isFinished = true,
+                            score = 0,
+                            errorMessage = outcome.message
                         )
-                    } else {
-                        try {
-                            evaluator.evaluate(question, answer)
-                        } catch (e: Exception) {
-                            EvaluationResult(
-                                score = 0.0,
-                                maxScore = question.maxScore,
-                                feedback = e.message?.let { "Не удалось проверить ответ: $it" }
-                                    ?: "Не удалось проверить ответ"
-                            )
-                        }
                     }
-
-                    if (answer.isNotBlank()) {
-                        _state.update { it.copy(checkedCount = it.checkedCount + 1) }
-                    }
-
-                    QuestionResult(
-                        questionId = question.id,
-                        score = evaluation.score,
-                        maxScore = evaluation.maxScore,
-                        feedback = evaluation.feedback,
-                        hasAnswer = answer.isNotBlank(),
-                        points = evaluation.points
-                    )
-                }
-
-                // Итоговый процент по оценкам ИИ
-                val maxScore = snapshot.questions.sumOf { it.maxScore }.coerceAtLeast(1)
-                val earnedScore = results.sumOf { it.score }.coerceIn(0.0, maxScore.toDouble())
-                val score = ((earnedScore / maxScore) * 100).roundToInt()
-
-                val subjectId = currentDisciplineId.toIntOrNull() ?: 0
-                val attemptId = attemptDao.insertAttempt(
-                    AttemptEntity(
-                        userId = userId,
-                        disciplineId = subjectId,
-                        score = score,
-                        questionsTotal = snapshot.questions.size,
-                        questionsAnswered = answers.values.count { it.isNotBlank() },
-                        startedAt = examStartedAt
-                    )
-                )
-
-                // Сохраняем разбор ответов, чтобы администратор видел, что ответил студент
-                // и как это оценила модель.
-                runCatching {
-                    val questionById = snapshot.questions.associateBy { it.id }
-                    answerReviewDao.insertAll(
-                        results.map { result ->
-                            AnswerReviewEntity(
-                                attemptId = attemptId,
-                                userId = userId,
-                                subjectId = subjectId,
-                                questionId = result.questionId,
-                                questionText = questionById[result.questionId]?.text.orEmpty(),
-                                userAnswer = answers[result.questionId].orEmpty(),
-                                score = result.score,
-                                maxScore = result.maxScore,
-                                feedback = result.feedback,
-                                pointsJson = ReviewPointsCodec.encode(result.points)
-                            )
-                        }
-                    )
-                }
-
-                _state.update {
-                    it.copy(
-                        isFinished = true,
-                        isChecking = false,
-                        score = score,
-                        results = results
-                    )
-                }
-            } catch (e: Exception) {
-                // Даже при сбое проверки не оставляем пользователя на экране теста
-                _state.update {
-                    it.copy(isChecking = false, isFinished = true, score = it.score ?: 0)
                 }
             } finally {
                 isFinishing = false
@@ -275,5 +242,10 @@ class ExamViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         timerJob?.cancel()
+        saveJob?.cancel()
+    }
+
+    private companion object {
+        const val SAVE_DELAY_MS = 350L
     }
 }

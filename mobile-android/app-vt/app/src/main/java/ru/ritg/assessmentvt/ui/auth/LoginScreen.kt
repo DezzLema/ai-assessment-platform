@@ -22,7 +22,9 @@ import ru.ritg.assessmentvt.R
 fun LoginScreen(
     onNavigateToRegister: () -> Unit,
     onLoginClick: (String, String) -> Unit,
-    errorMessage: String? = null
+    errorMessage: String? = null,
+    needsVerification: Boolean = false,
+    onNavigateToVerify: () -> Unit = {}
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -81,6 +83,15 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
+            if (needsVerification) {
+                TextButton(
+                    onClick = onNavigateToVerify,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Ввести код подтверждения", fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
 
         Button(

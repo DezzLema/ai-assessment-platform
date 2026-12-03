@@ -1,24 +1,55 @@
 package ru.ritg.assessmentvt.data.local
 
 import androidx.room.Dao
-import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Update
 
+/** Материалы предмета: метаданные и ключ хранилища, без URL. */
 @Dao
 interface MaterialDao {
+
     @Insert
-    suspend fun insert(material: MaterialEntity): Long
+    suspend fun insert(material: MaterialEntity)
 
-    @Query("SELECT * FROM materials WHERE subjectId = :subjectId ORDER BY addedAt DESC")
-    suspend fun getForSubject(subjectId: Int): List<MaterialEntity>
+    @Update
+    suspend fun update(material: MaterialEntity)
 
-    @Query("SELECT COUNT(*) FROM materials WHERE subjectId = :subjectId")
-    suspend fun countForSubject(subjectId: Int): Int
+    @Query("SELECT * FROM materials WHERE id = :id LIMIT 1")
+    suspend fun byId(id: String): MaterialEntity?
 
-    @Delete
-    suspend fun delete(material: MaterialEntity)
+    @Query(
+        """
+        SELECT * FROM materials
+        WHERE subjectId = :subjectId AND deletedAt IS NULL
+        ORDER BY createdAt DESC
+        """
+    )
+    suspend fun getForSubject(subjectId: String): List<MaterialEntity>
 
-    @Query("DELETE FROM materials WHERE subjectId = :subjectId")
-    suspend fun deleteForSubject(subjectId: Int)
+    @Query("SELECT COUNT(*) FROM materials WHERE subjectId = :subjectId AND deletedAt IS NULL")
+    suspend fun countForSubject(subjectId: String): Int
+
+    @Query("UPDATE materials SET deletedAt = :at, updatedAt = :at WHERE id = :id")
+    suspend fun softDelete(id: String, at: Long)
+
+    @Query("UPDATE materials SET deletedAt = :at, updatedAt = :at WHERE subjectId = :subjectId AND deletedAt IS NULL")
+    suspend fun softDeleteForSubject(subjectId: String, at: Long)
+
+    @Query("SELECT * FROM materials WHERE storageKey = :storageKey LIMIT 1")
+    suspend fun byStorageKey(storageKey: String): MaterialEntity?
+
+    // --- Нарезка материала для ИИ ---
+
+    @Insert
+    suspend fun insertChunks(chunks: List<MaterialChunkEntity>)
+
+    @Query("SELECT * FROM material_chunks WHERE materialId = :materialId ORDER BY position")
+    suspend fun chunks(materialId: String): List<MaterialChunkEntity>
+
+    @Query("DELETE FROM material_chunks WHERE materialId = :materialId")
+    suspend fun deleteChunks(materialId: String)
+
+    @Query("SELECT COUNT(*) FROM material_chunks WHERE materialId = :materialId")
+    suspend fun countChunks(materialId: String): Int
 }

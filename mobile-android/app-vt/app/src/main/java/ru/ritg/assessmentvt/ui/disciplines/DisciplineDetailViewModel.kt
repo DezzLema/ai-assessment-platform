@@ -8,27 +8,30 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.local.AssessmentEntity
 import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.MaterialDao
 import ru.ritg.assessmentvt.data.local.MaterialEntity
 import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.local.SubjectDao
-import ru.ritg.assessmentvt.data.local.SubjectEntity
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 sealed interface DisciplineDetailUiState {
     data object Loading : DisciplineDetailUiState
     data class Error(val message: String) : DisciplineDetailUiState
     data class Success(
-        val subject: SubjectEntity,
+        val assessment: AssessmentEntity,
+        val subjectTitle: String,
+        val subjectDescription: String?,
         val availableQuestions: Int,
         val bestScore: Int?,
         val materials: List<MaterialEntity>
     ) : DisciplineDetailUiState {
         /** Сколько вопросов реально попадёт в попытку (с учётом настройки админа). */
         val questionsToPass: Int
-            get() = if (subject.questionsCount in 1..availableQuestions) {
-                subject.questionsCount
+            get() = if (assessment.questionsCount in 1..availableQuestions) {
+                assessment.questionsCount
             } else {
                 availableQuestions
             }
@@ -50,24 +53,30 @@ class DisciplineDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = DisciplineDetailUiState.Loading
             try {
-                val id = disciplineId.toIntOrNull()
-                val subject = id?.let { subjectDao.getSubjectById(it) }
+                val assessment = subjectDao.assessmentById(disciplineId)
+                if (assessment == null) {
+                    _state.value = DisciplineDetailUiState.Error("Дисциплина не найдена")
+                    return@launch
+                }
+                val subject = subjectDao.subjectById(assessment.subjectId)
                 if (subject == null) {
                     _state.value = DisciplineDetailUiState.Error("Дисциплина не найдена")
                     return@launch
                 }
 
-                val availableQuestions = subjectDao.getQuestionsCount(subject.id)
+                val availableQuestions = subjectDao.countQuestions(subject.id)
                 val materials = materialDao.getForSubject(subject.id)
                 val userId = sessionManager.userId.first()
-                val bestScore = if (userId > 0) {
-                    attemptDao.getBestScore(userId, subject.id)
+                val bestScore = if (userId.isNotBlank()) {
+                    attemptDao.bestPercent(userId, assessment.id)?.roundToInt()
                 } else {
                     null
                 }
 
                 _state.value = DisciplineDetailUiState.Success(
-                    subject = subject,
+                    assessment = assessment,
+                    subjectTitle = subject.title,
+                    subjectDescription = subject.description,
                     availableQuestions = availableQuestions,
                     bestScore = bestScore,
                     materials = materials

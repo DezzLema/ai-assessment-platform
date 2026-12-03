@@ -8,31 +8,36 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import ru.ritg.assessmentvt.data.ai.ollama.OllamaSettings
+import ru.ritg.assessmentvt.data.local.AiDao
+import ru.ritg.assessmentvt.data.local.AiModelSettingEntity
+import ru.ritg.assessmentvt.data.local.AiPurpose
+import ru.ritg.assessmentvt.data.local.nowMillis
 
 private val Context.aiSettingsDataStore by preferencesDataStore(name = "ai_settings")
 
 /**
- * Хранит выбранные админом модели и параметры подключения к Ollama.
+ * Выбранная модель и параметры подключения.
+ *
+ * Сама выбранная модель хранится в БД (`ai_model_settings`), как требует схема;
+ * в DataStore остаются только параметры соединения с Ollama (адрес и имя модели),
+ * то есть конфигурация клиента, а не доменные данные.
  */
 class AiSettingsRepository(
     private val context: Context,
+    private val aiDao: AiDao,
     private val defaultGenerationModelId: String,
     private val defaultEvaluationModelId: String
 ) {
     companion object {
-        val GENERATION_MODEL = stringPreferencesKey("generation_model_id")
-        val EVALUATION_MODEL = stringPreferencesKey("evaluation_model_id")
         val OLLAMA_BASE_URL = stringPreferencesKey("ollama_base_url")
         val OLLAMA_MODEL = stringPreferencesKey("ollama_model")
     }
 
-    val generationModelId: Flow<String> = context.aiSettingsDataStore.data.map { preferences ->
-        preferences[GENERATION_MODEL] ?: defaultGenerationModelId
-    }
+    val generationModelId: Flow<String> = aiDao.observeActiveModelCode(AiPurpose.GENERATION)
+        .map { code -> code ?: defaultGenerationModelId }
 
-    val evaluationModelId: Flow<String> = context.aiSettingsDataStore.data.map { preferences ->
-        preferences[EVALUATION_MODEL] ?: defaultEvaluationModelId
-    }
+    val evaluationModelId: Flow<String> = aiDao.observeActiveModelCode(AiPurpose.EVALUATION)
+        .map { code -> code ?: defaultEvaluationModelId }
 
     private val ollamaBaseUrl: Flow<String> = context.aiSettingsDataStore.data.map { preferences ->
         preferences[OLLAMA_BASE_URL] ?: OllamaSettings.DEFAULT_BASE_URL
@@ -46,16 +51,28 @@ class AiSettingsRepository(
         OllamaSettings(baseUrl = url, model = model)
     }
 
-    suspend fun setGenerationModel(modelId: String) {
-        context.aiSettingsDataStore.edit { preferences ->
-            preferences[GENERATION_MODEL] = modelId
-        }
+    suspend fun setGenerationModel(modelCode: String) {
+        selectModel(AiPurpose.GENERATION, modelCode)
     }
 
-    suspend fun setEvaluationModel(modelId: String) {
-        context.aiSettingsDataStore.edit { preferences ->
-            preferences[EVALUATION_MODEL] = modelId
-        }
+    suspend fun setEvaluationModel(modelCode: String) {
+        selectModel(AiPurpose.EVALUATION, modelCode)
+    }
+
+    /** Выбор модели на задачу: прежняя активная настройка выключается. */
+    private suspend fun selectModel(purpose: AiPurpose, modelCode: String) {
+        val model = aiDao.modelByCode(modelCode) ?: return
+        val now = nowMillis()
+        aiDao.deactivateSettings(purpose, now)
+        aiDao.insertSetting(
+            AiModelSettingEntity(
+                purpose = purpose,
+                modelId = model.id,
+                isActive = true,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
     }
 
     suspend fun setOllamaBaseUrl(url: String) {

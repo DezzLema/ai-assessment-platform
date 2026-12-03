@@ -17,19 +17,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.ritg.assessmentvt.data.local.SubjectEntity
+import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
 import ru.ritg.assessmentvt.ui.viewmodels.QuestionGenerationState
 
 @Composable
 fun GenerateQuestionsDialog(
-    subject: SubjectEntity,
+    subject: SubjectCard,
     viewModel: AdminViewModel,
     onClose: () -> Unit
 ) {
     val state by viewModel.generationState.collectAsState()
     val modelTitle by viewModel.generationModelTitle.collectAsState()
-    var count by remember(subject.id) {
+    var count by remember(subject.subjectId) {
         mutableStateOf((subject.questionsCount.takeIf { it > 0 } ?: 10).toString())
     }
     val isLoading = state is QuestionGenerationState.Loading
@@ -46,7 +46,8 @@ fun GenerateQuestionsDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Вопросы создаются по прикреплённым материалам теста и сохраняются в банк.",
+                    text = "Вопросы создаются по прикреплённым материалам предмета " +
+                        "и сохраняются в банк вместе с ключевыми пунктами.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -104,7 +105,7 @@ fun GenerateQuestionsDialog(
             TextButton(
                 onClick = {
                     viewModel.generateQuestions(
-                        subjectId = subject.id,
+                        subjectId = subject.subjectId,
                         count = count.toIntOrNull() ?: 0
                     )
                 },

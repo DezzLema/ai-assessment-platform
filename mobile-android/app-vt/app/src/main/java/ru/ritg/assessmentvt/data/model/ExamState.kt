@@ -13,7 +13,11 @@ data class ExamState(
     val isChecking: Boolean = false,
     val checkedCount: Int = 0,
     val totalToCheck: Int = 0,
-    val results: List<QuestionResult> = emptyList()
+    val results: List<QuestionResult> = emptyList(),
+    /** ID начатой попытки в БД. */
+    val attemptId: String? = null,
+    /** Причина, по которой тест не удалось начать или завершить. */
+    val errorMessage: String? = null
 )
 
 /** Результат проверки одного вопроса ИИ после завершения теста. */

@@ -16,19 +16,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.ritg.assessmentvt.data.local.SubjectEntity
+import ru.ritg.assessmentvt.data.local.SubjectCard
+import ru.ritg.assessmentvt.utils.deadlineInput
 
 @Composable
 fun EditSubjectDialog(
-    subject: SubjectEntity,
-    onSave: (SubjectEntity) -> Unit,
+    subject: SubjectCard,
+    onSave: (SubjectCard, String, String, String, Int, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var title by remember(subject.id) { mutableStateOf(subject.title) }
-    var description by remember(subject.id) { mutableStateOf(subject.description) }
-    var deadline by remember(subject.id) { mutableStateOf(subject.deadline) }
-    var timeLimit by remember(subject.id) { mutableStateOf(subject.timeLimitMinutes.toString()) }
-    var questionsCount by remember(subject.id) { mutableStateOf(subject.questionsCount.toString()) }
+    var title by remember(subject.subjectId) { mutableStateOf(subject.title) }
+    var description by remember(subject.subjectId) { mutableStateOf(subject.description.orEmpty()) }
+    var deadline by remember(subject.subjectId) {
+        mutableStateOf(deadlineInput(subject.availableUntil))
+    }
+    var timeLimit by remember(subject.subjectId) {
+        mutableStateOf(subject.durationMinutes.toString())
+    }
+    var questionsCount by remember(subject.subjectId) {
+        mutableStateOf(subject.questionsCount.toString())
+    }
 
     val canSave = title.isNotBlank()
 
@@ -87,7 +94,7 @@ fun EditSubjectDialog(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "0 вопросов — использовать все добавленные",
+                    text = "В тест попадёт столько случайных вопросов из банка предмета",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -98,15 +105,12 @@ fun EditSubjectDialog(
                 enabled = canSave,
                 onClick = {
                     onSave(
-                        subject.copy(
-                            title = title.trim(),
-                            description = description.trim(),
-                            deadline = deadline.trim(),
-                            timeLimitMinutes = timeLimit.toIntOrNull()?.coerceAtLeast(1)
-                                ?: subject.timeLimitMinutes,
-                            questionsCount = questionsCount.toIntOrNull()?.coerceAtLeast(0)
-                                ?: subject.questionsCount
-                        )
+                        subject,
+                        title.trim(),
+                        description.trim(),
+                        deadline.trim(),
+                        timeLimit.toIntOrNull()?.coerceAtLeast(1) ?: subject.durationMinutes,
+                        questionsCount.toIntOrNull()?.coerceAtLeast(1) ?: subject.questionsCount
                     )
                 }
             ) {

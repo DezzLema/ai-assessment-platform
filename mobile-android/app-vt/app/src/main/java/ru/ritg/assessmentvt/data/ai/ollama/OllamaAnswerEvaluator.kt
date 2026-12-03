@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
+import ru.ritg.assessmentvt.data.ai.PromptRepository
 import ru.ritg.assessmentvt.data.model.PointEvaluation
 import ru.ritg.assessmentvt.data.model.Question
 import ru.ritg.assessmentvt.data.repository.AnswerEvaluator
@@ -18,7 +19,8 @@ import ru.ritg.assessmentvt.data.repository.EvaluationResult
  */
 class OllamaAnswerEvaluator(
     private val client: OllamaClient,
-    private val settingsRepository: AiSettingsRepository
+    private val settingsRepository: AiSettingsRepository,
+    private val prompts: PromptRepository
 ) : AnswerEvaluator {
 
     override val modelId: String = MODEL_ID
@@ -44,7 +46,13 @@ class OllamaAnswerEvaluator(
     ): EvaluationResult {
         val raw = client.chat(
             settings = settings,
-            messages = gradingMessages(question.text, question.points, answer, settings.language),
+            messages = gradingMessages(
+                question = question.text,
+                points = question.points,
+                answer = answer,
+                language = settings.language,
+                systemPrompt = prompts.body(PromptCodes.ANSWER_EVALUATION) ?: GRADING_SYSTEM_PROMPT
+            ),
             schema = GRADE_SCHEMA,
             think = false,
             options = GRADING_OPTIONS
@@ -97,7 +105,8 @@ class OllamaAnswerEvaluator(
             score = fraction * question.maxScore,
             maxScore = question.maxScore,
             feedback = feedback,
-            points = evaluations
+            points = evaluations,
+            needsReview = needsReview
         )
     }
 
@@ -108,7 +117,13 @@ class OllamaAnswerEvaluator(
     ): EvaluationResult {
         val raw = client.chat(
             settings = settings,
-            messages = freeGradingMessages(question.text, answer, settings.language),
+            messages = freeGradingMessages(
+                question = question.text,
+                answer = answer,
+                language = settings.language,
+                systemPrompt = prompts.body(PromptCodes.ANSWER_EVALUATION_FREE)
+                    ?: FREE_GRADING_SYSTEM_PROMPT
+            ),
             schema = FREE_GRADE_SCHEMA,
             think = false,
             options = GRADING_OPTIONS

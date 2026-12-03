@@ -14,13 +14,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.hilt.navigation.compose.hiltViewModel
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import ru.ritg.assessmentvt.data.local.SessionManager
+import ru.ritg.assessmentvt.data.bootstrap.DatabaseBootstrap
 import ru.ritg.assessmentvt.ui.MainScreen
 import ru.ritg.assessmentvt.ui.admin.AdminPanelScreen
 import ru.ritg.assessmentvt.ui.auth.LoginScreen
 import ru.ritg.assessmentvt.ui.auth.RegisterScreen
+import ru.ritg.assessmentvt.ui.auth.VerifyEmailScreen
 import ru.ritg.assessmentvt.ui.disciplines.DisciplineDetailScreen
 import ru.ritg.assessmentvt.ui.exam.ExamScreen
 import ru.ritg.assessmentvt.ui.theme.AssessmentAppVtTheme
@@ -32,7 +32,7 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
 
     @Inject
-    lateinit var sessionManager: SessionManager
+    lateinit var databaseBootstrap: DatabaseBootstrap
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,12 +46,12 @@ class MainActivity : ComponentActivity() {
                     var startDestination by remember { mutableStateOf<String?>(null) }
 
                     LaunchedEffect(Unit) {
-                        val isLoggedIn = sessionManager.isLoggedIn.first()
-                        // Проверяем, что пользователь из сессии реально существует в БД
-                        val user = if (isLoggedIn) mainViewModel.restoreSession() else null
+                        // Ждём наполнения БД: направления, шкала, первый администратор, модели.
+                        databaseBootstrap.ready.await()
+                        val user = mainViewModel.restoreSession()
                         startDestination = when {
                             user == null -> "login"
-                            user.role == "ADMIN" || user.role == "TEACHER" -> "admin_panel"
+                            user.role.wire == "admin" || user.role.wire == "teacher" -> "admin_panel"
                             else -> "main"
                         }
                     }
@@ -69,19 +69,27 @@ class MainActivity : ComponentActivity() {
 
                         composable("login") {
                             val loginState by mainViewModel.loginState.collectAsState()
+                            val needsVerification by mainViewModel.loginNeedsVerification.collectAsState()
 
                             LoginScreen(
-                                onNavigateToRegister = { navController.navigate("register") },
+                                onNavigateToRegister = {
+                                    mainViewModel.loadDirections()
+                                    navController.navigate("register")
+                                },
                                 onLoginClick = { email, pass ->
                                     mainViewModel.login(email, pass)
                                 },
-                                errorMessage = (loginState as? UiState.Error)?.message
+                                errorMessage = (loginState as? UiState.Error)?.message,
+                                needsVerification = needsVerification,
+                                onNavigateToVerify = { navController.navigate("verify") }
                             )
 
                             LaunchedEffect(loginState) {
                                 if (loginState is UiState.Success) {
                                     val user = mainViewModel.currentUser.value
-                                    val destination = if (user?.role == "ADMIN" || user?.role == "TEACHER") {
+                                    val destination = if (
+                                        user?.role?.wire == "admin" || user?.role?.wire == "teacher"
+                                    ) {
                                         "admin_panel"
                                     } else {
                                         "main"
@@ -94,16 +102,49 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("register") {
+                            val directionsState by mainViewModel.directionsState.collectAsState()
+                            val directions = (directionsState as? UiState.Success)?.data.orEmpty()
+
                             RegisterScreen(
+                                directions = directions,
                                 onNavigateToLogin = { navController.popBackStack() },
-                                onRegisterClick = { name, dir, email, pass ->
-                                    mainViewModel.register(name, dir, email, pass)
+                                onRegisterClick = { name, directionId, email, pass, consent ->
+                                    mainViewModel.register(name, directionId, email, pass, consent)
                                 }
                             )
                             val regState by mainViewModel.registerState.collectAsState()
                             LaunchedEffect(regState) {
                                 if (regState is UiState.Success) {
-                                    navController.navigate("main") {
+                                    navController.navigate("verify") {
+                                        popUpTo("register") { inclusive = true }
+                                    }
+                                }
+                            }
+                        }
+
+                        composable("verify") {
+                            val verificationState by mainViewModel.verificationState.collectAsState()
+                            val email by mainViewModel.pendingEmail.collectAsState()
+                            val demoCode by mainViewModel.demoCode.collectAsState()
+
+                            VerifyEmailScreen(
+                                email = email,
+                                demoCode = demoCode,
+                                state = verificationState,
+                                onVerify = mainViewModel::verifyEmail,
+                                onResend = mainViewModel::resendCode,
+                                onBackToLogin = {
+                                    mainViewModel.clearVerificationState()
+                                    navController.navigate("login") {
+                                        popUpTo("login") { inclusive = true }
+                                    }
+                                }
+                            )
+
+                            LaunchedEffect(verificationState) {
+                                if (verificationState is UiState.Success) {
+                                    mainViewModel.clearVerificationState()
+                                    navController.navigate("login") {
                                         popUpTo("login") { inclusive = true }
                                     }
                                 }

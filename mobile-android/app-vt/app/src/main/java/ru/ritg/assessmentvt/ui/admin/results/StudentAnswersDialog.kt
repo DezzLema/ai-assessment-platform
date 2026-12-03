@@ -269,7 +269,7 @@ private fun ReviewedAnswerBlock(number: Int, answer: ReviewedAnswer) {
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(
-                    text = "${formatScore(answer.score)} / ${answer.maxScore}",
+                    text = "${formatScore(answer.score)} / ${formatScore(answer.maxScore)}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = scoreColor,

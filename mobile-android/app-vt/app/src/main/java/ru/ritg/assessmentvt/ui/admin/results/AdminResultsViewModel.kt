@@ -8,22 +8,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import ru.ritg.assessmentvt.data.ai.QuestionPointsCodec
-import ru.ritg.assessmentvt.data.local.AnswerReviewDao
 import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.AttemptResult
+import ru.ritg.assessmentvt.data.local.EvaluationDao
+import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.data.local.SubjectDao
-import ru.ritg.assessmentvt.data.local.SubjectEntity
 import javax.inject.Inject
 
 data class AdminResultsState(
     val isLoading: Boolean = true,
     val error: String? = null,
     val attempts: List<AttemptResult> = emptyList(),
-    val subjects: List<SubjectEntity> = emptyList(),
+    val subjects: List<SubjectCard> = emptyList(),
     val directions: List<String> = emptyList(),
     val groupBy: ResultsGroupBy = ResultsGroupBy.DISCIPLINE,
-    val subjectFilterId: Int? = null,
+    val subjectFilterId: String? = null,
     val directionFilter: String? = null,
     val answersTarget: AnswersTarget? = null,
     val answers: List<AttemptAnswers> = emptyList(),
@@ -48,7 +47,7 @@ data class AdminResultsState(
 class AdminResultsViewModel @Inject constructor(
     private val attemptDao: AttemptDao,
     private val subjectDao: SubjectDao,
-    private val answerReviewDao: AnswerReviewDao
+    private val evaluationDao: EvaluationDao
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AdminResultsState())
@@ -58,8 +57,8 @@ class AdminResultsViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
             try {
-                val attempts = attemptDao.getAttemptResults()
-                val subjects = subjectDao.getAllSubjects()
+                val attempts = attemptDao.attemptResults()
+                val subjects = subjectDao.subjectCards()
                 val directions = attempts
                     .map { it.userDirection?.takeIf { direction -> direction.isNotBlank() } }
                     .map { it ?: ResultsAggregator.UNKNOWN_DIRECTION }
@@ -87,7 +86,7 @@ class AdminResultsViewModel @Inject constructor(
         _state.update { it.copy(groupBy = groupBy) }
     }
 
-    fun setSubjectFilter(subjectId: Int?) {
+    fun setSubjectFilter(subjectId: String?) {
         _state.update { it.copy(subjectFilterId = subjectId) }
     }
 
@@ -99,7 +98,7 @@ class AdminResultsViewModel @Inject constructor(
         _state.update { it.copy(subjectFilterId = null, directionFilter = null) }
     }
 
-    fun openAnswers(userId: Int, subjectId: Int, studentName: String, subjectTitle: String) {
+    fun openAnswers(userId: String, subjectId: String, studentName: String, subjectTitle: String) {
         _state.update {
             it.copy(
                 answersTarget = AnswersTarget(userId, subjectId, studentName, subjectTitle),
@@ -109,16 +108,12 @@ class AdminResultsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             val reviews = runCatching {
-                answerReviewDao.getForUserSubject(userId, subjectId)
+                evaluationDao.reviewRows(userId, subjectId)
             }.getOrDefault(emptyList())
 
-            // Ключевые пункты вопросов нужны, чтобы показать, что именно модель
-            // засчитала в ответе, а не только «пункт 3 — частично».
-            val questionPoints = runCatching {
-                subjectDao.getQuestionsForSubject(subjectId)
-                    .associate { question ->
-                        question.id.toString() to QuestionPointsCodec.decode(question.pointsJson)
-                    }
+            val points = runCatching {
+                evaluationDao.evaluationPointRows(userId, subjectId)
+                    .groupBy { it.evaluationId }
             }.getOrDefault(emptyMap())
 
             val attempts = _state.value.attempts
@@ -130,11 +125,7 @@ class AdminResultsViewModel @Inject constructor(
                     it
                 } else {
                     it.copy(
-                        answers = AnswerReviewsAggregator.byAttempts(
-                            reviews = reviews,
-                            attempts = attempts,
-                            questionPoints = questionPoints
-                        ),
+                        answers = AnswerReviewsAggregator.byAttempts(reviews, attempts, points),
                         answersLoading = false
                     )
                 }

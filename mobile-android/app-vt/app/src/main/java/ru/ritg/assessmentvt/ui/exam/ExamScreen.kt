@@ -144,6 +144,33 @@ fun ExamScreen(
         return
     }
 
+    val startError = state.errorMessage
+    if (startError != null && !state.isFinished) {
+        Column(
+            modifier = Modifier.fillMaxSize().background(backgroundColor).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = startError,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                onClick = onFinish,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = primaryBlue),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Вернуться к дисциплинам", fontSize = 16.sp, color = Color.White)
+            }
+        }
+        return
+    }
+
     if (state.questions.isEmpty() && !state.isFinished) {
         Column(
             modifier = Modifier.fillMaxSize().background(backgroundColor).padding(24.dp),
@@ -244,6 +271,16 @@ fun ExamScreen(
                 textAlign = TextAlign.Center
             )
             Text("Ответы проверены ИИ", fontSize = 12.sp, color = textSecondaryColor)
+
+            state.errorMessage?.let { message ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = message,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             if (state.results.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(24.dp))

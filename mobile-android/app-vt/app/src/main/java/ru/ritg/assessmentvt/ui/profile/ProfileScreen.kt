@@ -15,6 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,10 +36,37 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     // Обновляем профиль при каждом входе на экран (например, после новой попытки)
     LaunchedEffect(Unit) {
         viewModel.loadProfile()
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Удалить аккаунт?") },
+            text = {
+                Text(
+                    "Аккаунт будет скрыт, а попытки перестанут быть доступны. " +
+                        "Данные будут удалены в течение 30 дней. Это действие нельзя отменить."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        viewModel.deleteAccount { onLogoutClick() }
+                    }
+                ) {
+                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) { Text("Отмена") }
+            }
+        )
     }
 
     Column(
@@ -66,8 +96,11 @@ fun ProfileScreen(
                 onRetryClick = viewModel::loadProfile
             )
 
+            is ProfileUiState.Deleted -> DeletedProfile()
+
             is ProfileUiState.Success -> ProfileContent(
                 user = currentState.user,
+                directionTitle = currentState.directionTitle,
                 stats = currentState.stats
             )
         }
@@ -86,6 +119,41 @@ fun ProfileScreen(
             Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text("Выйти из аккаунта")
+        }
+
+        TextButton(
+            onClick = { showDeleteDialog = true },
+            modifier = Modifier.padding(top = 8.dp)
+        ) {
+            Text("Удалить аккаунт", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun DeletedProfile() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Аккаунт удалён",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Данные будут удалены в течение 30 дней.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -137,6 +205,7 @@ private fun ErrorProfile(
 @Composable
 private fun ProfileContent(
     user: UserEntity,
+    directionTitle: String?,
     stats: ProfileStats
 ) {
     // Аватарка с инициалами
@@ -175,7 +244,7 @@ private fun ProfileContent(
         shape = RoundedCornerShape(50)
     ) {
         Text(
-            text = roleLabel(user.role),
+            text = roleLabel(user.role.wire),
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -190,7 +259,7 @@ private fun ProfileContent(
         InfoRow(
             icon = Icons.Default.School,
             title = "Направление",
-            value = user.direction.ifBlank { "Не указано" }
+            value = directionTitle?.takeIf { it.isNotBlank() } ?: "Не указано"
         )
         Spacer(modifier = Modifier.height(12.dp))
         InfoRow(
@@ -297,9 +366,9 @@ fun StatItem(title: String, value: String) {
     }
 }
 
-private fun roleLabel(role: String): String = when (role) {
-    "ADMIN" -> "Администратор"
-    "TEACHER" -> "Преподаватель"
-    "STUDENT" -> "Студент"
+private fun roleLabel(role: String): String = when (role.lowercase()) {
+    "admin" -> "Администратор"
+    "teacher" -> "Преподаватель"
+    "student" -> "Студент"
     else -> role
 }

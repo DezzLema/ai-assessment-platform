@@ -1,15 +1,15 @@
 package ru.ritg.assessmentvt.ui.admin.results
 
-import ru.ritg.assessmentvt.data.ai.ReviewPointsCodec
-import ru.ritg.assessmentvt.data.local.AnswerReviewEntity
+import ru.ritg.assessmentvt.data.local.AnswerReviewRow
 import ru.ritg.assessmentvt.data.local.AttemptResult
-import ru.ritg.assessmentvt.data.model.QuestionPoint
+import ru.ritg.assessmentvt.data.local.EvaluationPointRow
+import ru.ritg.assessmentvt.data.local.PointStatus
 import kotlin.math.roundToInt
 
 /** Кого и по какой дисциплине сейчас смотрим в окне ответов. */
 data class AnswersTarget(
-    val userId: Int,
-    val subjectId: Int,
+    val userId: String,
+    val subjectId: String,
     val studentName: String,
     val subjectTitle: String
 )
@@ -21,10 +21,10 @@ enum class PointVerdict(val label: String) {
     MISSED("Не засчитано");
 
     companion object {
-        fun fromStatus(status: String): PointVerdict = when (status.trim().lowercase()) {
-            "full" -> FULL
-            "partial" -> PARTIAL
-            else -> MISSED
+        fun fromStatus(status: PointStatus): PointVerdict = when (status) {
+            PointStatus.FULL -> FULL
+            PointStatus.PARTIAL -> PARTIAL
+            PointStatus.NONE -> MISSED
         }
     }
 }
@@ -41,7 +41,7 @@ data class ReviewedAnswer(
     val questionText: String,
     val userAnswer: String,
     val score: Double,
-    val maxScore: Int,
+    val maxScore: Double,
     val feedback: String,
     val points: List<ReviewedPoint>
 ) {
@@ -52,7 +52,7 @@ data class ReviewedAnswer(
 
 /** Сохранённые ответы одной попытки (вместе с итогом самой попытки). */
 data class AttemptAnswers(
-    val attemptId: Long,
+    val attemptId: String,
     val finishedAt: Long,
     val score: Int,
     val questionsTotal: Int,
@@ -68,14 +68,14 @@ data class AttemptAnswers(
 object AnswerReviewsAggregator {
 
     /**
-     * @param reviews сохранённые разборы ответов (любые попытки студента по дисциплине)
+     * @param reviews финальные оценки ответов (answer_evaluations) студента по дисциплине
      * @param attempts попытки этого же студента по этой же дисциплине
-     * @param questionPoints ключевые пункты вопросов: id вопроса -> список пунктов
+     * @param points оценки ключевых пунктов: evaluationId -> список пунктов
      */
     fun byAttempts(
-        reviews: List<AnswerReviewEntity>,
+        reviews: List<AnswerReviewRow>,
         attempts: List<AttemptResult>,
-        questionPoints: Map<String, List<QuestionPoint>> = emptyMap()
+        points: Map<String, List<EvaluationPointRow>> = emptyMap()
     ): List<AttemptAnswers> {
         val reviewsByAttempt = reviews.groupBy { it.attemptId }
         val attemptIds = (reviewsByAttempt.keys + attempts.map { it.id }).distinct()
@@ -83,7 +83,8 @@ object AnswerReviewsAggregator {
         return attemptIds
             .map { attemptId ->
                 val attempt = attempts.firstOrNull { it.id == attemptId }
-                val rows = reviewsByAttempt[attemptId].orEmpty().sortedBy { it.id }
+                val rows = reviewsByAttempt[attemptId].orEmpty()
+                    .sortedWith(compareBy({ it.createdAt }, { it.evaluationId }))
 
                 AttemptAnswers(
                     attemptId = attemptId,
@@ -96,10 +97,10 @@ object AnswerReviewsAggregator {
                         ReviewedAnswer(
                             questionText = row.questionText,
                             userAnswer = row.userAnswer,
-                            score = row.score,
+                            score = row.score ?: 0.0,
                             maxScore = row.maxScore,
-                            feedback = row.feedback,
-                            points = reviewedPoints(row, questionPoints[row.questionId].orEmpty())
+                            feedback = row.feedback.orEmpty(),
+                            points = reviewedPoints(points[row.evaluationId].orEmpty())
                         )
                     }
                 )
@@ -111,28 +112,19 @@ object AnswerReviewsAggregator {
     }
 
     /** Процент по сохранённым ответам — запасной вариант, если попытка не найдена. */
-    private fun percentOf(rows: List<AnswerReviewEntity>): Int {
+    private fun percentOf(rows: List<AnswerReviewRow>): Int {
         if (rows.isEmpty()) return 0
-        val maxScore = rows.sumOf { it.maxScore }.coerceAtLeast(1)
-        val earned = rows.sumOf { it.score }.coerceIn(0.0, maxScore.toDouble())
-        return ((earned / maxScore) * 100).roundToInt()
+        val maxScore = rows.sumOf { it.maxScore }.coerceAtLeast(1.0)
+        val earned = rows.sumOf { (it.score ?: 0.0).coerceIn(0.0, it.maxScore) }
+        return ((earned / maxScore) * 100.0).roundToInt()
     }
 
-    private fun reviewedPoints(
-        row: AnswerReviewEntity,
-        expectedPoints: List<QuestionPoint>
-    ): List<ReviewedPoint> {
-        val evaluations = ReviewPointsCodec.decode(row.pointsJson)
-        if (evaluations.isEmpty()) return emptyList()
-
-        val titlesById = expectedPoints.associate { it.id to it.text }
-        return evaluations.map { evaluation ->
+    private fun reviewedPoints(rows: List<EvaluationPointRow>): List<ReviewedPoint> =
+        rows.sortedBy { it.position }.map { point ->
             ReviewedPoint(
-                title = titlesById[evaluation.id]?.takeIf { it.isNotBlank() }
-                    ?: "Ключевой пункт ${evaluation.id}",
-                verdict = PointVerdict.fromStatus(evaluation.status),
-                evidence = evaluation.evidence.trim()
+                title = point.pointText.ifBlank { "Ключевой пункт ${point.position}" },
+                verdict = PointVerdict.fromStatus(point.status),
+                evidence = point.evidence.orEmpty().trim()
             )
         }
-    }
 }

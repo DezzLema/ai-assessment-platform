@@ -20,5 +20,7 @@ data class EvaluationResult(
     val score: Double, // дробный балл: 0.5 — частично верный ответ
     val maxScore: Int,
     val feedback: String, // Комментарий от "ИИ" (например, "Верно, но не хватает деталей")
-    val points: List<PointEvaluation> = emptyList() // Разбор по ключевым пунктам
+    val points: List<PointEvaluation> = emptyList(), // Разбор по ключевым пунктам
+    /** Ответ стоит показать преподавателю: cite не совпал с текстом ответа и т.п. */
+    val needsReview: Boolean = false
 )
