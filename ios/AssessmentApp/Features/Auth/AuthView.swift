@@ -1,0 +1,399 @@
+import SwiftUI
+
+struct AuthView: View {
+    @EnvironmentObject var themeManager: ThemeManager
+    @ObservedObject var authViewModel: AuthViewModel
+    
+    @State private var isRegisterMode = false
+    @State private var fullName = ""
+    @State private var email = ""
+    @State private var password = ""
+    @State private var selectedDirection = OrganizationBrand.current.availableDirections.first ?? ""
+    @State private var showLoginHint = false
+    
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if themeManager.currentBrand == .vtDepartment {
+                    ulstuAuthContent
+                } else {
+                    ritgAuthContent
+                }
+            }
+            .background(themeManager.backgroundColor)
+            .sheet(isPresented: $authViewModel.isAwaitingVerification) {
+                VerificationCodeSheet(authViewModel: authViewModel)
+                    .presentationDetents([.medium])
+            }
+        }
+    }
+    
+    // MARK: - Экран входа/регистрации в стиле СДО УлГТУ (как на скриншоте)
+    private var ulstuAuthContent: some View {
+        VStack(spacing: 18) {
+            // Эмблема УлГТУ
+            VStack(spacing: 10) {
+                UlstuEmblemView(color: themeManager.accentColor)
+                    .frame(width: 150, height: 76)
+                
+                Text("Ульяновский государственный\nтехнический университет")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(themeManager.accentColor)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.top, 24)
+            
+            // Заголовок как на скриншоте СДО УлГТУ
+            VStack(spacing: 4) {
+                Text(isRegisterMode ? "Регистрация" : "Вход")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(.primary)
+                
+                Text("Личный кабинет • Кафедра ВТ")
+                    .font(.title3.weight(.regular))
+                    .foregroundStyle(.primary.opacity(0.85))
+            }
+            .padding(.top, 4)
+            
+            // Поля ввода в строгом прямоугольном стиле
+            VStack(spacing: 12) {
+                if isRegisterMode {
+                    TextField("ФИО (Иванов Иван Иванович)", text: $fullName)
+                        .textContentType(.name)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .background(Color(.systemBackground))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(Color(.systemGray3), lineWidth: 1)
+                        )
+                    
+                    Picker("Направление", selection: $selectedDirection) {
+                        ForEach(OrganizationBrand.current.availableDirections, id: \.self) { dir in
+                            Text(dir).tag(dir)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color(.systemBackground))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(Color(.systemGray3), lineWidth: 1)
+                    )
+                }
+                
+                // Поле Логин / Email с кнопкой "?" справа как на скриншоте
+                HStack(spacing: 0) {
+                    TextField("Логин или email (student@ulstu.ru)", text: $email)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                    
+                    Button {
+                        showLoginHint.toggle()
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                            .font(.body)
+                            .foregroundStyle(themeManager.accentColor)
+                            .frame(width: 44, height: 46)
+                            .background(Color(.systemGray6))
+                    }
+                }
+                .background(Color(.systemBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(Color(.systemGray3), lineWidth: 1)
+                )
+                
+                if showLoginHint {
+                    Text("Используйте корпоративную почту УлГТУ или email, указанный при регистрации.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                
+                SecureField("Пароль", text: $password)
+                    .textContentType(isRegisterMode ? .newPassword : .password)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .background(Color(.systemBackground))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(Color(.systemGray3), lineWidth: 1)
+                    )
+            }
+            
+            if let error = authViewModel.errorMessage {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
+            
+            // Широкая прямоугольная кнопка "Войти" (#0B5694)
+            Button {
+                Task {
+                    if isRegisterMode {
+                        await authViewModel.register(fullName: fullName, email: email, password: password, direction: selectedDirection)
+                    } else {
+                        await authViewModel.login(email: email, password: password)
+                    }
+                }
+            } label: {
+                HStack {
+                    if authViewModel.isLoading {
+                        ProgressView().tint(.white)
+                    } else {
+                        Text(isRegisterMode ? "Зарегистрироваться" : "Войти")
+                            .font(.body.weight(.medium))
+                    }
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(authViewModel.isLoading ? Color.gray : themeManager.accentColor)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+            }
+            .disabled(authViewModel.isLoading)
+            
+            // Переключение между входом и регистрацией в стиле синих ссылок УлГТУ
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isRegisterMode.toggle()
+                    authViewModel.errorMessage = nil
+                }
+            } label: {
+                Text(isRegisterMode ? "Уже есть аккаунт? Войти в личный кабинет" : "Регистрация нового студента / сотрудника")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(themeManager.accentColor)
+            }
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, 24)
+    }
+    
+    // MARK: - Экран входа/регистрации в стиле РИТГ (ritg.ru)
+    private var ritgAuthContent: some View {
+        VStack(spacing: 22) {
+            VStack(spacing: 12) {
+                Text("RUSSIAN IT GROUP")
+                    .font(.caption2.bold())
+                    .tracking(1.2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(themeManager.softAccentTint)
+                    .foregroundStyle(themeManager.accentColor)
+                    .clipShape(Capsule())
+                
+                Text("ООО «РИТГ»")
+                    .font(.title.bold())
+                
+                Text("Корпоративная система оценки компетенций")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.top, 20)
+            
+            Picker("Режим", selection: $isRegisterMode) {
+                Text("Вход").tag(false)
+                Text("Регистрация").tag(true)
+            }
+            .pickerStyle(.segmented)
+            
+            VStack(spacing: 14) {
+                if isRegisterMode {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("ФИО")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        TextField("Иванов Иван Иванович", text: $fullName)
+                            .textContentType(.name)
+                            .padding(14)
+                            .brandCardStyle()
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Отдел / Специализация")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Picker("Направление", selection: $selectedDirection) {
+                            ForEach(OrganizationBrand.current.availableDirections, id: \.self) { dir in
+                                Text(dir).tag(dir)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .brandCardStyle()
+                    }
+                }
+                
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Электронная почта")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    TextField("employee@ritg.ru", text: $email)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(14)
+                        .brandCardStyle()
+                }
+                
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Пароль")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    SecureField("Введите пароль", text: $password)
+                        .textContentType(isRegisterMode ? .newPassword : .password)
+                        .padding(14)
+                        .brandCardStyle()
+                }
+            }
+            
+            if let error = authViewModel.errorMessage {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
+            
+            Button {
+                Task {
+                    if isRegisterMode {
+                        await authViewModel.register(fullName: fullName, email: email, password: password, direction: selectedDirection)
+                    } else {
+                        await authViewModel.login(email: email, password: password)
+                    }
+                }
+            } label: {
+                HStack {
+                    if authViewModel.isLoading {
+                        ProgressView().tint(.white)
+                    } else {
+                        Text(isRegisterMode ? "Зарегистрироваться" : "Войти")
+                            .fontWeight(.semibold)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+            }
+            .buttonStyle(BrandPrimaryButtonStyle(isDisabled: authViewModel.isLoading))
+            .disabled(authViewModel.isLoading)
+        }
+        .padding(.horizontal, 20)
+    }
+}
+
+/// Векторный стилизованный логотип УлГТУ («тарелка» + академическая шапочка-буква К)
+struct UlstuEmblemView: View {
+    let color: Color
+    
+    var body: some View {
+        // Если в Assets добавите картинку "UlstuLogo", она отобразится автоматически
+        if UIImage(named: "UlstuLogo") != nil {
+            Image("UlstuLogo")
+                .resizable()
+                .scaledToFit()
+        } else {
+            ZStack {
+                // Левая угловая дуга-шапочка
+                Path { path in
+                    path.move(to: CGPoint(x: 42, y: 12))
+                    path.addLine(to: CGPoint(x: 16, y: 36))
+                    path.addLine(to: CGPoint(x: 42, y: 60))
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+                
+                // Кисточка слева
+                Path { path in
+                    path.move(to: CGPoint(x: 16, y: 36))
+                    path.addLine(to: CGPoint(x: 16, y: 54))
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                
+                // Верхний и нижний купол «тарелки»
+                VStack(spacing: 4) {
+                    Capsule()
+                        .stroke(color, lineWidth: 3)
+                        .frame(width: 78, height: 14)
+                    
+                    HStack(spacing: 6) {
+                        ForEach(0..<6, id: \.self) { _ in
+                            Rectangle()
+                                .fill(color)
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                    
+                    Capsule()
+                        .stroke(color, lineWidth: 3)
+                        .frame(width: 84, height: 12)
+                }
+                .offset(x: 14)
+            }
+        }
+    }
+}
+
+struct VerificationCodeSheet: View {
+    @EnvironmentObject var themeManager: ThemeManager
+    @ObservedObject var authViewModel: AuthViewModel
+    @State private var code = ""
+    
+    var body: some View {
+        VStack(spacing: 24) {
+            Capsule()
+                .fill(Color.secondary.opacity(0.3))
+                .frame(width: 40, height: 5)
+                .padding(.top, 10)
+            
+            VStack(spacing: 8) {
+                Text("Подтверждение почты")
+                    .font(.title3.bold())
+                Text("Мы отправили 4-значный код на\n\(authViewModel.pendingEmail)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            
+            TextField("0000", text: $code)
+                .keyboardType(.numberPad)
+                .font(.system(size: 32, weight: .bold, design: .monospaced))
+                .multilineTextAlignment(.center)
+                .padding()
+                .brandCardStyle()
+                .onChange(of: code) { _, newValue in
+                    if newValue.count > 4 { code = String(newValue.prefix(4)) }
+                }
+            
+            if let error = authViewModel.errorMessage {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            
+            Button {
+                Task {
+                    await authViewModel.verifyCode(code)
+                }
+            } label: {
+                Text("Подтвердить и войти")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(BrandPrimaryButtonStyle(isDisabled: code.count < 4 || authViewModel.isLoading))
+            .disabled(code.count < 4 || authViewModel.isLoading)
+            
+            Spacer()
+        }
+        .padding(.horizontal, 24)
+        .background(themeManager.backgroundColor)
+    }
+}
