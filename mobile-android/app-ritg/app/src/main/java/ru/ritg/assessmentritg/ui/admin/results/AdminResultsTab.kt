@@ -52,7 +52,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentritg.data.model.Grade
 import ru.ritg.assessmentritg.data.model.Grading
 import ru.ritg.assessmentritg.ui.components.BrandCard
-import ru.ritg.assessmentritg.ui.components.Overline
+import ru.ritg.assessmentritg.ui.components.BrandSectionEyebrow
 import ru.ritg.assessmentritg.ui.components.StatusPill
 import ru.ritg.assessmentritg.ui.theme.gradeColor
 import ru.ritg.assessmentritg.ui.theme.onPanelColor
@@ -81,7 +81,8 @@ fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Overline("Аналитика")
+                BrandSectionEyebrow("Аналитика")
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Результаты аттестаций",
                     style = MaterialTheme.typography.titleLarge,
@@ -198,10 +199,10 @@ private sealed interface GroupedResults {
 private fun SummaryCard(summary: ResultsSummary) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(20.dp),
         color = panelColor()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 PanelStat(
                     label = "Попыток",
@@ -265,10 +266,10 @@ private fun GroupByRow(selected: ResultsGroupBy, onSelect: (ResultsGroupBy) -> U
                 label = {
                     Text(option.label, style = MaterialTheme.typography.labelMedium)
                 },
-                shape = RoundedCornerShape(4.dp),
+                shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                     labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             )
@@ -323,7 +324,7 @@ private fun <T> FilterDropdownChip(
                     overflow = TextOverflow.Ellipsis
                 )
             },
-            shape = RoundedCornerShape(4.dp),
+            shape = CircleShape,
             trailingIcon = {
                 Icon(
                     imageVector = Icons.Default.ArrowDropDown,
@@ -332,8 +333,8 @@ private fun <T> FilterDropdownChip(
                 )
             },
             colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                 labelColor = MaterialTheme.colorScheme.onSurfaceVariant
             ),
             modifier = Modifier.widthIn(max = 240.dp)
@@ -388,7 +389,7 @@ private fun EmptyState(hasFilters: Boolean, onReset: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             Button(
                 onClick = onReset,
-                shape = RoundedCornerShape(6.dp)
+                shape = CircleShape
             ) {
                 Text("Сбросить фильтры")
             }
@@ -411,7 +412,7 @@ private fun ErrorState(message: String, onRetry: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Button(
             onClick = onRetry,
-            shape = RoundedCornerShape(6.dp)
+            shape = CircleShape
         ) {
             Text("Повторить")
         }
@@ -571,14 +572,13 @@ private fun StudentResultCard(group: StudentResults) {
             Surface(
                 modifier = Modifier.size(42.dp),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f))
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = initialsOf(group.name),
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

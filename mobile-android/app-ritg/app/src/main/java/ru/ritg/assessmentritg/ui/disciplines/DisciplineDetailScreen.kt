@@ -1,6 +1,6 @@
 package ru.ritg.assessmentritg.ui.disciplines
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,18 +9,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Event
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -44,9 +45,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentritg.data.model.Grading
-import ru.ritg.assessmentritg.ui.components.MetricTile
+import ru.ritg.assessmentritg.ui.components.BrandCard
+import ru.ritg.assessmentritg.ui.components.BrandPrimaryButton
+import ru.ritg.assessmentritg.ui.components.BrandSectionTitle
+import ru.ritg.assessmentritg.ui.components.InfoPill
 import ru.ritg.assessmentritg.ui.components.MaterialRow
-import ru.ritg.assessmentritg.ui.components.Overline
 import ru.ritg.assessmentritg.ui.theme.gradeColor
 import ru.ritg.assessmentritg.utils.formatFileSize
 import ru.ritg.assessmentritg.utils.isDeadlinePassed
@@ -77,8 +80,8 @@ fun DisciplineDetailScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Аттестация",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "О модуле",
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                 },
@@ -87,7 +90,7 @@ fun DisciplineDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Назад",
-                            tint = MaterialTheme.colorScheme.onBackground
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 },
@@ -98,41 +101,19 @@ fun DisciplineDetailScreen(
             )
         },
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Box(modifier = Modifier.padding(16.dp)) {
-                        Button(
-                            onClick = onStartTest,
-                            enabled = canStart,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp),
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = when {
-                                    successState == null -> "Начать аттестацию"
-                                    successState.questionsToPass == 0 -> "Вопросы не добавлены"
-                                    deadlinePassed -> "Срок прохождения истёк"
-                                    else -> "Начать аттестацию"
-                                },
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
+            Surface(color = MaterialTheme.colorScheme.background) {
+                Box(modifier = Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    BrandPrimaryButton(
+                        text = when {
+                            successState == null -> "Начать аттестацию"
+                            successState.questionsToPass == 0 -> "Вопросы не добавлены"
+                            deadlinePassed -> "Срок прохождения истёк"
+                            else -> "Начать аттестацию"
+                        },
+                        onClick = onStartTest,
+                        enabled = canStart,
+                        icon = Icons.Default.PlayArrow
+                    )
                 }
             }
         },
@@ -146,7 +127,7 @@ fun DisciplineDetailScreen(
                         .padding(paddingValues),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.tertiary)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
 
@@ -166,12 +147,11 @@ fun DisciplineDetailScreen(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(16.dp))
-                    Button(
+                    BrandPrimaryButton(
+                        text = "Повторить",
                         onClick = { viewModel.load(disciplineId) },
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text("Повторить")
-                    }
+                        modifier = Modifier.width(180.dp)
+                    )
                 }
             }
 
@@ -184,127 +164,100 @@ fun DisciplineDetailScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp)
                 ) {
-                    Overline("Аттестация")
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = subject.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (subject.description.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(4.dp))
+
+                    BrandCard {
                         Text(
-                            text = subject.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = subject.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                    }
+                        if (subject.description.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = subject.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
-                    Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(Modifier.height(16.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricTile(
-                            value = "${subject.timeLimitMinutes} мин",
-                            label = "Время",
-                            modifier = Modifier.weight(1f)
-                        )
-                        MetricTile(
-                            value = if (currentState.questionsToPass == 0) {
-                                "—"
-                            } else {
-                                currentState.questionsToPass.toString()
-                            },
-                            label = "Вопросов",
-                            modifier = Modifier.weight(1f)
-                        )
-                        MetricTile(
-                            value = currentState.bestScore?.let { "$it%" } ?: "—",
-                            label = "Результат",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (deadlinePassed) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (deadlinePassed) {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.outline
-                            }
-                        )
-                    ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            InfoPill(
+                                icon = Icons.Outlined.Timer,
+                                title = "Лимит времени",
+                                value = "${subject.timeLimitMinutes} мин"
+                            )
+                            InfoPill(
+                                icon = Icons.Outlined.HelpOutline,
+                                title = "Вопросов",
+                                value = if (currentState.questionsToPass == 0) {
+                                    "—"
+                                } else {
+                                    currentState.questionsToPass.toString()
+                                }
+                            )
+                            InfoPill(
+                                icon = Icons.Outlined.CheckCircle,
+                                title = "Лучший балл",
+                                value = currentState.bestScore?.let { "$it%" } ?: "—"
+                            )
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Outlined.Event,
+                                imageVector = Icons.Outlined.CalendarToday,
                                 contentDescription = null,
                                 tint = if (deadlinePassed) {
                                     MaterialTheme.colorScheme.error
                                 } else {
-                                    MaterialTheme.colorScheme.tertiary
+                                    MaterialTheme.colorScheme.primary
                                 },
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Overline(
-                                    "Срок прохождения",
-                                    color = if (deadlinePassed) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                                Text(
-                                    text = when {
-                                        deadlinePassed -> "Срок истёк — доступ к аттестации закрыт"
-                                        subject.deadline.isBlank() -> "Не ограничен"
-                                        else -> "до ${subject.deadline}"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (deadlinePassed) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    deadlinePassed -> "Срок истёк — доступ к аттестации закрыт"
+                                    subject.deadline.isBlank() -> "Срок сдачи не установлен"
+                                    else -> "Срок сдачи до: ${subject.deadline}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (deadlinePassed) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
                         }
                     }
 
                     if (currentState.bestScore != null) {
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Текущий уровень: ${Grading.gradeFor(currentState.bestScore!!).label}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = gradeColor(Grading.gradeFor(currentState.bestScore!!))
-                            )
-                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Текущий уровень: ${Grading.gradeFor(currentState.bestScore!!).label}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = gradeColor(Grading.gradeFor(currentState.bestScore!!)),
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
                     }
 
                     Spacer(Modifier.height(24.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(Modifier.height(16.dp))
 
-                    Overline("Материалы для подготовки")
-                    Spacer(Modifier.height(8.dp))
+                    BrandSectionTitle("Материалы для подготовки")
+                    Spacer(Modifier.height(10.dp))
 
                     if (currentState.materials.isEmpty()) {
                         Text(
-                            text = "Материалы не прикреплены",
+                            text = "Дополнительные материалы не прикреплены",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -316,10 +269,11 @@ fun DisciplineDetailScreen(
                                     formatFileSize(material.sizeBytes),
                                 onClick = { openMaterial(context, material) }
                             )
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(16.dp))
 
                     Text(
                         text = "Ответы проверяет ИИ после завершения аттестации. " +
@@ -328,7 +282,7 @@ fun DisciplineDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(20.dp))
                 }
             }
         }

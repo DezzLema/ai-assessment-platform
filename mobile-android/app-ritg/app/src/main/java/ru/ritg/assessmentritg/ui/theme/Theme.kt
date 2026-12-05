@@ -15,55 +15,56 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
+// Геометрия iOS-версии РИТГ: крупные скругления карточек, капсульные кнопки.
 private val RitgShapes = Shapes(
-    extraSmall = RoundedCornerShape(2.dp),
-    small = RoundedCornerShape(4.dp),
-    medium = RoundedCornerShape(8.dp),
-    large = RoundedCornerShape(12.dp),
-    extraLarge = RoundedCornerShape(16.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Ink,
+    primary = RitgBlue,
     onPrimary = Color.White,
-    primaryContainer = GoldPale,
-    onPrimaryContainer = Ink,
-    secondary = InkSoft,
+    primaryContainer = RitgIce,
+    onPrimaryContainer = RitgBlueDeep,
+    secondary = RitgNavy,
     onSecondary = Color.White,
-    secondaryContainer = CardMuted,
-    onSecondaryContainer = Ink,
-    tertiary = GoldDeep,
+    secondaryContainer = RitgIceSoft,
+    onSecondaryContainer = RitgNavy,
+    tertiary = RitgBlue,
     onTertiary = Color.White,
-    tertiaryContainer = GoldPale,
-    onTertiaryContainer = Ink,
-    background = Paper,
+    tertiaryContainer = RitgIce,
+    onTertiaryContainer = RitgBlueDeep,
+    background = GroupedBackground,
     onBackground = Ink,
     surface = CardWhite,
     onSurface = Ink,
-    surfaceVariant = CardMuted,
+    surfaceVariant = SurfaceMuted,
     onSurfaceVariant = Muted,
     outline = Hairline,
     outlineVariant = HairlineSoft,
     error = Danger,
     onError = Color.White,
-    errorContainer = Color(0xFFF6DEDA),
-    onErrorContainer = Color(0xFF5A1717),
-    scrim = Ink
+    errorContainer = Color(0xFFFFE5E3),
+    onErrorContainer = Color(0xFF8A1C16),
+    scrim = RitgNavy
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = NightGold,
-    onPrimary = Color(0xFF1A1408),
-    primaryContainer = NightGoldDeep,
-    onPrimaryContainer = Color(0xFFF0DFB8),
-    secondary = Color(0xFFB9C0C7),
-    onSecondary = NightBg,
+    primary = RitgBlue,
+    onPrimary = Color.White,
+    primaryContainer = NightIce,
+    onPrimaryContainer = Color(0xFF9DD8FF),
+    secondary = Color(0xFF2E4355),
+    onSecondary = Color.White,
     secondaryContainer = NightSurfaceAlt,
     onSecondaryContainer = NightText,
-    tertiary = NightGold,
-    onTertiary = Color(0xFF1A1408),
-    tertiaryContainer = NightGoldDeep,
-    onTertiaryContainer = Color(0xFFF0DFB8),
+    tertiary = NightAccent,
+    onTertiary = Color(0xFF00344A),
+    tertiaryContainer = NightIce,
+    onTertiaryContainer = Color(0xFF9DD8FF),
     background = NightBg,
     onBackground = NightText,
     surface = NightSurface,
@@ -71,7 +72,7 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = NightSurfaceAlt,
     onSurfaceVariant = NightMuted,
     outline = NightHairline,
-    outlineVariant = Color(0xFF272C33),
+    outlineVariant = NightHairlineSoft,
     error = NightDanger,
     onError = Color(0xFF3A0E0E),
     errorContainer = Color(0xFF4A1D1D),
@@ -91,10 +92,11 @@ fun AssessmentAppRitgTheme(
         SideEffect {
             val window = (view.context as Activity).window
 
-            window.statusBarColor = if (darkTheme) NightBg.toArgb() else Ink.toArgb()
+            // В iOS-версии РИТГ светлая шапка со светлым фоном и тёмными иконками.
+            window.statusBarColor = colorScheme.background.toArgb()
             window.navigationBarColor = colorScheme.background.toArgb()
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = false
+                isAppearanceLightStatusBars = !darkTheme
                 isAppearanceLightNavigationBars = !darkTheme
             }
         }

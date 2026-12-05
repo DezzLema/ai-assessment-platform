@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ritg.assessmentritg.data.local.SubjectEntity
+import ru.ritg.assessmentritg.ui.components.brandFieldColors
 import ru.ritg.assessmentritg.ui.viewmodels.AdminViewModel
 import ru.ritg.assessmentritg.ui.viewmodels.QuestionGenerationState
 
@@ -38,8 +39,8 @@ fun GenerateQuestionsDialog(
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(10.dp),
-        title = { Text("Генерация вопросов") },
+        shape = RoundedCornerShape(20.dp),
+        title = { Text("Генерация вопросов", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column {
                 Text(
@@ -60,7 +61,9 @@ fun GenerateQuestionsDialog(
                     label = { Text("Сколько вопросов создать") },
                     singleLine = true,
                     enabled = !isLoading,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = brandFieldColors()
                 )
 
                 when (val currentState = state) {
@@ -113,12 +116,12 @@ fun GenerateQuestionsDialog(
                 },
                 enabled = !isLoading && (count.toIntOrNull() ?: 0) > 0
             ) {
-                Text("Сгенерировать")
+                Text("Сгенерировать", color = MaterialTheme.colorScheme.primary)
             }
         },
         dismissButton = {
             TextButton(onClick = onClose) {
-                Text("Закрыть")
+                Text("Закрыть", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )

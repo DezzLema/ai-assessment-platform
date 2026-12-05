@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ritg.assessmentritg.data.local.SubjectEntity
+import ru.ritg.assessmentritg.ui.components.brandFieldColors
 
 @Composable
 fun EditSubjectDialog(
@@ -36,8 +37,8 @@ fun EditSubjectDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(10.dp),
-        title = { Text("Редактировать аттестацию") },
+        shape = RoundedCornerShape(20.dp),
+        title = { Text("Редактировать аттестацию", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier
@@ -49,7 +50,9 @@ fun EditSubjectDialog(
                     onValueChange = { title = it },
                     label = { Text("Название аттестации") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = brandFieldColors()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
@@ -58,7 +61,9 @@ fun EditSubjectDialog(
                     label = { Text("Описание") },
                     minLines = 3,
                     maxLines = 5,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = brandFieldColors()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
@@ -66,7 +71,9 @@ fun EditSubjectDialog(
                     onValueChange = { deadline = it },
                     label = { Text("Срок прохождения (ДД.ММ.ГГГГ)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = brandFieldColors()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -78,14 +85,18 @@ fun EditSubjectDialog(
                         onValueChange = { timeLimit = it.filter { char -> char.isDigit() } },
                         label = { Text("Время (мин)") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = brandFieldColors()
                     )
                     OutlinedTextField(
                         value = questionsCount,
                         onValueChange = { questionsCount = it.filter { char -> char.isDigit() } },
                         label = { Text("Вопросов") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = brandFieldColors()
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
@@ -113,12 +124,12 @@ fun EditSubjectDialog(
                     )
                 }
             ) {
-                Text("Сохранить")
+                Text("Сохранить", color = MaterialTheme.colorScheme.primary)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Отмена")
+                Text("Отмена", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )

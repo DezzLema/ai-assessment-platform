@@ -1,5 +1,7 @@
 package ru.ritg.assessmentritg.ui.admin
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,11 +11,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -21,7 +26,26 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExitToApp
-import androidx.compose.material3.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentritg.data.local.QuestionEntity
@@ -40,6 +65,9 @@ import ru.ritg.assessmentritg.data.local.UserEntity
 import ru.ritg.assessmentritg.data.model.Directions
 import ru.ritg.assessmentritg.ui.admin.results.AdminResultsTab
 import ru.ritg.assessmentritg.ui.components.BrandCard
+import ru.ritg.assessmentritg.ui.components.BrandFieldLabel
+import ru.ritg.assessmentritg.ui.components.BrandPrimaryButton
+import ru.ritg.assessmentritg.ui.components.BrandSectionEyebrow
 import ru.ritg.assessmentritg.ui.components.Overline
 import ru.ritg.assessmentritg.ui.components.SectionHeader
 import ru.ritg.assessmentritg.ui.components.StatusPill
@@ -72,9 +100,9 @@ fun AdminPanelScreen(
                     Column {
                         Overline("Рабочее место методиста")
                         Text(
-                            text = "Панель управления",
+                            text = "Админ-панель",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 },
@@ -98,29 +126,15 @@ fun AdminPanelScreen(
             modifier = Modifier
                 .padding(paddingValues)
                 .fillMaxSize()
+                .navigationBarsPadding()
         ) {
-            ScrollableTabRow(
-                selectedTabIndex = selectedTab,
-                edgePadding = 12.dp,
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
-            ) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        text = {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        selectedContentColor = MaterialTheme.colorScheme.onSurface,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            AdminTabs(
+                tabs = tabs,
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it }
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             when (selectedTab) {
                 0 -> UsersTab(users, viewModel)
@@ -134,20 +148,94 @@ fun AdminPanelScreen(
 }
 
 @Composable
+private fun AdminTabs(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        tabs.forEachIndexed { index, title ->
+            val selected = index == selectedIndex
+            Surface(
+                onClick = { onSelect(index) },
+                shape = CircleShape,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = if (selected) {
+                    null
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                }
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddPillButton(
+    expanded: Boolean,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        shape = CircleShape,
+        modifier = Modifier.height(38.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        )
+    ) {
+        Icon(
+            imageVector = Icons.Default.Add,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = if (expanded) "Скрыть" else "Добавить",
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}
+
+@Composable
 fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
     var showAddForm by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 20.dp),
         contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Overline("Учётные записи")
+                    BrandSectionEyebrow("Учётные записи")
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = "${users.size} " +
                             pluralRu(users.size, "сотрудник", "сотрудника", "сотрудников"),
@@ -155,22 +243,7 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
                         color = MaterialTheme.colorScheme.onBackground
                     )
                 }
-                Button(
-                    onClick = { showAddForm = !showAddForm },
-                    shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (showAddForm) "Скрыть" else "Добавить")
-                }
+                AddPillButton(expanded = showAddForm, onClick = { showAddForm = !showAddForm })
             }
         }
 
@@ -192,7 +265,7 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(3.dp))
                         Text(
                             text = user.email,
                             style = MaterialTheme.typography.bodySmall,
@@ -205,10 +278,10 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         StatusPill(
                             text = roleLabel(user.role),
-                            color = MaterialTheme.colorScheme.tertiary
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(onClick = { viewModel.deleteUser(user.id) }) {
@@ -235,40 +308,46 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
     var directionExpanded by remember { mutableStateOf(false) }
 
     BrandCard {
-        Overline("Новый сотрудник")
-        Spacer(Modifier.height(10.dp))
+        BrandSectionEyebrow("Новый сотрудник")
+        Spacer(Modifier.height(14.dp))
 
+        BrandFieldLabel("ФИО")
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text("ФИО") },
+            placeholder = { Text("Иванов Иван Иванович") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = brandFieldColors()
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+
+        BrandFieldLabel("Корпоративная почта")
         OutlinedTextField(
             value = email,
             onValueChange = { email = it },
-            label = { Text("Корпоративная почта") },
+            placeholder = { Text("employee@ritg.ru") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = brandFieldColors()
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+
+        BrandFieldLabel("Пароль")
         OutlinedTextField(
             value = pass,
             onValueChange = { pass = it },
-            label = { Text("Пароль") },
+            placeholder = { Text("Временный пароль") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = brandFieldColors()
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
 
+        BrandFieldLabel("Отдел / специализация")
         ExposedDropdownMenuBox(
             expanded = directionExpanded,
             onExpandedChange = { directionExpanded = it },
@@ -278,14 +357,14 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
                 value = direction,
                 onValueChange = {},
                 readOnly = true,
-                label = { Text("Направление деятельности") },
+                placeholder = { Text("Выберите направление") },
                 trailingIcon = {
                     ExposedDropdownMenuDefaults.TrailingIcon(expanded = directionExpanded)
                 },
                 modifier = Modifier
                     .menuAnchor()
                     .fillMaxWidth(),
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = brandFieldColors()
             )
             ExposedDropdownMenu(
@@ -304,9 +383,8 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-        Overline("Роль")
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(14.dp))
+        BrandFieldLabel("Роль")
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoleChip(
@@ -326,17 +404,12 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
             )
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(16.dp))
 
-        Button(
-            onClick = { onAdd(name, email, pass, role, direction) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(46.dp),
-            shape = RoundedCornerShape(6.dp)
-        ) {
-            Text("Создать учётную запись", style = MaterialTheme.typography.labelLarge)
-        }
+        BrandPrimaryButton(
+            text = "Создать учётную запись",
+            onClick = { onAdd(name, email, pass, role, direction) }
+        )
     }
 }
 
@@ -347,10 +420,10 @@ private fun RoleChip(label: String, selected: Boolean, onClick: () -> Unit) {
         selected = selected,
         onClick = onClick,
         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-        shape = RoundedCornerShape(4.dp),
+        shape = CircleShape,
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
             labelColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
     )
@@ -367,14 +440,15 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 20.dp),
             contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Overline("Банк аттестаций")
+                        BrandSectionEyebrow("Банк аттестаций")
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = "${subjects.size} " +
                                 pluralRu(subjects.size, "аттестация", "аттестации", "аттестаций"),
@@ -382,22 +456,7 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     }
-                    Button(
-                        onClick = { showAddForm = !showAddForm },
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (showAddForm) "Скрыть" else "Добавить")
-                    }
+                    AddPillButton(expanded = showAddForm, onClick = { showAddForm = !showAddForm })
                 }
             }
 
@@ -419,7 +478,7 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Spacer(Modifier.height(3.dp))
+                            Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "Срок: ${subject.deadline.ifBlank { "не задан" }} · " +
                                     "вопросов: ${subject.questionsCount} · ${subject.timeLimitMinutes} мин",
@@ -431,14 +490,14 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                             Icon(
                                 imageVector = Icons.Default.Edit,
                                 contentDescription = "Редактировать",
-                                tint = MaterialTheme.colorScheme.tertiary
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                         IconButton(onClick = { viewModel.openMaterials(subject.id) }) {
                             Icon(
                                 imageVector = Icons.Default.AttachFile,
                                 contentDescription = "Материалы",
-                                tint = MaterialTheme.colorScheme.tertiary
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                         IconButton(onClick = { viewModel.deleteSubject(subject) }) {
@@ -483,60 +542,71 @@ fun AddSubjectForm(onAdd: (String, String, String, Int, Int) -> Unit) {
     var count by remember { mutableStateOf("10") }
 
     BrandCard {
-        Overline("Новая аттестация")
-        Spacer(Modifier.height(10.dp))
+        BrandSectionEyebrow("Новая аттестация")
+        Spacer(Modifier.height(14.dp))
 
+        BrandFieldLabel("Название")
         OutlinedTextField(
             value = title,
             onValueChange = { title = it },
-            label = { Text("Название аттестации") },
+            placeholder = { Text("Например, «Инженерная безопасность»") },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = brandFieldColors()
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+
+        BrandFieldLabel("Описание")
         OutlinedTextField(
             value = desc,
             onValueChange = { desc = it },
-            label = { Text("Описание") },
+            placeholder = { Text("Коротко о содержании аттестации") },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = brandFieldColors()
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+
+        BrandFieldLabel("Срок прохождения")
         OutlinedTextField(
             value = deadline,
             onValueChange = { deadline = it },
-            label = { Text("Срок прохождения (ДД.ММ.ГГГГ)") },
+            placeholder = { Text("ДД.ММ.ГГГГ") },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = brandFieldColors()
         )
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = time,
-                onValueChange = { time = it.filter(Char::isDigit) },
-                label = { Text("Время (мин)") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(6.dp),
-                colors = brandFieldColors()
-            )
-            OutlinedTextField(
-                value = count,
-                onValueChange = { count = it.filter(Char::isDigit) },
-                label = { Text("Вопросов") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(6.dp),
-                colors = brandFieldColors()
-            )
-        }
-
         Spacer(Modifier.height(12.dp))
 
-        Button(
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.weight(1f)) {
+                BrandFieldLabel("Время, мин")
+                OutlinedTextField(
+                    value = time,
+                    onValueChange = { time = it.filter(Char::isDigit) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = brandFieldColors()
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                BrandFieldLabel("Вопросов")
+                OutlinedTextField(
+                    value = count,
+                    onValueChange = { count = it.filter(Char::isDigit) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = brandFieldColors()
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        BrandPrimaryButton(
+            text = "Создать аттестацию",
             onClick = {
                 onAdd(
                     title,
@@ -545,14 +615,8 @@ fun AddSubjectForm(onAdd: (String, String, String, Int, Int) -> Unit) {
                     time.toIntOrNull() ?: 20,
                     count.toIntOrNull() ?: 10
                 )
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(46.dp),
-            shape = RoundedCornerShape(6.dp)
-        ) {
-            Text("Создать аттестацию", style = MaterialTheme.typography.labelLarge)
-        }
+            }
+        )
     }
 }
 
@@ -577,11 +641,11 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
         if (selectedSubject == null) {
-            Overline("Выберите аттестацию")
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BrandSectionEyebrow("Выберите аттестацию")
+            Spacer(Modifier.height(12.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(subjects) { subject ->
                     BrandCard(onClick = { selectedSubject = subject }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -607,17 +671,17 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                     editingQuestion = null
                     questionText = ""
                 }) {
-                    Text("← К списку", color = MaterialTheme.colorScheme.tertiary)
+                    Text("← К списку", color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.weight(1f))
             }
 
             Text(
                 text = selectedSubject!!.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
@@ -627,11 +691,8 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                         questionText = ""
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(6.dp),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline
-                    )
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Text(
                         text = if (showQuestionForm) "Скрыть" else "Добавить вопрос",
@@ -644,13 +705,10 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                         showGenerationDialog = true
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(6.dp),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.tertiary
-                    ),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.tertiary
+                        contentColor = MaterialTheme.colorScheme.primary
                     )
                 ) {
                     Text(
@@ -664,18 +722,18 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
 
             if (showQuestionForm || editingQuestion != null) {
                 BrandCard {
-                    Overline(if (editingQuestion == null) "Новый вопрос" else "Редактирование")
-                    Spacer(Modifier.height(8.dp))
+                    BrandSectionEyebrow(if (editingQuestion == null) "Новый вопрос" else "Редактирование")
+                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = questionText,
                         onValueChange = { questionText = it },
-                        label = { Text("Текст вопроса") },
+                        placeholder = { Text("Текст вопроса") },
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = brandFieldColors()
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
@@ -692,8 +750,8 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                                     showQuestionForm = false
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(6.dp)
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = CircleShape
                         ) {
                             Text(if (editingQuestion == null) "Добавить" else "Сохранить")
                         }
@@ -704,8 +762,8 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                                     questionText = ""
                                     showQuestionForm = false
                                 },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(6.dp)
+                                modifier = Modifier.weight(1f).height(46.dp),
+                                shape = CircleShape
                             ) {
                                 Text("Отмена")
                             }
@@ -717,7 +775,7 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
             Spacer(Modifier.height(16.dp))
 
             SectionHeader(text = "Банк вопросов", trailing = "${questions.size}")
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = "В аттестацию попадёт $examQuestionsCount " +
                     pluralRu(
@@ -734,7 +792,7 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(questions, key = { it.id }) { question ->
                     BrandCard {
@@ -742,7 +800,7 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                             if (question.isGenerated) {
                                 StatusPill(
                                     text = "ИИ",
-                                    color = MaterialTheme.colorScheme.tertiary
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -750,13 +808,21 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                                 text = question.text,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()) {
                             TextButton(onClick = {
                                 editingQuestion = question
                                 questionText = question.text
                             }) {
-                                Text("Изменить", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    "Изменить",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                             TextButton(onClick = { viewModel.deleteQuestion(question) }) {
                                 Text(

@@ -10,7 +10,7 @@ fun gradeColor(grade: Grade): Color {
     val dark = isSystemInDarkTheme()
     return when (grade) {
         Grade.A -> if (dark) NightSuccess else Success
-        Grade.B -> if (dark) NightGold else GoldDeep
+        Grade.B -> if (dark) NightAccent else RitgBlue
         Grade.C -> if (dark) NightWarning else Warning
         Grade.D -> if (dark) NightDanger else Danger
     }
@@ -21,10 +21,10 @@ fun pendingColor(): Color =
     if (isSystemInDarkTheme()) NightMuted else Muted
 
 @Composable
-fun panelColor(): Color = if (isSystemInDarkTheme()) NightSurface else Ink
+fun panelColor(): Color = RitgNavy
 
 @Composable
-fun onPanelColor(): Color = if (isSystemInDarkTheme()) NightText else Paper
+fun onPanelColor(): Color = Color.White
 
 @Composable
-fun panelAccentColor(): Color = if (isSystemInDarkTheme()) NightGold else Gold
+fun panelAccentColor(): Color = if (isSystemInDarkTheme()) NightAccent else RitgBlue

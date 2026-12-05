@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,18 +31,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentritg.data.model.Discipline
-import ru.ritg.assessmentritg.data.model.Grade
 import ru.ritg.assessmentritg.data.model.Grading
 import ru.ritg.assessmentritg.ui.components.BrandCard
-import ru.ritg.assessmentritg.ui.components.Overline
+import ru.ritg.assessmentritg.ui.components.BrandHeaderBanner
+import ru.ritg.assessmentritg.ui.components.BrandSectionEyebrow
 import ru.ritg.assessmentritg.ui.components.StatusPill
+import ru.ritg.assessmentritg.ui.components.TagBadge
 import ru.ritg.assessmentritg.ui.theme.gradeColor
 import ru.ritg.assessmentritg.ui.viewmodels.MainViewModel
 import ru.ritg.assessmentritg.ui.viewmodels.UiState
 import ru.ritg.assessmentritg.utils.isDeadlinePassed
+import ru.ritg.assessmentritg.data.model.Grade
 
 @Composable
 fun DisciplinesScreen(
@@ -57,49 +63,17 @@ fun DisciplinesScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp)) {
-            Overline("Личный кабинет")
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Мои аттестации",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.weight(1f)
-                )
-                val count = (disciplinesState as? UiState.Success)?.data?.size
-                if (count != null && count > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outline
-                        )
-                    ) {
-                        Text(
-                            text = count.toString().padStart(2, '0'),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Назначенные проверки знаний, сроки прохождения и результаты.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text(
+            text = "Аттестация",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp)
+        )
 
         when (val state = disciplinesState) {
             is UiState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.tertiary)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
 
@@ -124,13 +98,19 @@ fun DisciplinesScreen(
                     EmptyDisciplines()
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        itemsIndexed(state.data, key = { _, item -> item.id }) { index, discipline ->
+                        item { BrandHeaderBanner() }
+                        item {
+                            BrandSectionEyebrow(
+                                text = "Доступные направления оценки",
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        itemsIndexed(state.data, key = { _, item -> item.id }) { _, discipline ->
                             DisciplineCard(
                                 discipline = discipline,
-                                index = index + 1,
                                 onClick = { onDisciplineClick(discipline.id) }
                             )
                         }
@@ -168,7 +148,6 @@ private fun EmptyDisciplines() {
 @Composable
 fun DisciplineCard(
     discipline: Discipline,
-    index: Int,
     onClick: () -> Unit
 ) {
     val bestScore = discipline.bestScore
@@ -176,84 +155,78 @@ fun DisciplineCard(
     val expired = isDeadlinePassed(discipline.deadline) && !passed
 
     BrandCard(onClick = onClick) {
-        Row(verticalAlignment = Alignment.Top) {
-            Text(
-                text = index.toString().padStart(2, '0'),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(top = 3.dp, end = 10.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = discipline.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (discipline.description.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = discipline.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Code,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
+
+            Spacer(Modifier.size(12.dp))
+
+            Text(
+                text = discipline.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
             Spacer(Modifier.size(8.dp))
+
             when {
                 expired -> StatusPill("Срок истёк", gradeColor(Grade.D))
-                passed -> StatusPill("Пройдена", gradeColor(Grade.A))
-                bestScore != null -> StatusPill("Не пройдена", gradeColor(Grade.D))
-                else -> StatusPill("Назначена", MaterialTheme.colorScheme.tertiary)
+                bestScore != null -> StatusPill("$bestScore%", MaterialTheme.colorScheme.primary)
+                else -> StatusPill("Открыто", MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        if (discipline.description.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = discipline.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
-        LinearProgressIndicator(
-            progress = { (bestScore ?: 0) / 100f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(3.dp),
-            color = when {
-                passed -> gradeColor(Grade.A)
-                bestScore != null -> gradeColor(Grade.D)
-                else -> MaterialTheme.colorScheme.outline
-            },
-            trackColor = MaterialTheme.colorScheme.outlineVariant
-        )
-
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = if (discipline.deadline.isBlank()) {
-                    "Срок не ограничен"
-                } else {
-                    "Срок: ${discipline.deadline}"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = if (expired) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
+            TagBadge(
+                icon = Icons.Outlined.Timer,
+                text = "${discipline.timeLimitMinutes} мин"
+            )
+            Spacer(Modifier.size(8.dp))
+            TagBadge(
+                icon = Icons.Outlined.HelpOutline,
+                text = "${discipline.questionsCount} вопр."
             )
             Spacer(Modifier.weight(1f))
-            Text(
-                text = when {
-                    bestScore == null -> "${discipline.questionsCount} вопр. • ${discipline.timeLimitMinutes} мин"
-                    else -> "Результат: $bestScore%"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = if (bestScore != null) {
-                    gradeColor(Grading.gradeFor(bestScore))
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                fontWeight = if (bestScore != null) FontWeight.SemiBold else FontWeight.Normal
-            )
+            if (discipline.deadline.isNotBlank()) {
+                Text(
+                    text = "до ${discipline.deadline}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (expired) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
         }
     }
 }

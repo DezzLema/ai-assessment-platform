@@ -2,29 +2,45 @@ package ru.ritg.assessmentritg.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Ink = Color(0xFF1B1E24)
-val InkSoft = Color(0xFF3B4049)
-val Gold = Color(0xFFB08A34)
-val GoldDeep = Color(0xFF8A6820)
-val GoldPale = Color(0xFFF1E6CC)
-val Paper = Color(0xFFF6F3EC)
-val CardWhite = Color(0xFFFFFFFF)
-val CardMuted = Color(0xFFEFEADF)
-val Hairline = Color(0xFFDBD4C5)
-val HairlineSoft = Color(0xFFE9E4D8)
-val Muted = Color(0xFF6B675E)
-val Success = Color(0xFF2E6B50)
-val Warning = Color(0xFF9C5E14)
-val Danger = Color(0xFF9C2B2B)
+// Фирменная палитра РИТГ из iOS-версии (ritg.ru): небесно-голубой + графитовая шапка.
+val RitgBlue = Color(0xFF1495E0)
+val RitgBlueDeep = Color(0xFF0B6FA8)
+val RitgNavy = Color(0xFF182936)
+val RitgIce = Color(0xFFE6F4FC)
+val RitgIceSoft = Color(0xFFF3FAFE)
 
-val NightBg = Color(0xFF0E1013)
-val NightSurface = Color(0xFF171A1F)
-val NightSurfaceAlt = Color(0xFF20242B)
-val NightText = Color(0xFFE8E4D9)
-val NightMuted = Color(0xFF9E998D)
-val NightGold = Color(0xFFD7BC7C)
-val NightGoldDeep = Color(0xFF3A2F16)
-val NightHairline = Color(0xFF343A43)
-val NightSuccess = Color(0xFF7CC49B)
-val NightWarning = Color(0xFFE3A45F)
-val NightDanger = Color(0xFFEF9A9A)
+// Светлая тема: группированный фон iOS и белые карточки.
+val GroupedBackground = Color(0xFFF2F2F7)
+val CardWhite = Color(0xFFFFFFFF)
+val Ink = Color(0xFF1C1C1E)
+val InkSoft = Color(0xFF3A3A3C)
+val Muted = Color(0xFF6C6C70)
+val SurfaceMuted = Color(0xFFF2F2F7)
+val Hairline = Color(0xFFE5E5EA)
+val HairlineSoft = Color(0xFFF0F0F5)
+
+// Системные статусы iOS.
+val Success = Color(0xFF34C759)
+val Warning = Color(0xFFFF9500)
+val Danger = Color(0xFFFF3B30)
+
+// Тёмная тема.
+val NightBg = Color(0xFF000000)
+val NightSurface = Color(0xFF1C1C1E)
+val NightSurfaceAlt = Color(0xFF2C2C2E)
+val NightText = Color(0xFFFFFFFF)
+val NightMuted = Color(0xFF8E8E93)
+val NightIce = Color(0xFF0E2F42)
+val NightAccent = Color(0xFF4FC3F7)
+val NightHairline = Color(0xFF38383A)
+val NightHairlineSoft = Color(0xFF2C2C2E)
+val NightSuccess = Color(0xFF30D158)
+val NightWarning = Color(0xFFFF9F0A)
+val NightDanger = Color(0xFFFF453A)
+
+// Совместимость с прежними именами, которые ещё встречаются в разметке.
+val Gold = RitgBlue
+val GoldDeep = RitgBlueDeep
+val GoldPale = RitgIce
+val Paper = GroupedBackground
+val CardMuted = SurfaceMuted

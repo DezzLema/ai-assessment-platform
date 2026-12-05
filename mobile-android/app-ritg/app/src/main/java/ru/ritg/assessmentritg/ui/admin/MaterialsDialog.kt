@@ -52,8 +52,14 @@ fun MaterialsDialog(
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(10.dp),
-        title = { Text("Материалы аттестации", fontWeight = FontWeight.SemiBold) },
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Text(
+                "Материалы аттестации",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column {
                 Text(
@@ -96,7 +102,7 @@ fun MaterialsDialog(
 
                     else -> LazyColumn(
                         modifier = Modifier.heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(state.materials, key = { it.id }) { material ->
                             MaterialRow(
@@ -149,12 +155,12 @@ fun MaterialsDialog(
                 onClick = { picker.launch(MATERIAL_MIME_TYPES) },
                 enabled = !state.isUploading
             ) {
-                Text("Добавить файл")
+                Text("Добавить файл", color = MaterialTheme.colorScheme.primary)
             }
         },
         dismissButton = {
             TextButton(onClick = onClose) {
-                Text("Закрыть")
+                Text("Закрыть", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )
