@@ -93,7 +93,7 @@ fun RegisterScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        BrandFieldLabel("Отдел / специализация")
+        BrandFieldLabel("Отдел / Специализация")
         ExposedDropdownMenuBox(
             expanded = directionExpanded,
             onExpandedChange = { directionExpanded = it },
@@ -213,7 +213,7 @@ fun RegisterScreen(
         Spacer(Modifier.height(24.dp))
 
         BrandPrimaryButton(
-            text = "Создать учётную запись",
+            text = "Зарегистрироваться",
             onClick = { onRegisterClick(fullName, direction, email, password) }
         )
 
