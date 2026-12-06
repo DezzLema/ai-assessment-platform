@@ -1,0 +1,219 @@
+package ru.ritg.assessmentvt.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+
+/** Попытки, их вопросы, ответы и журнал действий (раздел 4.4). */
+@Dao
+interface AttemptDao {
+
+    // --- Попытки ---
+
+    @Insert
+    suspend fun insertAttempt(attempt: AttemptEntity)
+
+    @Update
+    suspend fun updateAttempt(attempt: AttemptEntity)
+
+    @Query("SELECT * FROM attempts WHERE id = :id LIMIT 1")
+    suspend fun attemptById(id: String): AttemptEntity?
+
+    @Query(
+        """
+        SELECT * FROM attempts
+        WHERE assessmentId = :assessmentId AND userId = :userId
+        ORDER BY attemptNumber DESC
+        LIMIT 1
+        """
+    )
+    suspend fun latestAttempt(assessmentId: String, userId: String): AttemptEntity?
+
+    @Query(
+        """
+        SELECT * FROM attempts
+        WHERE assessmentId = :assessmentId AND userId = :userId
+        ORDER BY attemptNumber DESC
+        """
+    )
+    suspend fun attemptsFor(assessmentId: String, userId: String): List<AttemptEntity>
+
+    @Query("SELECT COALESCE(MAX(attemptNumber), 0) FROM attempts WHERE assessmentId = :assessmentId AND userId = :userId")
+    suspend fun maxAttemptNumber(assessmentId: String, userId: String): Int
+
+    @Query("SELECT COUNT(*) FROM attempts WHERE assessmentId = :assessmentId AND userId = :userId")
+    suspend fun countAttempts(assessmentId: String, userId: String): Int
+
+    @Query(
+        """
+        SELECT * FROM attempts
+        WHERE userId = :userId AND status = 'in_progress'
+        ORDER BY startedAt DESC
+        LIMIT 1
+        """
+    )
+    suspend fun inProgressAttempt(userId: String): AttemptEntity?
+
+    @Query("SELECT * FROM attempts WHERE userId = :userId ORDER BY startedAt DESC")
+    suspend fun attemptsForUser(userId: String): List<AttemptEntity>
+
+    // --- Зафиксированные вопросы попытки ---
+
+    @Insert
+    suspend fun insertAttemptQuestions(questions: List<AttemptQuestionEntity>)
+
+    @Query("SELECT * FROM attempt_questions WHERE attemptId = :attemptId ORDER BY position")
+    suspend fun attemptQuestions(attemptId: String): List<AttemptQuestionEntity>
+
+    @Query("SELECT * FROM attempt_questions WHERE id = :id LIMIT 1")
+    suspend fun attemptQuestionById(id: String): AttemptQuestionEntity?
+
+    @Query(
+        """
+        UPDATE attempt_questions
+        SET firstViewedAt = COALESCE(firstViewedAt, :at),
+            lastViewedAt = :at,
+            visitCount = visitCount + 1,
+            updatedAt = :at
+        WHERE id = :id
+        """
+    )
+    suspend fun markQuestionViewed(id: String, at: Long)
+
+    @Query("SELECT COUNT(*) FROM attempt_questions WHERE attemptId = :attemptId")
+    suspend fun countAttemptQuestions(attemptId: String): Int
+
+    // --- Ответы ---
+
+    @Insert
+    suspend fun insertAnswers(answers: List<AttemptAnswerEntity>)
+
+    @Query("SELECT * FROM attempt_answers WHERE attemptId = :attemptId")
+    suspend fun answers(attemptId: String): List<AttemptAnswerEntity>
+
+    @Query("SELECT * FROM attempt_answers WHERE attemptQuestionId = :attemptQuestionId LIMIT 1")
+    suspend fun answerForQuestion(attemptQuestionId: String): AttemptAnswerEntity?
+
+    @Query(
+        """
+        UPDATE attempt_answers
+        SET answerText = :text,
+            status = :status,
+            answeredAt = :at,
+            revision = revision + 1,
+            updatedAt = :at
+        WHERE id = :id
+        """
+    )
+    suspend fun saveAnswer(id: String, text: String?, status: AnswerStatus, at: Long)
+
+    @Query("UPDATE attempt_answers SET status = :status, updatedAt = :at WHERE id = :id")
+    suspend fun setAnswerStatus(id: String, status: AnswerStatus, at: Long)
+
+    @Query(
+        """
+        UPDATE attempt_answers SET status = 'submitted', updatedAt = :at
+        WHERE attemptId = :attemptId AND status = 'draft'
+        """
+    )
+    suspend fun submitDrafts(attemptId: String, at: Long)
+
+    @Query("SELECT COUNT(*) FROM attempt_answers WHERE attemptId = :attemptId AND status IN ('submitted', 'skipped')")
+    suspend fun countAnsweredOrSkipped(attemptId: String): Int
+
+    // --- Журнал действий ---
+
+    @Insert
+    suspend fun insertEvent(event: AttemptEventEntity)
+
+    @Query("SELECT * FROM attempt_events WHERE attemptId = :attemptId ORDER BY createdAt")
+    suspend fun events(attemptId: String): List<AttemptEventEntity>
+
+    // --- Статистика профиля ---
+
+    @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId AND status != 'in_progress'")
+    suspend fun countFinishedAttempts(userId: String): Int
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM (
+            SELECT DISTINCT assessmentId FROM attempts
+            WHERE userId = :userId AND percent IS NOT NULL AND percent >= :passScore
+        )
+        """
+    )
+    suspend fun countPassedAssessments(userId: String, passScore: Int): Int
+
+    @Query("SELECT AVG(percent) FROM attempts WHERE userId = :userId AND percent IS NOT NULL")
+    suspend fun averagePercent(userId: String): Double?
+
+    @Query("SELECT MAX(percent) FROM attempts WHERE userId = :userId AND assessmentId = :assessmentId AND percent IS NOT NULL")
+    suspend fun bestPercent(userId: String, assessmentId: String): Double?
+
+    /** Проставляет шкалу по умолчанию попыткам, перенесённым без ссылки на шкалу. */
+    @Query("UPDATE attempts SET gradeScaleId = :scaleId, updatedAt = :now WHERE gradeScaleId IS NULL")
+    suspend fun backfillGradeScale(scaleId: String, now: Long)
+
+    // --- Результаты для администратора ---
+
+    @Query(
+        """
+        SELECT a.id AS id,
+               a.userId AS userId,
+               a.assessmentId AS disciplineId,
+               COALESCE(CAST(ROUND(a.percent) AS INTEGER), 0) AS score,
+               (SELECT COUNT(*) FROM attempt_questions q WHERE q.attemptId = a.id) AS questionsTotal,
+               (
+                   SELECT COUNT(*) FROM attempt_answers an
+                   WHERE an.attemptId = a.id
+                     AND an.answerText IS NOT NULL
+                     AND TRIM(an.answerText) <> ''
+               ) AS questionsAnswered,
+               a.startedAt AS startedAt,
+               COALESCE(a.finishedAt, a.submittedAt, a.startedAt) AS finishedAt,
+               u.fullName AS userName,
+               u.email AS userEmail,
+               d.title AS userDirection,
+               s.title AS subjectTitle
+        FROM attempts a
+        LEFT JOIN users u ON u.id = a.userId
+        LEFT JOIN directions d ON d.id = u.directionId
+        LEFT JOIN assessments asm ON asm.id = a.assessmentId
+        LEFT JOIN subjects s ON s.id = asm.subjectId
+        WHERE a.status IN ('submitted', 'graded', 'expired')
+        ORDER BY finishedAt DESC
+        """
+    )
+    suspend fun attemptResults(): List<AttemptResult>
+
+    @Query(
+        """
+        SELECT a.id AS id,
+               a.userId AS userId,
+               a.assessmentId AS disciplineId,
+               COALESCE(CAST(ROUND(a.percent) AS INTEGER), 0) AS score,
+               (SELECT COUNT(*) FROM attempt_questions q WHERE q.attemptId = a.id) AS questionsTotal,
+               (
+                   SELECT COUNT(*) FROM attempt_answers an
+                   WHERE an.attemptId = a.id
+                     AND an.answerText IS NOT NULL
+                     AND TRIM(an.answerText) <> ''
+               ) AS questionsAnswered,
+               a.startedAt AS startedAt,
+               COALESCE(a.finishedAt, a.submittedAt, a.startedAt) AS finishedAt,
+               u.fullName AS userName,
+               u.email AS userEmail,
+               d.title AS userDirection,
+               s.title AS subjectTitle
+        FROM attempts a
+        LEFT JOIN users u ON u.id = a.userId
+        LEFT JOIN directions d ON d.id = u.directionId
+        LEFT JOIN assessments asm ON asm.id = a.assessmentId
+        LEFT JOIN subjects s ON s.id = asm.subjectId
+        WHERE a.id = :attemptId
+        LIMIT 1
+        """
+    )
+    suspend fun attemptResult(attemptId: String): AttemptResult?
+}

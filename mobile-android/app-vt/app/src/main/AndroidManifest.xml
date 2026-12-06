@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Разрешение на доступ к интернету (для работы с API и загрузки материалов) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Разрешение на запись аудио (для распознавания речи и голосового ввода) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Опционально: для работы с внешним хранилищем, если будешь сохранять PDF/DOCX -->
+    <!-- <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" /> -->
+
+    <application
+        android:name=".AssessmentApplication"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AssessmentAppVt"
+        android:usesCleartextTraffic="true"
+        tools:targetApi="31">
+
+        <!--
+        ВАЖНО: атрибут android:name=".AssessmentApplication" обязателен для Hilt!
+        Атрибут android:usesCleartextTraffic="true" нужен для разработки (HTTP вместо HTTPS),
+        но перед релизом в GP/RuStore его нужно будет убрать (или поставить false).
+        -->
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.AssessmentAppVt">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Открытие прикреплённых материалов из приватного хранилища приложения -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+
+</manifest>

@@ -1,0 +1,22 @@
+# Android Studio / IntelliJ
+*.iml
+.idea/
+.gradle/
+local.properties
+.DS_Store
+
+# Сгенерированные файлы сборки (работает на любой глубине)
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Ключи подписи
+*.jks
+*.keystore
+
+# Прочее
+local.properties
+
+# Артефакты ручного тестирования
+artifacts/

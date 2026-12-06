@@ -1,0 +1,198 @@
+package ru.ritg.assessmentvt.ui.viewmodels
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.local.DirectionDao
+import ru.ritg.assessmentvt.data.local.DirectionEntity
+import ru.ritg.assessmentvt.data.local.SessionManager
+import ru.ritg.assessmentvt.data.local.SubjectDao
+import ru.ritg.assessmentvt.data.local.UserEntity
+import ru.ritg.assessmentvt.data.model.Discipline
+import ru.ritg.assessmentvt.data.repository.AuthRepository
+import ru.ritg.assessmentvt.data.repository.LoginOutcome
+import ru.ritg.assessmentvt.data.repository.RegisterOutcome
+import ru.ritg.assessmentvt.data.repository.VerifyOutcome
+import ru.ritg.assessmentvt.utils.formatDate
+import javax.inject.Inject
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+@HiltViewModel
+class MainViewModel @Inject constructor(
+    private val authRepository: AuthRepository,
+    private val subjectDao: SubjectDao,
+    private val directionDao: DirectionDao,
+    private val sessionManager: SessionManager
+) : ViewModel() {
+
+    private val _currentUser = MutableStateFlow<UserEntity?>(null)
+    val currentUser: StateFlow<UserEntity?> = _currentUser
+
+    private val _loginState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
+    val loginState: StateFlow<UiState<Unit>> = _loginState
+
+    private val _loginNeedsVerification = MutableStateFlow(false)
+    val loginNeedsVerification: StateFlow<Boolean> = _loginNeedsVerification
+
+    private val _registerState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
+    val registerState: StateFlow<UiState<Unit>> = _registerState
+
+    private val _verificationState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
+    val verificationState: StateFlow<UiState<Unit>> = _verificationState
+
+    private val _directionsState = MutableStateFlow<UiState<List<DirectionEntity>>>(UiState.Loading)
+    val directionsState: StateFlow<UiState<List<DirectionEntity>>> = _directionsState
+
+    private val _disciplinesState = MutableStateFlow<UiState<List<Discipline>>>(UiState.Loading)
+    val disciplinesState: StateFlow<UiState<List<Discipline>>> = _disciplinesState
+
+    /** Почта, для которой сейчас подтверждается код. */
+    private val _pendingEmail = MutableStateFlow("")
+    val pendingEmail: StateFlow<String> = _pendingEmail.asStateFlow()
+
+    /**
+     * Демонстрационный код: почтовый сервер не подключён, поэтому код показывается
+     * в интерфейсе. В рабочем контуре его присылает письмо, а это поле остаётся пустым.
+     */
+    private val _demoCode = MutableStateFlow<String?>(null)
+    val demoCode: StateFlow<String?> = _demoCode.asStateFlow()
+
+    fun login(email: String, pass: String) {
+        viewModelScope.launch {
+            _loginState.value = UiState.Loading
+            _loginNeedsVerification.value = false
+            when (val outcome = authRepository.login(email, pass)) {
+                is LoginOutcome.Success -> {
+                    _currentUser.value = outcome.user
+                    _loginState.value = UiState.Success(Unit)
+                }
+
+                is LoginOutcome.Failure -> {
+                    if (outcome.needsEmailVerification) {
+                        _loginNeedsVerification.value = true
+                        _pendingEmail.value = email.trim().lowercase()
+                        _demoCode.value = outcome.demoCode
+                    }
+                    _loginState.value = UiState.Error(outcome.message)
+                }
+            }
+        }
+    }
+
+    fun register(
+        fullName: String,
+        directionId: String?,
+        email: String,
+        pass: String,
+        consentToPersonalData: Boolean
+    ) {
+        viewModelScope.launch {
+            _registerState.value = UiState.Loading
+            when (val outcome = authRepository.register(fullName, directionId, email, pass, consentToPersonalData)) {
+                is RegisterOutcome.CodeSent -> {
+                    _pendingEmail.value = outcome.email
+                    _demoCode.value = outcome.demoCode
+                    _registerState.value = UiState.Success(Unit)
+                }
+
+                is RegisterOutcome.Failure -> _registerState.value = UiState.Error(outcome.message)
+            }
+        }
+    }
+
+    fun resendCode() {
+        val email = _pendingEmail.value
+        if (email.isBlank()) return
+        viewModelScope.launch {
+            _verificationState.value = UiState.Loading
+            when (val outcome = authRepository.resendCode(email)) {
+                is RegisterOutcome.CodeSent -> {
+                    _demoCode.value = outcome.demoCode
+                    _verificationState.value = UiState.Success(Unit)
+                }
+
+                is RegisterOutcome.Failure -> _verificationState.value = UiState.Error(outcome.message)
+            }
+        }
+    }
+
+    fun verifyEmail(code: String) {
+        viewModelScope.launch {
+            _verificationState.value = UiState.Loading
+            when (val outcome = authRepository.verifyEmail(_pendingEmail.value, code)) {
+                VerifyOutcome.Success -> {
+                    _demoCode.value = null
+                    _verificationState.value = UiState.Success(Unit)
+                }
+
+                is VerifyOutcome.Failure -> _verificationState.value = UiState.Error(outcome.message)
+            }
+        }
+    }
+
+    fun clearVerificationState() {
+        _verificationState.value = UiState.Loading
+    }
+
+    fun loadDirections() {
+        viewModelScope.launch {
+            _directionsState.value = try {
+                UiState.Success(directionDao.listActive())
+            } catch (e: Exception) {
+                UiState.Error(e.message ?: "Не удалось загрузить направления")
+            }
+        }
+    }
+
+    suspend fun restoreSession(): UserEntity? {
+        val user = authRepository.currentUser()
+        _currentUser.value = user
+        if (user == null) {
+            sessionManager.clearSession()
+        }
+        return user
+    }
+
+    suspend fun logout() {
+        authRepository.logout()
+        _currentUser.value = null
+    }
+
+    fun loadDisciplines() {
+        viewModelScope.launch {
+            _disciplinesState.value = UiState.Loading
+            try {
+                val userId = sessionManager.userId.first()
+                val cards = subjectDao.assessmentCards(userId)
+                _disciplinesState.value = UiState.Success(
+                    cards.map { card ->
+                        Discipline(
+                            id = card.assessmentId,
+                            title = card.title,
+                            description = card.description.orEmpty(),
+                            deadline = card.availableUntil?.let(::formatDate).orEmpty(),
+                            timeLimitMinutes = card.durationMinutes,
+                            questionsCount = card.questionsCount,
+                            bestScore = card.bestPercent,
+                            status = card.status.wire,
+                            materials = emptyList(),
+                            availableUntil = card.availableUntil
+                        )
+                    }
+                )
+            } catch (e: Exception) {
+                _disciplinesState.value = UiState.Error(e.message ?: "Ошибка загрузки")
+            }
+        }
+    }
+}
