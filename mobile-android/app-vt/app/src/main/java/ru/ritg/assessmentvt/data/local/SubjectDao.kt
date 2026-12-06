@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 
 /**
  * Предметы, тесты, банк вопросов и ключевые пункты.
@@ -20,6 +21,9 @@ interface SubjectDao {
 
     @Insert
     suspend fun insertSubject(subject: SubjectEntity)
+
+    @Upsert
+    suspend fun upsertSubject(subject: SubjectEntity)
 
     @Update
     suspend fun updateSubject(subject: SubjectEntity)
@@ -46,6 +50,9 @@ interface SubjectDao {
 
     @Insert
     suspend fun insertAssessment(assessment: AssessmentEntity)
+
+    @Upsert
+    suspend fun upsertAssessment(assessment: AssessmentEntity)
 
     @Update
     suspend fun updateAssessment(assessment: AssessmentEntity)
@@ -180,6 +187,9 @@ interface SubjectDao {
 
     @Insert
     suspend fun insertQuestion(question: QuestionEntity)
+
+    @Upsert
+    suspend fun upsertQuestion(question: QuestionEntity)
 
     @Update
     suspend fun updateQuestion(question: QuestionEntity)

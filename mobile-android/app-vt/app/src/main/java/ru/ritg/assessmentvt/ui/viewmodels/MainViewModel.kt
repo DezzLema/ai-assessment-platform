@@ -16,6 +16,7 @@ import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.data.model.Discipline
 import ru.ritg.assessmentvt.data.repository.AuthRepository
 import ru.ritg.assessmentvt.data.repository.LoginOutcome
+import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.RegisterOutcome
 import ru.ritg.assessmentvt.data.repository.VerifyOutcome
 import ru.ritg.assessmentvt.utils.formatDate
@@ -32,7 +33,8 @@ class MainViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val subjectDao: SubjectDao,
     private val directionDao: DirectionDao,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _currentUser = MutableStateFlow<UserEntity?>(null)
@@ -161,6 +163,14 @@ class MainViewModel @Inject constructor(
             sessionManager.clearSession()
         }
         return user
+    }
+
+    /** Тихо подтягивает серверные изменения и досылает попытки. */
+    fun syncFromServer() {
+        viewModelScope.launch {
+            mobileSync.refresh()
+            loadDisciplines()
+        }
     }
 
     suspend fun logout() {

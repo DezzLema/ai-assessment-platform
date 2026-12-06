@@ -4,12 +4,16 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 
 @Dao
 interface UserDao {
 
     @Insert
     suspend fun insert(user: UserEntity)
+
+    @Upsert
+    suspend fun upsert(user: UserEntity)
 
     @Update
     suspend fun update(user: UserEntity)

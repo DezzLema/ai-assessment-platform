@@ -9,14 +9,20 @@ class AttemptMessage extends Model
 {
     protected $fillable = [
         'assessment_attempt_id',
+        'external_id',
+        'sequence',
         'role',
+        'message_type',
+        'question_external_id',
         'content',
+        'content_format',
         'metadata',
     ];
 
     protected function casts(): array
     {
         return [
+            'sequence' => 'integer',
             'metadata' => 'array',
         ];
     }

@@ -13,6 +13,9 @@ import ru.ritg.assessmentvt.data.ai.AiModelRegistry
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
 import ru.ritg.assessmentvt.data.ai.ollama.OllamaClient
 import ru.ritg.assessmentvt.data.ai.ollama.OllamaSettings
+import ru.ritg.assessmentvt.data.local.AiPurpose
+import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
+import ru.ritg.assessmentvt.data.repository.RemoteResult
 import javax.inject.Inject
 
 data class AiSettingsUiState(
@@ -31,6 +34,7 @@ data class AiSettingsUiState(
 class AiSettingsViewModel @Inject constructor(
     private val repository: AiSettingsRepository,
     private val ollamaClient: OllamaClient,
+    private val mobileSync: MobileSyncRepository,
     registry: AiModelRegistry
 ) : ViewModel() {
 
@@ -68,11 +72,31 @@ class AiSettingsViewModel @Inject constructor(
     }
 
     fun setGenerationModel(modelId: String) {
-        viewModelScope.launch { repository.setGenerationModel(modelId) }
+        viewModelScope.launch {
+            when (val remote = mobileSync.setAiModel(AiPurpose.GENERATION, modelId)) {
+                is RemoteResult.Failure -> {
+                    _state.update { it.copy(connectionStatus = remote.message) }
+                    return@launch
+                }
+
+                else -> Unit
+            }
+            repository.setGenerationModel(modelId)
+        }
     }
 
     fun setEvaluationModel(modelId: String) {
-        viewModelScope.launch { repository.setEvaluationModel(modelId) }
+        viewModelScope.launch {
+            when (val remote = mobileSync.setAiModel(AiPurpose.EVALUATION, modelId)) {
+                is RemoteResult.Failure -> {
+                    _state.update { it.copy(connectionStatus = remote.message) }
+                    return@launch
+                }
+
+                else -> Unit
+            }
+            repository.setEvaluationModel(modelId)
+        }
     }
 
     fun setOllamaBaseUrl(url: String) {

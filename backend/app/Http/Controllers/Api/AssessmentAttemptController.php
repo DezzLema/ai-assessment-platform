@@ -20,8 +20,19 @@ class AssessmentAttemptController extends Controller
     {
         $subjects = Subject::query()
             ->where('is_active', true)
+            ->whereNull('deleted_at')
             ->orderBy('name')
-            ->get(['id', 'name', 'description', 'max_attempts']);
+            ->get([
+                'id',
+                'external_id',
+                'assessment_external_id',
+                'name',
+                'description',
+                'max_attempts',
+                'available_until',
+                'duration_minutes',
+                'questions_count',
+            ]);
 
         return response()->json(['data' => $subjects]);
     }
@@ -43,11 +54,20 @@ class AssessmentAttemptController extends Controller
             ->orderByDesc('started_at')
             ->get([
                 'id',
+                'external_id',
                 'user_id',
                 'subject_id',
                 'status',
+                'attempt_number',
                 'started_at',
                 'completed_at',
+                'finished_at',
+                'earned_points',
+                'max_points',
+                'percent',
+                'grade_code',
+                'needs_review',
+                'source',
                 'result',
             ]);
 

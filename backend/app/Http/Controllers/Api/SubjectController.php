@@ -23,6 +23,10 @@ class SubjectController extends Controller
 
         return response()->json([
             'data' => Subject::query()
+                ->whereNull('deleted_at')
+                ->withCount([
+                    'questions as questions_total' => fn ($query) => $query->whereNull('deleted_at'),
+                ])
                 ->orderBy('name')
                 ->get(),
         ]);
@@ -37,7 +41,21 @@ class SubjectController extends Controller
             'description' => ['nullable', 'string', 'max:10000'],
             'is_active' => ['sometimes', 'boolean'],
             'max_attempts' => ['nullable', 'integer', 'min:1'],
+            'code' => ['nullable', 'string', 'max:50'],
+            'status' => ['sometimes', 'in:draft,published,archived'],
+            'available_from' => ['nullable', 'date'],
+            'available_until' => ['nullable', 'date'],
+            'duration_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
+            'questions_count' => ['sometimes', 'integer', 'min:1', 'max:500'],
+            'timezone' => ['sometimes', 'string', 'max:64'],
+            'passing_score' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'shuffle_questions' => ['sometimes', 'boolean'],
+            'show_results_immediately' => ['sometimes', 'boolean'],
         ]);
+
+        $validated['published_at'] = ($validated['status'] ?? 'published') === 'published'
+            ? now()
+            : null;
 
         $subject = Subject::create($validated);
 
@@ -53,12 +71,28 @@ class SubjectController extends Controller
             'description' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'is_active' => ['sometimes', 'boolean'],
             'max_attempts' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'code' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'status' => ['sometimes', 'in:draft,published,archived'],
+            'available_from' => ['sometimes', 'nullable', 'date'],
+            'available_until' => ['sometimes', 'nullable', 'date'],
+            'duration_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
+            'questions_count' => ['sometimes', 'integer', 'min:1', 'max:500'],
+            'timezone' => ['sometimes', 'string', 'max:64'],
+            'passing_score' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'shuffle_questions' => ['sometimes', 'boolean'],
+            'show_results_immediately' => ['sometimes', 'boolean'],
         ]);
 
         if ($validated === []) {
             throw ValidationException::withMessages([
                 'subject' => ['Укажите хотя бы одно поле для изменения.'],
             ]);
+        }
+
+        if (array_key_exists('status', $validated)) {
+            $validated['published_at'] = $validated['status'] === 'published'
+                ? ($subject->published_at ?? now())
+                : null;
         }
 
         $subject->update($validated);

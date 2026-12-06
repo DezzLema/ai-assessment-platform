@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 
 /** Модели, выбранные модели и промпты — раздел 4.3. Журнал вызовов — ai_runs. */
 @Dao
@@ -14,6 +15,9 @@ interface AiDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertModel(model: AiModelEntity)
+
+    @Upsert
+    suspend fun upsertModel(model: AiModelEntity)
 
     @Query("SELECT * FROM ai_models WHERE code = :code LIMIT 1")
     suspend fun modelByCode(code: String): AiModelEntity?
@@ -31,6 +35,9 @@ interface AiDao {
 
     @Insert
     suspend fun insertSetting(setting: AiModelSettingEntity)
+
+    @Upsert
+    suspend fun upsertSetting(setting: AiModelSettingEntity)
 
     @Update
     suspend fun updateSetting(setting: AiModelSettingEntity)
@@ -71,6 +78,12 @@ interface AiDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertVersion(version: PromptVersionEntity)
+
+    @Upsert
+    suspend fun upsertVersion(version: PromptVersionEntity)
+
+    @Query("UPDATE prompt_versions SET isActive = 0 WHERE promptTemplateId = :templateId AND isActive = 1")
+    suspend fun deactivateVersions(templateId: String)
 
     @Query("SELECT * FROM prompt_templates WHERE code = :code LIMIT 1")
     suspend fun templateByCode(code: String): PromptTemplateEntity?

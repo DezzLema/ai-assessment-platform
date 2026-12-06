@@ -54,6 +54,9 @@ class MainActivity : ComponentActivity() {
                             user.role.wire == "admin" || user.role.wire == "teacher" -> "admin_panel"
                             else -> "main"
                         }
+                        if (user != null) {
+                            mainViewModel.syncFromServer()
+                        }
                     }
 
                     if (startDestination == null) return@Surface

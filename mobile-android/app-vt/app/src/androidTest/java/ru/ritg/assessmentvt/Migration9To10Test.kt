@@ -24,6 +24,7 @@ import ru.ritg.assessmentvt.data.local.PointStatus
 import ru.ritg.assessmentvt.data.local.UserRole
 import ru.ritg.assessmentvt.data.local.migration.SchemaV10
 import ru.ritg.assessmentvt.data.local.migration.MIGRATION_9_10
+import ru.ritg.assessmentvt.data.local.migration.MIGRATION_10_11
 import java.util.Calendar
 
 /**
@@ -44,7 +45,7 @@ class Migration9To10Test {
         context.deleteDatabase(DB_NAME)
         createLegacyDatabase()
         db = Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
-            .addMigrations(MIGRATION_9_10(context))
+            .addMigrations(MIGRATION_9_10(context), MIGRATION_10_11)
             .allowMainThreadQueries()
             .build()
     }

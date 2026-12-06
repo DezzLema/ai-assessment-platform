@@ -3,7 +3,9 @@ export default defineNuxtConfig({
 
   runtimeConfig: {
     public: {
-      apiBase: 'http://localhost:8000',
+      // Переопределяется через NUXT_PUBLIC_API_BASE при развёртывании.
+      // Значение по умолчанию — только для локальной разработки.
+      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:8000',
     },
   },
 })

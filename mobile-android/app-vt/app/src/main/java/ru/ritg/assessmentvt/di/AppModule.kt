@@ -25,9 +25,14 @@ import ru.ritg.assessmentvt.data.bootstrap.DatabaseBootstrap
 import ru.ritg.assessmentvt.data.bootstrap.DatabaseSeeder
 import ru.ritg.assessmentvt.data.local.*
 import ru.ritg.assessmentvt.data.local.migration.MIGRATION_9_10
+import ru.ritg.assessmentvt.data.local.migration.MIGRATION_10_11
+import ru.ritg.assessmentvt.data.remote.MobileApi
+import ru.ritg.assessmentvt.data.remote.MobileApiFactory
+import ru.ritg.assessmentvt.data.remote.TokenStore
 import ru.ritg.assessmentvt.data.repository.AuditRepository
 import ru.ritg.assessmentvt.data.repository.AuthRepository
 import ru.ritg.assessmentvt.data.repository.ExamRepository
+import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.MockAiEvaluator
 import ru.ritg.assessmentvt.data.repository.MockQuestionGenerator
 import ru.ritg.assessmentvt.data.repository.MockRepository
@@ -130,7 +135,8 @@ object AppModule {
                 MIGRATION_6_7,
                 MIGRATION_7_8,
                 MIGRATION_8_9,
-                MIGRATION_9_10(context)
+                MIGRATION_9_10(context),
+                MIGRATION_10_11
             )
             // Защита от «кирпича» на устройствах с очень старой версией БД:
             // вместо падения приложение пересоздаст локальный кэш.
@@ -190,6 +196,16 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideTokenStore(@ApplicationContext context: Context): TokenStore =
+        TokenStore(context)
+
+    @Provides
+    @Singleton
+    fun provideMobileApi(tokenStore: TokenStore): MobileApi =
+        MobileApiFactory(tokenStore).create()
+
+    @Provides
+    @Singleton
     fun providePasswordHasher(): PasswordHasher = PasswordHasher()
 
     @Provides
@@ -205,6 +221,38 @@ object AppModule {
     @Singleton
     fun provideAuditRepository(auditDao: AuditDao): AuditRepository = AuditRepository(auditDao)
 
+    @Provides
+    @Singleton
+    fun provideMobileSyncRepository(
+        mobileApi: MobileApi,
+        tokenStore: TokenStore,
+        sessionManager: SessionManager,
+        userDao: UserDao,
+        directionDao: DirectionDao,
+        subjectDao: SubjectDao,
+        materialDao: MaterialDao,
+        attemptDao: AttemptDao,
+        dialogDao: DialogDao,
+        evaluationDao: EvaluationDao,
+        aiDao: AiDao,
+        gradeScaleDao: GradeScaleDao,
+        materialStorage: MaterialStorage
+    ): MobileSyncRepository = MobileSyncRepository(
+        api = mobileApi,
+        tokenStore = tokenStore,
+        sessionManager = sessionManager,
+        userDao = userDao,
+        directionDao = directionDao,
+        subjectDao = subjectDao,
+        materialDao = materialDao,
+        attemptDao = attemptDao,
+        dialogDao = dialogDao,
+        evaluationDao = evaluationDao,
+        aiDao = aiDao,
+        gradeScaleDao = gradeScaleDao,
+        materialStorage = materialStorage
+    )
+
     // --- Репозитории ---
 
     @Provides
@@ -216,7 +264,8 @@ object AppModule {
         sessionManager: SessionManager,
         passwordHasher: PasswordHasher,
         verificationService: EmailVerificationService,
-        codeSender: VerificationCodeSender
+        codeSender: VerificationCodeSender,
+        mobileSync: MobileSyncRepository
     ): AuthRepository = AuthRepository(
         userDao = userDao,
         accessDao = accessDao,
@@ -224,7 +273,8 @@ object AppModule {
         sessionManager = sessionManager,
         passwordHasher = passwordHasher,
         verificationService = verificationService,
-        codeSender = codeSender
+        codeSender = codeSender,
+        mobileSync = mobileSync
     )
 
     @Provides
@@ -232,8 +282,14 @@ object AppModule {
     fun provideUserAdminRepository(
         userDao: UserDao,
         auditRepository: AuditRepository,
-        passwordHasher: PasswordHasher
-    ): UserAdminRepository = UserAdminRepository(userDao, auditRepository, passwordHasher)
+        passwordHasher: PasswordHasher,
+        mobileSync: MobileSyncRepository
+    ): UserAdminRepository = UserAdminRepository(
+        userDao,
+        auditRepository,
+        passwordHasher,
+        mobileSync
+    )
 
     @Provides
     @Singleton
@@ -246,7 +302,8 @@ object AppModule {
         userDao: UserDao,
         gradeScaleDao: GradeScaleDao,
         aiSettingsRepository: AiSettingsRepository,
-        aiModelRegistry: AiModelRegistry
+        aiModelRegistry: AiModelRegistry,
+        mobileSync: MobileSyncRepository
     ): ExamRepository = ExamRepository(
         subjectDao = subjectDao,
         attemptDao = attemptDao,
@@ -256,7 +313,8 @@ object AppModule {
         userDao = userDao,
         gradeScaleDao = gradeScaleDao,
         aiSettingsRepository = aiSettingsRepository,
-        aiModelRegistry = aiModelRegistry
+        aiModelRegistry = aiModelRegistry,
+        mobileSync = mobileSync
     )
 
     @Provides

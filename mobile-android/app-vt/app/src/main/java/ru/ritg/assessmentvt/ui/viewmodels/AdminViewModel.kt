@@ -45,6 +45,8 @@ import ru.ritg.assessmentvt.data.local.UserRow
 import ru.ritg.assessmentvt.data.local.newId
 import ru.ritg.assessmentvt.data.local.nowMillis
 import ru.ritg.assessmentvt.data.repository.AuditRepository
+import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
+import ru.ritg.assessmentvt.data.repository.RemoteResult
 import ru.ritg.assessmentvt.data.repository.UserAdminRepository
 import ru.ritg.assessmentvt.data.repository.UserChangeResult
 import ru.ritg.assessmentvt.utils.parseDate
@@ -85,7 +87,8 @@ class AdminViewModel @Inject constructor(
     private val aiModelRegistry: AiModelRegistry,
     private val userAdminRepository: UserAdminRepository,
     private val auditRepository: AuditRepository,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _users = MutableStateFlow<List<UserRow>>(emptyList())
@@ -119,6 +122,21 @@ class AdminViewModel @Inject constructor(
 
     fun clearMessage() {
         _message.value = null
+    }
+
+    /** Подтягивает серверные изменения (общие с веб-админкой) и обновляет экран. */
+    fun refreshFromServer() {
+        viewModelScope.launch {
+            if (mobileSync.hasSession()) {
+                when (val remote = mobileSync.refresh()) {
+                    is RemoteResult.Failure -> _message.value = remote.message
+                    else -> Unit
+                }
+            }
+            loadUsers()
+            loadSubjects()
+            loadDirections()
+        }
     }
 
     fun loadUsers() {
@@ -194,7 +212,6 @@ class AdminViewModel @Inject constructor(
                 createdAt = now,
                 updatedAt = now
             )
-            subjectDao.insertSubject(subject)
 
             val scale = gradeScaleDao.defaultScale()
             val assessment = AssessmentEntity(
@@ -212,6 +229,17 @@ class AdminViewModel @Inject constructor(
                 createdAt = now,
                 updatedAt = now
             )
+
+            when (val remote = mobileSync.saveSubject(subject, assessment)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
+
+            subjectDao.insertSubject(subject)
             subjectDao.insertAssessment(assessment)
 
             auditRepository.log(
@@ -257,23 +285,31 @@ class AdminViewModel @Inject constructor(
 
             val now = nowMillis()
             val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
-            subjectDao.updateSubject(
-                subject.copy(
-                    title = cleanTitle,
-                    description = description.trim().ifBlank { null },
-                    updatedAt = now
-                )
+            val updatedSubject = subject.copy(
+                title = cleanTitle,
+                description = description.trim().ifBlank { null },
+                updatedAt = now
             )
-            subjectDao.updateAssessment(
-                assessment.copy(
-                    title = cleanTitle,
-                    description = description.trim().ifBlank { null },
-                    durationMinutes = timeLimit.coerceAtLeast(1),
-                    questionsCount = questionsCount.coerceAtLeast(1),
-                    availableUntil = deadlineEndOfDay(deadline),
-                    updatedAt = now
-                )
+            val updatedAssessment = assessment.copy(
+                title = cleanTitle,
+                description = description.trim().ifBlank { null },
+                durationMinutes = timeLimit.coerceAtLeast(1),
+                questionsCount = questionsCount.coerceAtLeast(1),
+                availableUntil = deadlineEndOfDay(deadline),
+                updatedAt = now
             )
+
+            when (val remote = mobileSync.saveSubject(updatedSubject, updatedAssessment)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
+
+            subjectDao.updateSubject(updatedSubject)
+            subjectDao.updateAssessment(updatedAssessment)
             auditRepository.log(
                 actorId = actorId,
                 action = AuditRepository.ACTION_SUBJECT_UPDATED,
@@ -299,6 +335,15 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             val now = nowMillis()
             val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
+
+            when (val remote = mobileSync.deleteSubject(card.subjectId)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
 
             // Вопросы, уже попавшие в попытки, не удаляем: переводим в архив.
             subjectDao.archiveQuestionsForSubject(card.subjectId, now)
@@ -339,6 +384,16 @@ class AdminViewModel @Inject constructor(
                 text = clean,
                 createdBy = actorId
             )
+
+            when (val remote = mobileSync.saveQuestion(subjectId, question, emptyList())) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
+
             subjectDao.insertQuestion(question)
             auditRepository.log(
                 actorId = actorId,
@@ -355,6 +410,17 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
             val updated = question.copy(version = question.version + 1, updatedAt = nowMillis())
+            val points = subjectDao.questionPoints(question.id)
+
+            when (val remote = mobileSync.saveQuestion(question.subjectId, updated, points)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
+
             subjectDao.updateQuestion(updated)
             auditRepository.log(
                 actorId = actorId,
@@ -372,6 +438,16 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
             val now = nowMillis()
+
+            when (val remote = mobileSync.deleteQuestion(question.subjectId, question.id)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
+
             if (subjectDao.countAttemptUsages(question.id) > 0) {
                 subjectDao.archiveQuestion(question.id, now)
                 _message.value = "Вопрос использовался в попытках — переведён в архив"
@@ -463,18 +539,19 @@ class AdminViewModel @Inject constructor(
                         createdBy = actorId
                     )
                     subjectDao.insertQuestion(question)
-                    if (item.points.isNotEmpty()) {
-                        subjectDao.insertQuestionPoints(
-                            item.points.mapIndexed { index, point ->
-                                QuestionPointEntity(
-                                    questionId = question.id,
-                                    position = index + 1,
-                                    text = point.text,
-                                    quote = point.quote.ifBlank { null }
-                                )
-                            }
+                    val points = item.points.mapIndexed { index, point ->
+                        QuestionPointEntity(
+                            questionId = question.id,
+                            position = index + 1,
+                            text = point.text,
+                            quote = point.quote.ifBlank { null }
                         )
                     }
+                    if (points.isNotEmpty()) {
+                        subjectDao.insertQuestionPoints(points)
+                    }
+                    // Сгенерированные вопросы сразу попадают в общий банк веб-версии.
+                    mobileSync.saveQuestion(subjectId, question, points)
                 }
 
                 aiDao.markRun(
@@ -546,18 +623,29 @@ class AdminViewModel @Inject constructor(
                 val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
                 materialStorage.save(subjectId, actorId, uri).fold(
                     onSuccess = { material ->
-                        materialDao.insert(material)
-                        auditRepository.log(
-                            actorId = actorId,
-                            action = AuditRepository.ACTION_MATERIAL_UPLOADED,
-                            entityType = "material",
-                            entityId = material.id,
-                            after = auditRepository.snapshot(
-                                "name" to material.originalName,
-                                "size" to material.sizeBytes,
-                                "checksum" to material.checksumSha256
-                            )
-                        )
+                        when (val remote = mobileSync.uploadMaterial(material)) {
+                            is RemoteResult.Failure -> {
+                                materialStorage.delete(material)
+                                _materialsState.update {
+                                    it.copy(error = remote.message)
+                                }
+                            }
+
+                            else -> {
+                                materialDao.insert(material)
+                                auditRepository.log(
+                                    actorId = actorId,
+                                    action = AuditRepository.ACTION_MATERIAL_UPLOADED,
+                                    entityType = "material",
+                                    entityId = material.id,
+                                    after = auditRepository.snapshot(
+                                        "name" to material.originalName,
+                                        "size" to material.sizeBytes,
+                                        "checksum" to material.checksumSha256
+                                    )
+                                )
+                            }
+                        }
                     },
                     onFailure = { error ->
                         _materialsState.update {
@@ -582,6 +670,17 @@ class AdminViewModel @Inject constructor(
     fun deleteMaterial(material: MaterialEntity) {
         viewModelScope.launch {
             try {
+                when (val remote = mobileSync.deleteMaterial(material.id)) {
+                    is RemoteResult.Failure -> {
+                        _materialsState.update {
+                            it.copy(error = remote.message)
+                        }
+                        return@launch
+                    }
+
+                    else -> Unit
+                }
+
                 materialStorage.delete(material)
                 materialDao.softDelete(material.id, nowMillis())
                 val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }

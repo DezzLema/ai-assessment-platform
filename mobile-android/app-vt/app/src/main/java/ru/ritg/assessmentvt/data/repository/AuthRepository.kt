@@ -61,13 +61,36 @@ class AuthRepository(
     private val sessionManager: SessionManager,
     private val passwordHasher: PasswordHasher,
     private val verificationService: EmailVerificationService,
-    private val codeSender: VerificationCodeSender
+    private val codeSender: VerificationCodeSender,
+    private val mobileSync: MobileSyncRepository? = null
 ) {
+
+    private data class PendingRegistration(
+        val email: String,
+        val fullName: String,
+        val password: String,
+        val directionId: String?
+    )
+
+    /** Данные между запросом кода и подтверждением: сервер создаёт аккаунт на verify. */
+    private var pendingRegistration: PendingRegistration? = null
 
     suspend fun login(email: String, password: String): LoginOutcome {
         val normalized = email.trim().lowercase()
         if (normalized.isEmpty() || password.isEmpty()) {
             return LoginOutcome.Failure("Введите почту и пароль")
+        }
+
+        // Онлайн-вход через общий сервер: та же учётка, что и в веб-версии.
+        when (val remote = mobileSync?.login(normalized, password)) {
+            is RemoteResult.Success -> return LoginOutcome.Success(remote.value)
+
+            is RemoteResult.Failure -> {
+                if (!remote.network) return LoginOutcome.Failure(remote.message)
+                // Сервер недоступен — пробуем локальный кэш/офлайн-режим.
+            }
+
+            else -> Unit
         }
 
         val user = userDao.findByEmail(normalized)
@@ -143,6 +166,31 @@ class AuthRepository(
         if (!consentToPersonalData) {
             return RegisterOutcome.Failure("Без согласия на обработку персональных данных регистрация невозможна")
         }
+
+        pendingRegistration = PendingRegistration(
+            email = normalized,
+            fullName = name,
+            password = password,
+            directionId = directionId
+        )
+
+        // Регистрация на сервере: аккаунт сразу общий с веб-версией.
+        when (val remote = mobileSync?.requestRegistrationCode(normalized)) {
+            is RemoteResult.Success -> {
+                return RegisterOutcome.CodeSent(
+                    email = normalized,
+                    demoCode = remote.value.debugCode,
+                    expiresAt = nowMillis() + EmailVerificationService.DEFAULT_TTL_MINUTES * 60_000L
+                )
+            }
+
+            is RemoteResult.Failure -> {
+                if (!remote.network) return RegisterOutcome.Failure(remote.message)
+            }
+
+            else -> Unit
+        }
+
         if (userDao.countWithEmail(normalized) > 0) {
             return RegisterOutcome.Failure("Пользователь с такой почтой уже существует")
         }
@@ -192,7 +240,28 @@ class AuthRepository(
     }
 
     suspend fun resendCode(email: String): RegisterOutcome {
-        val user = userDao.findByEmail(email.trim().lowercase())
+        val normalized = email.trim().lowercase()
+
+        if (pendingRegistration?.email == normalized) {
+            when (val remote = mobileSync?.requestRegistrationCode(normalized)) {
+                is RemoteResult.Success -> {
+                    return RegisterOutcome.CodeSent(
+                        email = normalized,
+                        demoCode = remote.value.debugCode,
+                        expiresAt = nowMillis() +
+                            EmailVerificationService.DEFAULT_TTL_MINUTES * 60_000L
+                    )
+                }
+
+                is RemoteResult.Failure -> if (!remote.network) {
+                    return RegisterOutcome.Failure(remote.message)
+                }
+
+                else -> Unit
+            }
+        }
+
+        val user = userDao.findByEmail(normalized)
             ?: return RegisterOutcome.Failure("Пользователь не найден")
         if (user.emailVerifiedAt != null) {
             return RegisterOutcome.Failure("Почта уже подтверждена — можно войти")
@@ -207,6 +276,33 @@ class AuthRepository(
 
     suspend fun verifyEmail(email: String, code: String): VerifyOutcome {
         val normalized = email.trim().lowercase()
+
+        // Сначала пробуем сервер: он выдаёт код и создаёт общий аккаунт.
+        val pending = pendingRegistration?.takeIf { it.email == normalized }
+
+        if (pending != null && mobileSync != null) {
+            when (
+                val remote = mobileSync.verifyRegistration(
+                    fullName = pending.fullName,
+                    email = normalized,
+                    code = code,
+                    password = pending.password,
+                    directionId = pending.directionId
+                )
+            ) {
+                is RemoteResult.Success -> {
+                    pendingRegistration = null
+                    return VerifyOutcome.Success
+                }
+
+                is RemoteResult.Failure -> if (!remote.network) {
+                    return VerifyOutcome.Failure(remote.message)
+                }
+
+                else -> Unit
+            }
+        }
+
         return when (val check = verificationService.consume(normalized, VerificationPurpose.EMAIL_VERIFY, code)) {
             CodeCheck.Ok -> {
                 val user = userDao.findByEmail(normalized)
@@ -232,6 +328,7 @@ class AuthRepository(
     }
 
     suspend fun logout() {
+        mobileSync?.logout()
         sessionManager.clearSession()
     }
 

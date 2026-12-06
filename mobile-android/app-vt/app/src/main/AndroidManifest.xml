@@ -21,13 +21,14 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.AssessmentAppVt"
-        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
         tools:targetApi="31">
 
         <!--
         ВАЖНО: атрибут android:name=".AssessmentApplication" обязателен для Hilt!
-        Атрибут android:usesCleartextTraffic="true" нужен для разработки (HTTP вместо HTTPS),
-        но перед релизом в GP/RuStore его нужно будет убрать (или поставить false).
+        HTTP разрешён только для локальных адресов разработки (см. network_security_config.xml);
+        в релизе весь трафик идёт по HTTPS — требование Google Play/RuStore.
         -->
 
         <activity

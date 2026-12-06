@@ -2,24 +2,190 @@
 
 namespace Database\Seeders;
 
+use App\Models\AiModel;
+use App\Models\AiModelSetting;
+use App\Models\Direction;
+use App\Models\PromptTemplate;
+use App\Models\PromptVersion;
 use App\Models\User;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
     /**
-     * Seed the application's database.
+     * Инициализация экземпляра ВТ (docs/database-schema.md §9).
+     *
+     * Сид идемпотентен: повторный запуск не перезаписывает пароль
+     * и отредактированные промпты.
      */
     public function run(): void
     {
-        // User::factory(10)->create();
+        $this->seedDirections();
+        $this->seedAdmin();
+        $this->seedAiModels();
+        $this->seedPrompts();
+    }
 
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+    private function seedDirections(): void
+    {
+        $directions = [
+            ['code' => '09.03.01', 'title' => '09.03.01 Информатика и вычислительная техника'],
+            ['code' => '09.03.02', 'title' => '09.03.02 Информационные системы и технологии'],
+            ['code' => '09.03.03', 'title' => '09.03.03 Прикладная информатика'],
+            ['code' => '09.03.04', 'title' => '09.03.04 Программная инженерия'],
+        ];
+
+        foreach ($directions as $index => $direction) {
+            Direction::updateOrCreate(
+                ['code' => $direction['code']],
+                [
+                    'name' => $direction['title'],
+                    'sort_order' => $index,
+                    'is_active' => true,
+                ]
+            );
+        }
+    }
+
+    private function seedAdmin(): void
+    {
+        $email = strtolower((string) config('mobile.first_admin_email', 'admin@ulstu.ru'));
+
+        $admin = User::where('email', $email)->first();
+
+        if ($admin === null) {
+            $admin = new User();
+            $admin->forceFill([
+                'name' => 'Администратор кафедры ВТ',
+                'email' => $email,
+                'password' => Hash::make(
+                    (string) config('mobile.first_admin_password', 'Vt#Admin2026')
+                ),
+                'role' => User::ROLE_ADMIN,
+                'status' => User::STATUS_ACTIVE,
+                'email_verified_at' => now(),
+                'is_protected' => true,
+            ]);
+            $admin->save();
+            $admin->ensureExternalId();
+
+            return;
+        }
+
+        if ($admin->role !== User::ROLE_ADMIN) {
+            $admin->forceFill(['role' => User::ROLE_ADMIN])->save();
+        }
+
+        if ($admin->email_verified_at === null) {
+            $admin->forceFill(['email_verified_at' => now()])->save();
+        }
+    }
+
+    private function seedAiModels(): void
+    {
+        $models = [
+            [
+                'code' => 'ollama-generator',
+                'provider' => 'ollama',
+                'model_key' => env('OLLAMA_MODEL', 'qwen3.5:4b'),
+                'display_name' => 'Ollama · генерация вопросов',
+                'capabilities' => ['generation' => true, 'evaluation' => false],
+                'default_parameters' => ['temperature' => 0.6, 'numCtx' => 8192],
+            ],
+            [
+                'code' => 'mock-generator',
+                'provider' => 'internal',
+                'model_key' => 'mock',
+                'display_name' => 'Заглушка (генерация)',
+                'capabilities' => ['generation' => true, 'evaluation' => false],
+                'default_parameters' => [],
+            ],
+            [
+                'code' => 'ollama-evaluator',
+                'provider' => 'ollama',
+                'model_key' => env('OLLAMA_MODEL', 'qwen3.5:4b'),
+                'display_name' => 'Ollama · проверка ответов',
+                'capabilities' => ['generation' => false, 'evaluation' => true],
+                'default_parameters' => ['temperature' => 0.2, 'numCtx' => 8192],
+            ],
+            [
+                'code' => 'mock-evaluator',
+                'provider' => 'internal',
+                'model_key' => 'mock',
+                'display_name' => 'Заглушка (проверка)',
+                'capabilities' => ['generation' => false, 'evaluation' => true],
+                'default_parameters' => [],
+            ],
+        ];
+
+        foreach ($models as $model) {
+            AiModel::updateOrCreate(['code' => $model['code']], $model + ['is_active' => true]);
+        }
+
+        foreach (['generation' => 'ollama-generator', 'evaluation' => 'ollama-evaluator'] as $purpose => $code) {
+            $exists = AiModelSetting::where('purpose', $purpose)
+                ->where('is_active', true)
+                ->exists();
+
+            if (! $exists) {
+                AiModelSetting::create([
+                    'purpose' => $purpose,
+                    'model_code' => $code,
+                    'parameters' => [],
+                    'is_active' => true,
+                ]);
+            }
+        }
+    }
+
+    private function seedPrompts(): void
+    {
+        $prompts = [
+            [
+                'code' => 'question_generation',
+                'purpose' => 'generation',
+                'title' => 'Генерация вопросов',
+                'body' => 'Сформулируй экзаменационный вопрос по фрагменту учебного материала на языке {language}. '
+                    .'Верни вопрос и 2–4 ключевых пункта ответа с цитатами из материала.',
+            ],
+            [
+                'code' => 'answer_evaluation',
+                'purpose' => 'evaluation',
+                'title' => 'Оценка ответа по ключевым пунктам',
+                'body' => 'Оцени ответ студента по ключевым пунктам на языке {language}. '
+                    .'Для каждого пункта укажи full/partial/none и цитату из ответа. Дай короткий комментарий.',
+            ],
+            [
+                'code' => 'answer_evaluation_free',
+                'purpose' => 'evaluation',
+                'title' => 'Свободная оценка ответа',
+                'body' => 'Оцени ответ студента на языке {language} по смыслу. '
+                    .'Верни score от 0 до 1 и короткий комментарий.',
+            ],
+        ];
+
+        foreach ($prompts as $item) {
+            $template = PromptTemplate::firstOrCreate(
+                ['code' => $item['code']],
+                [
+                    'purpose' => $item['purpose'],
+                    'title' => $item['title'],
+                    'is_active' => true,
+                ]
+            );
+
+            if ($template->versions()->exists()) {
+                continue;
+            }
+
+            PromptVersion::create([
+                'prompt_template_id' => $template->id,
+                'version' => 1,
+                'body' => $item['body'],
+                'variables' => ['language'],
+                'is_active' => true,
+            ]);
+        }
     }
 }

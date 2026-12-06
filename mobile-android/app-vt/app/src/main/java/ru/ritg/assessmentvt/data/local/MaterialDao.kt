@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 
 /** Материалы предмета: метаданные и ключ хранилища, без URL. */
 @Dao
@@ -11,6 +12,9 @@ interface MaterialDao {
 
     @Insert
     suspend fun insert(material: MaterialEntity)
+
+    @Upsert
+    suspend fun upsert(material: MaterialEntity)
 
     @Update
     suspend fun update(material: MaterialEntity)

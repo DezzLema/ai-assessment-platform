@@ -8,3 +8,14 @@ RUN apt-get update \
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
+
+COPY . .
+
+RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader \
+    && mkdir -p storage/logs storage/framework/cache storage/framework/sessions storage/framework/views \
+    && chmod -R 777 storage bootstrap/cache
+
+EXPOSE 8000
+
+# Миграции и seed идемпотентны: повторный запуск не перезаписывает данные.
+CMD ["sh", "docker/entrypoint.sh"]

@@ -76,8 +76,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun auditDao(): AuditDao
 
     companion object {
-        /** v10 — переход на каноническую схему (docs/database-schema.md). */
-        const val VERSION = 10
+        /** v11 — отметка отправки попытки на сервер (syncedAt). */
+        const val VERSION = 11
         const val NAME = "assessment_database"
     }
 }

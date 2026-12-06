@@ -85,6 +85,43 @@ class UserManagementTest extends TestCase
         $this->assertSame(User::ROLE_USER, $user->fresh()->role);
     }
 
+    public function test_admin_can_create_user(): void
+    {
+        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/users', [
+                'name' => 'Сидоров Сидор',
+                'email' => 'sidorov@example.test',
+                'password' => 'strong-password',
+                'role' => User::ROLE_STAFF,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.name', 'Сидоров Сидор')
+            ->assertJsonPath('data.role', User::ROLE_STAFF);
+
+        $user = User::where('email', 'sidorov@example.test')->firstOrFail();
+        $this->assertNotNull($user->external_id);
+        $this->assertNotNull($user->email_verified_at);
+    }
+
+    public function test_admin_can_delete_user_but_not_self(): void
+    {
+        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
+        $target = $this->createUserWithRole(User::ROLE_USER);
+
+        $this->actingAs($admin)
+            ->deleteJson("/api/admin/users/{$target->id}")
+            ->assertOk();
+
+        $this->assertSoftDeleted('users', ['id' => $target->id]);
+        $this->assertSame(User::STATUS_BLOCKED, $target->fresh()->status);
+
+        $this->actingAs($admin)
+            ->deleteJson("/api/admin/users/{$admin->id}")
+            ->assertUnprocessable();
+    }
+
     private function createUserWithRole(string $role): User
     {
         $user = User::factory()->create();

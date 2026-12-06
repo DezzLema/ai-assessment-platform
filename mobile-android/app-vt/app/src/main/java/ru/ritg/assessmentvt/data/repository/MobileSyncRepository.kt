@@ -1,0 +1,870 @@
+package ru.ritg.assessmentvt.data.repository
+
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.HttpException
+import ru.ritg.assessmentvt.data.local.AiDao
+import ru.ritg.assessmentvt.data.local.AiModelEntity
+import ru.ritg.assessmentvt.data.local.AiModelSettingEntity
+import ru.ritg.assessmentvt.data.local.AiPurpose
+import ru.ritg.assessmentvt.data.local.AnswerStatus
+import ru.ritg.assessmentvt.data.local.AssessmentEntity
+import ru.ritg.assessmentvt.data.local.AssessmentStatus
+import ru.ritg.assessmentvt.data.local.AssessmentType
+import ru.ritg.assessmentvt.data.local.AttemptDao
+import ru.ritg.assessmentvt.data.local.DirectionDao
+import ru.ritg.assessmentvt.data.local.DirectionEntity
+import ru.ritg.assessmentvt.data.local.DialogDao
+import ru.ritg.assessmentvt.data.local.EvaluationDao
+import ru.ritg.assessmentvt.data.local.GradeScaleDao
+import ru.ritg.assessmentvt.data.local.MaterialDao
+import ru.ritg.assessmentvt.data.local.MaterialEntity
+import ru.ritg.assessmentvt.data.local.MaterialStorage
+import ru.ritg.assessmentvt.data.local.PromptTemplateEntity
+import ru.ritg.assessmentvt.data.local.PromptVersionEntity
+import ru.ritg.assessmentvt.data.local.QuestionEntity
+import ru.ritg.assessmentvt.data.local.QuestionPointEntity
+import ru.ritg.assessmentvt.data.local.QuestionStatus
+import ru.ritg.assessmentvt.data.local.QuestionType
+import ru.ritg.assessmentvt.data.local.SessionManager
+import ru.ritg.assessmentvt.data.local.SubjectDao
+import ru.ritg.assessmentvt.data.local.SubjectEntity
+import ru.ritg.assessmentvt.data.local.UserDao
+import ru.ritg.assessmentvt.data.local.UserEntity
+import ru.ritg.assessmentvt.data.local.UserRole
+import ru.ritg.assessmentvt.data.local.UserStatus
+import ru.ritg.assessmentvt.data.local.newId
+import ru.ritg.assessmentvt.data.local.nowMillis
+import ru.ritg.assessmentvt.data.remote.ApiErrorDto
+import ru.ritg.assessmentvt.data.remote.AiPayloadDto
+import ru.ritg.assessmentvt.data.remote.AuthResponse
+import ru.ritg.assessmentvt.data.remote.BootstrapDto
+import ru.ritg.assessmentvt.data.remote.DirectionDto
+import ru.ritg.assessmentvt.data.remote.MobileApi
+import ru.ritg.assessmentvt.data.remote.MobileJson
+import ru.ritg.assessmentvt.data.remote.PromptDto
+import ru.ritg.assessmentvt.data.remote.QuestionDto
+import ru.ritg.assessmentvt.data.remote.SubjectDto
+import ru.ritg.assessmentvt.data.remote.TokenStore
+import ru.ritg.assessmentvt.data.remote.UserDto
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+/** Результат обращения к серверу. */
+sealed interface RemoteResult<out T> {
+    data class Success<T>(val value: T) : RemoteResult<T>
+
+    /** [network] = true, если сервер недоступен и имеет смысл локальный fallback. */
+    data class Failure(val message: String, val network: Boolean = false) :
+        RemoteResult<Nothing>
+
+    /** Сервер не настроен/нет токена: работаем как офлайн-приложение. */
+    data class Skipped(val reason: String = "Нет активной серверной сессии") :
+        RemoteResult<Nothing>
+}
+
+/** Ответ на запрос кода регистрации (в dev-режиме сервер возвращает код). */
+data class RegistrationCode(
+    val debugCode: String?,
+    val message: String
+)
+
+/**
+ * Мост между Android и Laravel-бэкендом.
+ *
+ * Схема работы:
+ *  - админские изменения сначала уходят на сервер, затем сохраняются в Room;
+ *  - при входе/старте приложение забирает bootstrap (предметы, вопросы, ИИ)
+ *    и список пользователей, чтобы локальный кэш совпадал с веб-админкой;
+ *  - завершённые попытки отправляются на сервер и помечаются syncedAt.
+ */
+class MobileSyncRepository(
+    private val api: MobileApi,
+    private val tokenStore: TokenStore,
+    private val sessionManager: SessionManager,
+    private val userDao: UserDao,
+    private val directionDao: DirectionDao,
+    private val subjectDao: SubjectDao,
+    private val materialDao: MaterialDao,
+    private val attemptDao: AttemptDao,
+    private val dialogDao: DialogDao,
+    private val evaluationDao: EvaluationDao,
+    private val aiDao: AiDao,
+    private val gradeScaleDao: GradeScaleDao,
+    private val materialStorage: MaterialStorage
+) {
+
+    fun hasSession(): Boolean = tokenStore.hasToken()
+
+    suspend fun login(email: String, password: String): RemoteResult<UserEntity> =
+        try {
+            val response = api.login(
+                buildJsonObject {
+                    put("email", email.trim().lowercase())
+                    put("password", password)
+                    put("device_name", "Android")
+                }
+            )
+
+            tokenStore.save(response.data.token)
+            val user = applyUser(response.data.user)
+            sessionManager.saveSession(user.id, user.email, user.fullName)
+            pullBootstrapInternal()
+            RemoteResult.Success(user)
+        } catch (e: Exception) {
+            mapError(e)
+        }
+
+    suspend fun requestRegistrationCode(email: String): RemoteResult<RegistrationCode> =
+        try {
+            val response = api.requestCode(
+                buildJsonObject { put("email", email.trim().lowercase()) }
+            )
+            RemoteResult.Success(
+                RegistrationCode(
+                    debugCode = response.debugCode,
+                    message = response.message.orEmpty()
+                )
+            )
+        } catch (e: Exception) {
+            mapError(e)
+        }
+
+    suspend fun verifyRegistration(
+        fullName: String,
+        email: String,
+        code: String,
+        password: String,
+        directionId: String?
+    ): RemoteResult<UserEntity> =
+        try {
+            val directionCode = directionId?.let { directionDao.getById(it)?.code }
+            val response = api.verifyRegistration(
+                buildJsonObject {
+                    put("full_name", fullName.trim())
+                    put("email", email.trim().lowercase())
+                    put("code", code.trim())
+                    put("password", password)
+                    put("password_confirmation", password)
+                    put("device_name", "Android")
+                    if (directionCode != null) {
+                        put("direction_code", directionCode)
+                    }
+                }
+            )
+
+            tokenStore.save(response.data.token)
+            val user = applyUser(response.data.user)
+            sessionManager.saveSession(user.id, user.email, user.fullName)
+            pullBootstrapInternal()
+            RemoteResult.Success(user)
+        } catch (e: Exception) {
+            mapError(e)
+        }
+
+    suspend fun logout() {
+        runCatching { api.logout() }
+        tokenStore.clear()
+    }
+
+    /** Вызывается при старте: подтянуть серверные данные и дослать попытки. */
+    suspend fun refresh(): RemoteResult<Unit> {
+        if (!tokenStore.hasToken()) {
+            return RemoteResult.Skipped()
+        }
+
+        return try {
+            pullBootstrapInternal()
+
+            val userId = sessionManager.userId.first()
+            val user = userDao.getById(userId)
+            if (user != null && user.role != UserRole.STUDENT) {
+                runCatching { pullAdminUsersInternal() }
+            }
+
+            runCatching { pushPendingAttemptsInternal() }
+            RemoteResult.Success(Unit)
+        } catch (e: Exception) {
+            mapError(e)
+        }
+    }
+
+    // --- Подтягивание серверного состояния ---
+
+    private suspend fun pullBootstrapInternal(): BootstrapDto {
+        val bootstrap = api.bootstrap().data
+        applyBootstrap(bootstrap)
+        return bootstrap
+    }
+
+    suspend fun pullAdminUsers(): RemoteResult<List<UserDto>> = authorizedCall {
+        val users = api.adminUsers().data
+        users.forEach { applyUser(it) }
+        users
+    }
+
+    private suspend fun pullAdminUsersInternal(): List<UserDto> {
+        val users = api.adminUsers().data
+        users.forEach { applyUser(it) }
+        return users
+    }
+
+    private suspend fun applyBootstrap(bootstrap: BootstrapDto) {
+        bootstrap.directions.forEach { applyDirection(it) }
+        bootstrap.subjects.forEach { applySubject(it) }
+        applyUser(bootstrap.user)
+        bootstrap.ai?.let { applyAi(it) }
+    }
+
+    private suspend fun applyDirection(dto: DirectionDto) {
+        val existing = dto.code?.let { directionDao.getByCode(it) }
+            ?: directionDao.getById(dto.id)
+
+        val entity = DirectionEntity(
+            id = existing?.id ?: dto.id,
+            code = dto.code ?: existing?.code ?: dto.id,
+            title = dto.title,
+            sortOrder = dto.sortOrder,
+            isActive = dto.isActive,
+            createdAt = existing?.createdAt ?: nowMillis(),
+            updatedAt = nowMillis()
+        )
+        directionDao.upsert(entity)
+    }
+
+    private suspend fun applyUser(dto: UserDto): UserEntity {
+        val existing = userDao.findByEmailIncludingDeleted(dto.email.lowercase())
+            ?: userDao.getById(dto.id)
+
+        val directionId = resolveDirectionId(dto)
+        val now = nowMillis()
+
+        val entity = UserEntity(
+            id = existing?.id ?: dto.id,
+            email = dto.email.lowercase(),
+            emailVerifiedAt = if (dto.emailVerified) {
+                existing?.emailVerifiedAt ?: now
+            } else {
+                null
+            },
+            passwordHash = existing?.passwordHash?.takeIf { it.isNotBlank() }
+                ?: REMOTE_PASSWORD_PLACEHOLDER,
+            fullName = dto.fullName.ifBlank { existing?.fullName ?: dto.email },
+            role = UserRole.fromWire(dto.role),
+            status = UserStatus.fromWire(dto.status),
+            directionId = directionId ?: existing?.directionId,
+            isProtected = dto.isProtected,
+            createdAt = existing?.createdAt ?: RemoteTime.toMillis(dto.createdAt) ?: now,
+            updatedAt = RemoteTime.toMillis(dto.updatedAt) ?: now,
+            deletedAt = RemoteTime.toMillis(dto.deletedAt)
+        )
+
+        userDao.upsert(entity)
+        return entity
+    }
+
+    private suspend fun resolveDirectionId(dto: UserDto): String? {
+        val code = dto.direction?.code
+        if (code != null) {
+            directionDao.getByCode(code)?.let { return it.id }
+        }
+
+        val title = dto.direction?.title
+        if (!title.isNullOrBlank()) {
+            directionDao.getByTitle(title)?.let { return it.id }
+        }
+
+        return dto.directionId?.let { directionDao.getById(it)?.id }
+    }
+
+    private suspend fun applySubject(dto: SubjectDto) {
+        val now = nowMillis()
+        val existing = subjectDao.subjectById(dto.id)
+        val assessmentId = dto.assessmentId
+        val existingAssessment = assessmentId?.let { subjectDao.assessmentById(it) }
+        val createdAt = RemoteTime.toMillis(dto.createdAt) ?: existing?.createdAt ?: now
+        val updatedAt = RemoteTime.toMillis(dto.updatedAt) ?: now
+
+        subjectDao.upsertSubject(
+            SubjectEntity(
+                id = dto.id,
+                code = dto.code,
+                title = dto.title,
+                description = dto.description,
+                isActive = dto.isActive,
+                createdBy = existing?.createdBy,
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+                deletedAt = null
+            )
+        )
+
+        if (assessmentId != null) {
+            val status = AssessmentStatus.fromWire(dto.status)
+            subjectDao.upsertAssessment(
+                AssessmentEntity(
+                    id = assessmentId,
+                    subjectId = dto.id,
+                    title = dto.title,
+                    description = dto.description,
+                    type = AssessmentType.TEST,
+                    status = status,
+                    questionsCount = dto.questionsCount.coerceAtLeast(1),
+                    durationMinutes = dto.durationMinutes.coerceAtLeast(1),
+                    availableFrom = RemoteTime.toMillis(dto.availableFrom),
+                    availableUntil = RemoteTime.toMillis(dto.availableUntil),
+                    timezone = dto.timezone,
+                    maxAttempts = dto.maxAttempts,
+                    passingScore = dto.passingScore,
+                    gradeScaleId = existingAssessment?.gradeScaleId
+                        ?: gradeScaleDao.defaultScale()?.id,
+                    shuffleQuestions = dto.shuffleQuestions,
+                    showResultsImmediately = dto.showResultsImmediately,
+                    publishedAt = if (status == AssessmentStatus.PUBLISHED) {
+                        existingAssessment?.publishedAt ?: updatedAt
+                    } else {
+                        null
+                    },
+                    createdBy = existingAssessment?.createdBy ?: existing?.createdBy,
+                    createdAt = existingAssessment?.createdAt ?: createdAt,
+                    updatedAt = updatedAt,
+                    deletedAt = null
+                )
+            )
+        }
+
+        if (dto.questions.isNotEmpty()) {
+            dto.questions.forEach { applyQuestion(it, dto.id) }
+        }
+    }
+
+    private suspend fun applyQuestion(dto: QuestionDto, fallbackSubjectId: String) {
+        val subjectId = dto.subjectId ?: fallbackSubjectId
+        val existing = subjectDao.questionById(dto.id)
+        val now = nowMillis()
+
+        subjectDao.upsertQuestion(
+            QuestionEntity(
+                id = dto.id,
+                subjectId = subjectId,
+                text = dto.text,
+                type = QuestionType.fromWire(dto.type),
+                maxScore = dto.maxScore,
+                explanation = dto.explanation,
+                isGenerated = dto.isGenerated,
+                generationModelId = existing?.generationModelId,
+                promptVersionId = existing?.promptVersionId,
+                status = QuestionStatus.fromWire(dto.status),
+                version = dto.version,
+                createdBy = existing?.createdBy,
+                createdAt = RemoteTime.toMillis(dto.createdAt) ?: existing?.createdAt ?: now,
+                updatedAt = RemoteTime.toMillis(dto.updatedAt) ?: now,
+                deletedAt = null
+            )
+        )
+
+        subjectDao.deleteQuestionPoints(dto.id)
+        if (dto.points.isNotEmpty()) {
+            subjectDao.insertQuestionPoints(
+                dto.points.mapIndexed { index, point ->
+                    QuestionPointEntity(
+                        questionId = dto.id,
+                        position = point.position.takeIf { it > 0 } ?: index + 1,
+                        text = point.text,
+                        quote = point.quote,
+                        weight = point.weight
+                    )
+                }
+            )
+        }
+    }
+
+    private suspend fun applyAi(payload: AiPayloadDto) {
+        val now = nowMillis()
+
+        payload.models.forEach { model ->
+            val existing = aiDao.modelByCode(model.code)
+            aiDao.upsertModel(
+                AiModelEntity(
+                    id = existing?.id ?: newId(),
+                    code = model.code,
+                    provider = model.provider,
+                    modelKey = model.modelKey,
+                    displayName = model.displayName.ifBlank { model.code },
+                    capabilities = existing?.capabilities ?: "{}",
+                    defaultParameters = existing?.defaultParameters ?: "{}",
+                    isActive = model.isActive,
+                    createdAt = existing?.createdAt ?: now,
+                    updatedAt = now
+                )
+            )
+        }
+
+        payload.settings.forEach { setting ->
+            val model = aiDao.modelByCode(setting.modelCode) ?: return@forEach
+            val purpose = AiPurpose.fromWire(setting.purpose)
+            aiDao.deactivateSettings(purpose, now)
+            aiDao.insertSetting(
+                AiModelSettingEntity(
+                    purpose = purpose,
+                    modelId = model.id,
+                    isActive = true,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+
+        payload.prompts.forEach { applyPrompt(it) }
+    }
+
+    private suspend fun applyPrompt(dto: PromptDto) {
+        val now = nowMillis()
+        var template = aiDao.templateByCode(dto.code)
+
+        if (template == null) {
+            template = PromptTemplateEntity(
+                code = dto.code,
+                purpose = AiPurpose.fromWire(dto.purpose),
+                title = dto.title.ifBlank { dto.code },
+                description = dto.description,
+                isActive = dto.isActive,
+                createdAt = now,
+                updatedAt = now
+            )
+            aiDao.insertTemplate(template)
+            template = aiDao.templateByCode(dto.code) ?: return
+        }
+
+        val serverVersion = dto.version ?: return
+        val localVersion = aiDao.activeVersion(template.id)
+        val body = dto.body
+
+        if (body.isNullOrBlank()) return
+        if (localVersion != null && localVersion.version >= serverVersion) return
+
+        aiDao.deactivateVersions(template.id)
+        aiDao.upsertVersion(
+            PromptVersionEntity(
+                promptTemplateId = template.id,
+                version = serverVersion,
+                body = body,
+                variables = dto.variables?.toString() ?: "[\"language\"]",
+                isActive = true,
+                createdAt = now
+            )
+        )
+    }
+
+    // --- Отправка админских изменений ---
+
+    suspend fun createUser(user: UserEntity, password: String): RemoteResult<Unit> =
+        authorizedCall {
+            val directionCode = user.directionId?.let { directionDao.getById(it)?.code }
+            api.createUser(
+                buildJsonObject {
+                    put("id", user.id)
+                    put("full_name", user.fullName)
+                    put("email", user.email)
+                    put("password", password)
+                    put("role", user.role.wire)
+                    if (directionCode != null) {
+                        put("direction_code", directionCode)
+                    }
+                }
+            )
+            Unit
+        }
+
+    suspend fun updateUser(user: UserEntity): RemoteResult<Unit> = authorizedCall {
+        api.updateUser(
+            user.id,
+            buildJsonObject {
+                put("full_name", user.fullName)
+                put("role", user.role.wire)
+                put("status", user.status.wire)
+            }
+        )
+        Unit
+    }
+
+    suspend fun deleteUser(userId: String): RemoteResult<Unit> = authorizedCall {
+        api.deleteUser(userId)
+        Unit
+    }
+
+    suspend fun saveSubject(
+        subject: SubjectEntity,
+        assessment: AssessmentEntity?
+    ): RemoteResult<Unit> = authorizedCall {
+        api.createSubject(
+            buildJsonObject {
+                put("id", subject.id)
+                put("assessment_id", assessment?.id ?: newId())
+                put("title", subject.title)
+                putNullable("description", subject.description)
+                put("is_active", subject.isActive)
+                put("status", assessment?.status?.wire ?: "published")
+                putNullable("max_attempts", assessment?.maxAttempts)
+                putNullable(
+                    "available_from",
+                    assessment?.availableFrom?.let(RemoteTime::toIso)
+                )
+                putNullable(
+                    "available_until",
+                    assessment?.availableUntil?.let(RemoteTime::toIso)
+                )
+                put("duration_minutes", assessment?.durationMinutes ?: 20)
+                put("questions_count", assessment?.questionsCount ?: 10)
+                put("timezone", assessment?.timezone ?: "Europe/Samara")
+                put("passing_score", assessment?.passingScore ?: 60.0)
+                put("shuffle_questions", assessment?.shuffleQuestions ?: true)
+                put(
+                    "show_results_immediately",
+                    assessment?.showResultsImmediately ?: true
+                )
+            }
+        )
+        Unit
+    }
+
+    suspend fun deleteSubject(subjectId: String): RemoteResult<Unit> = authorizedCall {
+        api.deleteSubject(subjectId)
+        Unit
+    }
+
+    suspend fun saveQuestion(
+        subjectId: String,
+        question: QuestionEntity,
+        points: List<QuestionPointEntity>
+    ): RemoteResult<Unit> = authorizedCall {
+        api.createQuestion(
+            subjectId,
+            buildJsonObject {
+                put("id", question.id)
+                put("text", question.text)
+                put("type", question.type.wire)
+                put("max_score", question.maxScore)
+                putNullable("explanation", question.explanation)
+                put("is_generated", question.isGenerated)
+                put("status", question.status.wire)
+                put(
+                    "points",
+                    buildJsonArray {
+                        points.forEach { point ->
+                            add(
+                                buildJsonObject {
+                                    put("position", point.position)
+                                    put("text", point.text)
+                                    putNullable("quote", point.quote)
+                                    put("weight", point.weight)
+                                }
+                            )
+                        }
+                    }
+                )
+            }
+        )
+        Unit
+    }
+
+    suspend fun deleteQuestion(subjectId: String, questionId: String): RemoteResult<Unit> =
+        authorizedCall {
+            api.deleteQuestion(subjectId, questionId)
+            Unit
+        }
+
+    suspend fun uploadMaterial(material: MaterialEntity): RemoteResult<Unit> =
+        authorizedCall {
+            val file = materialStorage.fileFor(material)
+            if (!file.exists()) {
+                throw IllegalStateException("Файл материала не найден на устройстве")
+            }
+
+            val part = MultipartBody.Part.createFormData(
+                "file",
+                material.originalName,
+                file.asRequestBody(material.mimeType.toMediaTypeOrNull())
+            )
+
+            api.uploadMaterial(
+                material.subjectId,
+                part,
+                material.id.toRequestBody("text/plain".toMediaTypeOrNull()),
+                material.checksumSha256.toRequestBody("text/plain".toMediaTypeOrNull())
+            )
+            Unit
+        }
+
+    suspend fun deleteMaterial(materialId: String): RemoteResult<Unit> = authorizedCall {
+        api.deleteMaterial(materialId)
+        Unit
+    }
+
+    suspend fun setAiModel(purpose: AiPurpose, modelCode: String): RemoteResult<Unit> =
+        authorizedCall {
+            api.updateAiSetting(
+                buildJsonObject {
+                    put("purpose", purpose.wire)
+                    put("model_code", modelCode)
+                }
+            )
+            Unit
+        }
+
+    suspend fun savePrompt(code: String, body: String): RemoteResult<Unit> = authorizedCall {
+        api.savePrompt(code, buildJsonObject { put("body", body) })
+        Unit
+    }
+
+    // --- Попытки ---
+
+    suspend fun uploadAttempt(attemptId: String): RemoteResult<Unit> {
+        if (!tokenStore.hasToken()) return RemoteResult.Skipped()
+
+        val attempt = attemptDao.attemptById(attemptId)
+            ?: return RemoteResult.Failure("Попытка не найдена локально")
+
+        val assessment = subjectDao.assessmentById(attempt.assessmentId)
+            ?: return RemoteResult.Failure("Тест не найден локально")
+
+        val subject = subjectDao.subjectById(assessment.subjectId)
+            ?: return RemoteResult.Failure("Предмет не найден локально")
+
+        val questions = attemptDao.attemptQuestions(attemptId)
+        val answers = attemptDao.answers(attemptId).associateBy { it.attemptQuestionId }
+        val evaluations = evaluationDao.forAttempt(attemptId)
+            .filter { it.isFinal }
+            .associateBy { it.attemptAnswerId }
+
+        val payload = buildJsonObject {
+            put("id", attempt.id)
+            put("subject_id", subject.id)
+            put("assessment_id", assessment.id)
+            put("attempt_number", attempt.attemptNumber)
+            put("status", attempt.status.wire)
+            put("started_at", RemoteTime.toIso(attempt.startedAt))
+            put("expires_at", RemoteTime.toIso(attempt.expiresAt))
+            putNullable("submitted_at", attempt.submittedAt?.let(RemoteTime::toIso))
+            putNullable("finished_at", attempt.finishedAt?.let(RemoteTime::toIso))
+            putNullable("duration_seconds", attempt.durationSeconds)
+            putNullable("earned_points", attempt.earnedPoints)
+            putNullable("max_points", attempt.maxPoints)
+            putNullable("percent", attempt.percent)
+            putNullable("grade_code", attempt.gradeCode)
+            put("needs_review", attempt.needsReview)
+            put("settings", assessmentJson(assessment))
+            put("result", attemptResultJson(attempt, assessment, questions, answers, evaluations))
+            put("messages", messagesJson(attemptId))
+        }
+
+        return authorizedCall {
+            api.uploadAttempt(payload)
+            attemptDao.markSynced(attemptId, nowMillis())
+            Unit
+        }
+    }
+
+    private suspend fun pushPendingAttemptsInternal() {
+        attemptDao.pendingSyncAttempts().forEach { attempt ->
+            runCatching { uploadAttempt(attempt.id) }
+        }
+    }
+
+    private fun assessmentJson(assessment: AssessmentEntity): JsonObject = buildJsonObject {
+        put("id", assessment.id)
+        put("title", assessment.title)
+        put("questionsCount", assessment.questionsCount)
+        put("durationMinutes", assessment.durationMinutes)
+        putNullable("availableUntil", assessment.availableUntil?.let(RemoteTime::toIso))
+        put("status", assessment.status.wire)
+        put("passingScore", assessment.passingScore)
+    }
+
+    private suspend fun attemptResultJson(
+        attempt: ru.ritg.assessmentvt.data.local.AttemptEntity,
+        assessment: AssessmentEntity,
+        questions: List<ru.ritg.assessmentvt.data.local.AttemptQuestionEntity>,
+        answers: Map<String, ru.ritg.assessmentvt.data.local.AttemptAnswerEntity>,
+        evaluations: Map<String, ru.ritg.assessmentvt.data.local.AnswerEvaluationEntity>
+    ): JsonObject = buildJsonObject {
+        put("attemptNumber", attempt.attemptNumber)
+        put("assessment", assessmentJson(assessment))
+        put(
+            "questions",
+            buildJsonArray {
+                questions.sortedBy { it.position }.forEach { question ->
+                    val answer = answers[question.id]
+                    val evaluation = answer?.let { evaluations[it.id] }
+                    add(
+                        buildJsonObject {
+                            put("position", question.position)
+                            putNullable("questionId", question.questionId)
+                            put("text", question.questionTextSnapshot)
+                            put("maxScore", question.maxScoreSnapshot)
+                            put("points", jsonArrayOf(question.pointsSnapshot))
+                            putNullable("answer", answer?.answerText)
+                            put("answerStatus", answer?.status?.wire ?: AnswerStatus.NOT_ANSWERED.wire)
+                            putNullable("score", evaluation?.score)
+                            putNullable("feedback", evaluation?.feedback)
+                            put("needsReview", evaluation?.needsReview ?: false)
+                            put(
+                                "pointResults",
+                                buildJsonArray {
+                                    val evaluationPoints = evaluation?.let {
+                                        evaluationDao.pointsForEvaluation(it.id)
+                                    }.orEmpty()
+                                    evaluationPoints.forEach { point ->
+                                        add(
+                                            buildJsonObject {
+                                                put("position", point.position)
+                                                put("status", point.status.wire)
+                                                putNullable("evidence", point.evidence)
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    private suspend fun messagesJson(attemptId: String): JsonArray = buildJsonArray {
+        dialogDao.forAttempt(attemptId).forEach { message ->
+            add(
+                buildJsonObject {
+                    put("id", message.id)
+                    put("sequence", message.sequence)
+                    put("role", message.role.wire)
+                    put("message_type", message.messageType.wire)
+                    putNullable("question_id", message.questionId)
+                    put("content", message.content)
+                    put("content_format", message.contentFormat.wire)
+                    message.metadata?.let { raw ->
+                        runCatching {
+                            MobileJson.parseToJsonElement(raw).jsonObject
+                        }.getOrNull()?.let { put("metadata", it) }
+                    }
+                }
+            )
+        }
+    }
+
+    // --- Служебное ---
+
+    private suspend fun <T> authorizedCall(block: suspend () -> T): RemoteResult<T> {
+        if (!tokenStore.hasToken()) {
+            return RemoteResult.Skipped()
+        }
+
+        return try {
+            RemoteResult.Success(block())
+        } catch (e: Exception) {
+            mapError(e)
+        }
+    }
+
+    private fun mapError(error: Exception): RemoteResult.Failure {
+        if (error is HttpException) {
+            val body = runCatching { error.response()?.errorBody()?.string() }.getOrNull()
+            val message = body?.let {
+                runCatching {
+                    MobileJson.decodeFromString<ApiErrorDto>(it).message
+                }.getOrNull()
+            }
+
+            return RemoteResult.Failure(
+                message ?: "Сервер вернул ошибку ${error.code()}",
+                network = false
+            )
+        }
+
+        if (error is IOException) {
+            return RemoteResult.Failure(
+                "Нет связи с сервером. Проверьте адрес API и сеть.",
+                network = true
+            )
+        }
+
+        return RemoteResult.Failure(
+            error.message ?: "Не удалось выполнить запрос к серверу",
+            network = false
+        )
+    }
+
+    private fun JsonObjectBuilder.putNullable(key: String, value: String?) {
+        if (value == null) put(key, JsonNull) else put(key, value)
+    }
+
+    private fun JsonObjectBuilder.putNullable(key: String, value: Int?) {
+        if (value == null) put(key, JsonNull) else put(key, value)
+    }
+
+    private fun JsonObjectBuilder.putNullable(key: String, value: Double?) {
+        if (value == null) put(key, JsonNull) else put(key, value)
+    }
+
+    private fun jsonArrayOf(raw: String?): JsonArray =
+        runCatching { MobileJson.parseToJsonElement(raw ?: "[]").jsonArray }
+            .getOrElse { JsonArray(emptyList()) }
+
+    companion object {
+        private const val REMOTE_PASSWORD_PLACEHOLDER = "server-account"
+    }
+}
+
+/** ISO-8601 UTC ↔ миллисекунды. Сервер отдаёт время без долей секунды. */
+object RemoteTime {
+    private val patterns = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss"
+    )
+
+    fun toMillis(value: String?): Long? {
+        if (value.isNullOrBlank()) return null
+
+        for (pattern in patterns) {
+            try {
+                val format = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                    isLenient = false
+                }
+                format.parse(value)?.let { return it.time }
+            } catch (_: Exception) {
+                // пробуем следующий формат
+            }
+        }
+
+        return null
+    }
+
+    fun toIso(millis: Long?): String? {
+        if (millis == null) return null
+
+        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return format.format(millis)
+    }
+}

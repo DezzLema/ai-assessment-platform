@@ -103,7 +103,8 @@ class ExamRepository(
     private val userDao: UserDao,
     private val gradeScaleDao: GradeScaleDao,
     private val aiSettingsRepository: AiSettingsRepository,
-    private val aiModelRegistry: AiModelRegistry
+    private val aiModelRegistry: AiModelRegistry,
+    private val mobileSync: MobileSyncRepository? = null
 ) {
 
     suspend fun startOrResume(assessmentId: String, userId: String): StartExamOutcome {
@@ -288,6 +289,9 @@ class ExamRepository(
             ?: return FinishExamOutcome.Failure("Попытка не найдена")
 
         if (attempt.status == AttemptStatus.GRADED || attempt.status == AttemptStatus.EXPIRED) {
+            if (attempt.syncedAt == null) {
+                mobileSync?.uploadAttempt(attemptId)
+            }
             return FinishExamOutcome.Success(attempt, storedOutcomes(attemptId))
         }
         if (attempt.status !in setOf(
@@ -542,6 +546,10 @@ class ExamRepository(
                 }.toString()
             )
         )
+
+        // Результат уходит в веб-админку; при отсутствии сети останется
+        // syncedAt = null и будет дослан при следующем запуске.
+        mobileSync?.uploadAttempt(attemptId)
 
         return FinishExamOutcome.Success(finished, outcomes)
     }

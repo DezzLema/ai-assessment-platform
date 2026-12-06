@@ -58,6 +58,12 @@ interface AttemptDao {
     @Query("SELECT * FROM attempts WHERE userId = :userId ORDER BY startedAt DESC")
     suspend fun attemptsForUser(userId: String): List<AttemptEntity>
 
+    @Query("SELECT * FROM attempts WHERE percent IS NOT NULL AND syncedAt IS NULL")
+    suspend fun pendingSyncAttempts(): List<AttemptEntity>
+
+    @Query("UPDATE attempts SET syncedAt = :at WHERE id = :id")
+    suspend fun markSynced(id: String, at: Long)
+
     // --- Зафиксированные вопросы попытки ---
 
     @Insert

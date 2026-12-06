@@ -6,6 +6,15 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+/**
+ * Адрес сервера не зашит в исходники: на сборке его можно переопределить
+ * через -PAPI_BASE_URL=... или переменную окружения API_BASE_URL.
+ * Для эмулятора по умолчанию используется 10.0.2.2 (хост-машина).
+ */
+val apiBaseUrl: String = (project.findProperty("API_BASE_URL") as String?)
+    ?: System.getenv("API_BASE_URL")
+    ?: "http://10.0.2.2:8000"
+
 android {
     namespace = "ru.ritg.assessmentvt"
     compileSdk {
@@ -20,6 +29,8 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 
     buildTypes {
@@ -42,6 +53,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -55,6 +67,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler) // Используем KSP, как и для Hilt
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
@@ -80,6 +93,7 @@ dependencies {
     implementation(libs.hilt.navigation.compose)
 
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

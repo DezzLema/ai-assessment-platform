@@ -42,9 +42,7 @@ fun AdminPanelScreen(
     val message by viewModel.message.collectAsState()
 
     LaunchedEffect(Unit) {
-        viewModel.loadUsers()
-        viewModel.loadSubjects()
-        viewModel.loadDirections()
+        viewModel.refreshFromServer()
     }
 
     Scaffold(

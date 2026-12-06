@@ -2,6 +2,7 @@ package ru.ritg.assessmentvt.data.local.migration
 
 import android.content.Context
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Миграция 9 → 10: переход с локальных таблиц прототипа на каноническую схему
@@ -9,3 +10,13 @@ import androidx.room.migration.Migration
  * материалов и разборов ответов переносятся, старые таблицы удаляются.
  */
 fun MIGRATION_9_10(context: Context): Migration = Migration9To10(context)
+
+/**
+ * Миграция 10 → 11: отметка отправки завершённой попытки на сервер.
+ * Старые попытки остаются неотправленными; они уйдут при следующем запуске.
+ */
+val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `attempts` ADD COLUMN `syncedAt` INTEGER")
+    }
+}

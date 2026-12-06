@@ -21,7 +21,8 @@ sealed interface UserChangeResult {
 class UserAdminRepository(
     private val userDao: UserDao,
     private val auditRepository: AuditRepository,
-    private val passwordHasher: PasswordHasher
+    private val passwordHasher: PasswordHasher,
+    private val mobileSync: MobileSyncRepository? = null
 ) {
 
     suspend fun addUser(
@@ -61,6 +62,12 @@ class UserAdminRepository(
             createdAt = now,
             updatedAt = now
         )
+
+        when (val remote = mobileSync?.createUser(user, password)) {
+            is RemoteResult.Success, is RemoteResult.Skipped, null -> Unit
+            is RemoteResult.Failure -> return UserChangeResult.Failure(remote.message)
+        }
+
         userDao.insert(user)
         auditRepository.log(
             actorId = actorId,
@@ -86,6 +93,12 @@ class UserAdminRepository(
         ) {
             return UserChangeResult.Failure("Нельзя понизить последнего администратора")
         }
+
+        when (val remote = mobileSync?.updateUser(target.copy(role = role))) {
+            is RemoteResult.Success, is RemoteResult.Skipped, null -> Unit
+            is RemoteResult.Failure -> return UserChangeResult.Failure(remote.message)
+        }
+
         userDao.update(target.copy(role = role, updatedAt = nowMillis()))
         auditRepository.log(
             actorId = actorId,
@@ -109,6 +122,11 @@ class UserAdminRepository(
         }
         if (target.role == UserRole.ADMIN && userDao.countAdmins() <= 1) {
             return UserChangeResult.Failure("Нельзя удалить последнего администратора")
+        }
+
+        when (val remote = mobileSync?.deleteUser(targetId)) {
+            is RemoteResult.Success, is RemoteResult.Skipped, null -> Unit
+            is RemoteResult.Failure -> return UserChangeResult.Failure(remote.message)
         }
 
         userDao.softDelete(targetId, UserStatus.BLOCKED, nowMillis())

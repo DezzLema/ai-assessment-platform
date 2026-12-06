@@ -21,6 +21,12 @@ const subjects = ref([])
 const attempts = ref([])
 const adminSubjects = ref([])
 const adminUsers = ref([])
+const adminDirections = ref([])
+const adminQuestions = ref([])
+const adminMaterials = ref([])
+const adminAi = ref({ models: [], settings: [], prompts: [] })
+const questionsSubjectId = ref('')
+const materialsSubjectId = ref('')
 const currentAttempt = ref(null)
 const draftMessage = ref('')
 const busy = ref(false)
@@ -54,11 +60,36 @@ const subjectForm = reactive({
   description: '',
   is_active: true,
   max_attempts: '',
+  status: 'published',
+  available_until: '',
+  duration_minutes: 20,
+  questions_count: 10,
+})
+
+const newUserForm = reactive({
+  name: '',
+  email: '',
+  password: '',
+  role: 'user',
+  direction_id: '',
+})
+
+const questionForm = reactive({
+  text: '',
+  max_score: 1,
+  points: '',
+})
+
+const aiForm = reactive({
+  generationModelCode: '',
+  evaluationModelCode: '',
+  promptCode: 'answer_evaluation',
+  promptBody: '',
 })
 
 const availableRoles = [
-  { value: 'user', label: 'Пользователь' },
-  { value: 'staff', label: 'Сотрудник' },
+  { value: 'user', label: 'Студент (Пользак)' },
+  { value: 'staff', label: 'Преподаватель/Сотрудник' },
   { value: 'admin', label: 'Администратор' },
 ]
 
@@ -133,6 +164,280 @@ async function loadDashboard() {
   } else {
     adminSubjects.value = []
     adminUsers.value = []
+  }
+
+  await loadAdminExtras()
+}
+
+async function loadAdminExtras() {
+  if (user.value?.role !== 'admin') {
+    adminAi.value = { models: [], settings: [], prompts: [] }
+    adminDirections.value = []
+    return
+  }
+
+  try {
+    const [ai, directions] = await Promise.all([
+      apiRequest('/api/mobile/ai'),
+      apiRequest('/api/directions'),
+    ])
+
+    adminAi.value = ai.data
+    adminDirections.value = directions.data
+
+    const generation = ai.data.settings?.find((item) => item.purpose === 'generation')
+    const evaluation = ai.data.settings?.find((item) => item.purpose === 'evaluation')
+
+    aiForm.generationModelCode = generation?.modelCode || ''
+    aiForm.evaluationModelCode = evaluation?.modelCode || ''
+
+    const template = ai.data.prompts?.find((item) => item.code === aiForm.promptCode)
+    aiForm.promptBody = template?.body || ''
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  }
+}
+
+function toDateTimeLocal(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+
+  const pad = (number) => String(number).padStart(2, '0')
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+  ].join('-') + `T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function fromDateTimeLocal(value) {
+  if (!value) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
+async function loadQuestions(subjectId) {
+  questionsSubjectId.value = subjectId
+  if (!subjectId) {
+    adminQuestions.value = []
+    return
+  }
+
+  try {
+    const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/questions`)
+    adminQuestions.value = result.data
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  }
+}
+
+async function addQuestion() {
+  if (!questionsSubjectId.value || !questionForm.text.trim() || busy.value) return
+
+  busy.value = true
+  errorMessage.value = ''
+  message.value = ''
+
+  try {
+    const points = questionForm.points
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [text, quote] = line.split('|').map((part) => part.trim())
+        return { text, quote: quote || null, weight: 1 }
+      })
+
+    await apiRequest(`/api/mobile/admin/subjects/${questionsSubjectId.value}/questions`, {
+      method: 'POST',
+      body: {
+        text: questionForm.text.trim(),
+        max_score: Number(questionForm.max_score) || 1,
+        points,
+      },
+    })
+
+    questionForm.text = ''
+    questionForm.points = ''
+    questionForm.max_score = 1
+    await loadQuestions(questionsSubjectId.value)
+    message.value = 'Вопрос добавлен в общий банк.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteQuestion(question) {
+  if (!questionsSubjectId.value || busy.value) return
+
+  busy.value = true
+  errorMessage.value = ''
+
+  try {
+    await apiRequest(
+      `/api/mobile/admin/subjects/${questionsSubjectId.value}/questions/${question.id}`,
+      { method: 'DELETE' },
+    )
+    await loadQuestions(questionsSubjectId.value)
+    message.value = 'Вопрос переведён в архив.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function loadMaterials(subjectId) {
+  materialsSubjectId.value = subjectId
+  if (!subjectId) {
+    adminMaterials.value = []
+    return
+  }
+
+  try {
+    const result = await apiRequest(
+      `/api/mobile/admin/subjects/${subjectId}/materials`,
+    )
+    adminMaterials.value = result.data
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  }
+}
+
+async function downloadMaterial(material) {
+  try {
+    const blob = await $fetch(material.downloadUrl, {
+      baseURL: config.public.apiBase,
+      credentials: 'include',
+      responseType: 'blob',
+    })
+
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = material.originalName
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  }
+}
+
+async function addUser() {
+  if (busy.value || !newUserForm.email.trim()) return
+
+  busy.value = true
+  errorMessage.value = ''
+  message.value = ''
+
+  try {
+    await apiRequest('/api/admin/users', {
+      method: 'POST',
+      body: {
+        name: newUserForm.name.trim(),
+        email: newUserForm.email.trim(),
+        password: newUserForm.password,
+        role: newUserForm.role,
+        direction_id: newUserForm.direction_id
+          ? Number(newUserForm.direction_id)
+          : null,
+      },
+    })
+
+    newUserForm.name = ''
+    newUserForm.email = ''
+    newUserForm.password = ''
+    newUserForm.role = 'user'
+    newUserForm.direction_id = ''
+    await loadDashboard()
+    message.value = 'Пользователь создан и виден в Android-приложении.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteUser(account) {
+  if (busy.value) return
+
+  const confirmed = window.confirm(
+    `Удалить пользователя ${account.email}? Он потеряет доступ.`,
+  )
+  if (!confirmed) return
+
+  busy.value = true
+  errorMessage.value = ''
+
+  try {
+    await apiRequest(`/api/admin/users/${account.id}`, { method: 'DELETE' })
+    await loadDashboard()
+    message.value = 'Пользователь удалён.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function saveAiSettings() {
+  if (busy.value) return
+
+  busy.value = true
+  errorMessage.value = ''
+  message.value = ''
+
+  try {
+    if (aiForm.generationModelCode) {
+      await apiRequest('/api/mobile/ai/settings', {
+        method: 'PATCH',
+        body: { purpose: 'generation', model_code: aiForm.generationModelCode },
+      })
+    }
+
+    if (aiForm.evaluationModelCode) {
+      await apiRequest('/api/mobile/ai/settings', {
+        method: 'PATCH',
+        body: { purpose: 'evaluation', model_code: aiForm.evaluationModelCode },
+      })
+    }
+
+    await loadAdminExtras()
+    message.value = 'Модели обновлены для веба и Android.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+function selectPrompt(code) {
+  aiForm.promptCode = code
+  const template = adminAi.value.prompts?.find((item) => item.code === code)
+  aiForm.promptBody = template?.body || ''
+}
+
+async function savePrompt() {
+  if (busy.value || !aiForm.promptBody.trim()) return
+
+  busy.value = true
+  errorMessage.value = ''
+  message.value = ''
+
+  try {
+    await apiRequest(`/api/mobile/ai/prompts/${aiForm.promptCode}`, {
+      method: 'PUT',
+      body: { body: aiForm.promptBody },
+    })
+    await loadAdminExtras()
+    message.value = 'Сохранена новая версия промпта.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
   }
 }
 
@@ -235,6 +540,10 @@ function resetSubjectForm() {
   subjectForm.description = ''
   subjectForm.is_active = true
   subjectForm.max_attempts = ''
+  subjectForm.status = 'published'
+  subjectForm.available_until = ''
+  subjectForm.duration_minutes = 20
+  subjectForm.questions_count = 10
 }
 
 function editSubject(subject) {
@@ -243,6 +552,10 @@ function editSubject(subject) {
   subjectForm.description = subject.description || ''
   subjectForm.is_active = subject.is_active
   subjectForm.max_attempts = subject.max_attempts ?? ''
+  subjectForm.status = subject.status || 'published'
+  subjectForm.available_until = toDateTimeLocal(subject.available_until)
+  subjectForm.duration_minutes = subject.duration_minutes ?? 20
+  subjectForm.questions_count = subject.questions_count ?? 10
   message.value = ''
   errorMessage.value = ''
 }
@@ -260,6 +573,10 @@ async function saveSubject() {
     is_active: subjectForm.is_active,
     max_attempts:
       subjectForm.max_attempts === '' ? null : Number(subjectForm.max_attempts),
+    status: subjectForm.status,
+    available_until: fromDateTimeLocal(subjectForm.available_until),
+    duration_minutes: Number(subjectForm.duration_minutes) || 20,
+    questions_count: Number(subjectForm.questions_count) || 10,
   }
 
   try {
@@ -498,12 +815,25 @@ function formatDate(value) {
 }
 
 function resultSummary(result) {
+  if (typeof result?.percent === 'number') {
+    return `${Math.round(result.percent)}%${result.gradeCode ? `, оценка ${result.gradeCode}` : ''}`
+  }
+
   if (typeof result?.score === 'number') {
     const score = `${Math.round(result.score * 100)}%`
     return result.needs_review ? `${score}, нужна проверка` : score
   }
 
   return result == null ? 'Результат не рассчитан' : 'Результат доступен'
+}
+
+function attemptPercent(attempt) {
+  const percent = attempt?.percent ?? attempt?.result?.percent
+  return typeof percent === 'number' ? Math.round(percent) : null
+}
+
+function attemptGrade(attempt) {
+  return attempt?.grade_code || attempt?.result?.gradeCode || null
 }
 
 function formatResult(result) {
@@ -613,6 +943,45 @@ onMounted(async () => {
               </small>
             </label>
 
+            <div class="field-grid">
+              <label>
+                Вопросов в попытке
+                <input
+                  v-model.number="subjectForm.questions_count"
+                  type="number"
+                  min="1"
+                  max="500"
+                >
+              </label>
+
+              <label>
+                Время на попытку, мин
+                <input
+                  v-model.number="subjectForm.duration_minutes"
+                  type="number"
+                  min="1"
+                  max="1440"
+                >
+              </label>
+            </div>
+
+            <label>
+              Дедлайн (можно начать до)
+              <input v-model="subjectForm.available_until" type="datetime-local">
+              <small class="muted">
+                Пустое поле — без дедлайна. Время хранится в UTC, вводится по часовому поясу браузера.
+              </small>
+            </label>
+
+            <label>
+              Статус теста
+              <select v-model="subjectForm.status">
+                <option value="draft">Черновик</option>
+                <option value="published">Опубликован</option>
+                <option value="archived">В архиве</option>
+              </select>
+            </label>
+
             <label class="checkbox-label">
               <input v-model="subjectForm.is_active" type="checkbox">
               Активный предмет
@@ -650,8 +1019,17 @@ onMounted(async () => {
               <p v-if="subject.description">{{ subject.description }}</p>
               <p class="muted">
                 {{ subject.is_active ? 'Активен' : 'Неактивен' }}
+                · {{ subject.status === 'draft' ? 'черновик' : subject.status === 'archived' ? 'архив' : 'опубликован' }}
                 <span v-if="subject.max_attempts">
                   · Лимит попыток: {{ subject.max_attempts }}
+                </span>
+              </p>
+              <p class="muted">
+                Вопросов: {{ subject.questions_total ?? subject.questions_count ?? 0 }}
+                · В попытке: {{ subject.questions_count }}
+                · Время: {{ subject.duration_minutes }} мин
+                <span v-if="subject.available_until">
+                  · Дедлайн: {{ formatDate(subject.available_until) }}
                 </span>
               </p>
               <p v-if="subject.material_original_name" class="muted">
@@ -727,6 +1105,75 @@ onMounted(async () => {
               Пользователей пока нет.
             </p>
 
+            <form class="subject-form" @submit.prevent="addUser">
+              <h3>Новый пользователь</h3>
+
+              <div class="field-grid">
+                <label>
+                  ФИО
+                  <input
+                    v-model.trim="newUserForm.name"
+                    type="text"
+                    maxlength="300"
+                    required
+                  >
+                </label>
+
+                <label>
+                  Почта
+                  <input
+                    v-model.trim="newUserForm.email"
+                    type="email"
+                    required
+                  >
+                </label>
+              </div>
+
+              <div class="field-grid">
+                <label>
+                  Пароль
+                  <input
+                    v-model="newUserForm.password"
+                    type="password"
+                    minlength="8"
+                    autocomplete="new-password"
+                    required
+                  >
+                </label>
+
+                <label>
+                  Роль
+                  <select v-model="newUserForm.role">
+                    <option
+                      v-for="role in availableRoles"
+                      :key="role.value"
+                      :value="role.value"
+                    >
+                      {{ role.label }}
+                    </option>
+                  </select>
+                </label>
+              </div>
+
+              <label>
+                Направление
+                <select v-model="newUserForm.direction_id">
+                  <option value="">Не задано</option>
+                  <option
+                    v-for="direction in adminDirections"
+                    :key="direction.id"
+                    :value="direction.id"
+                  >
+                    {{ direction.name }}
+                  </option>
+                </select>
+              </label>
+
+              <button :disabled="busy" type="submit">
+                {{ busy ? 'Создаём…' : 'Добавить пользователя' }}
+              </button>
+            </form>
+
             <article
               v-for="account in adminUsers"
               :key="account.id"
@@ -760,7 +1207,216 @@ onMounted(async () => {
                   Нельзя изменить собственную роль.
                 </small>
               </label>
+
+              <button
+                class="danger-button"
+                type="button"
+                :disabled="busy || account.id === user.id"
+                @click="deleteUser(account)"
+              >
+                Удалить
+              </button>
             </article>
+          </section>
+        </section>
+
+        <section v-if="user.role === 'admin'" class="admin-section">
+          <div class="section-heading">
+            <span class="section-number">03</span>
+            <div>
+              <p class="section-kicker">Общий банк</p>
+              <h2>Вопросы, материалы и ИИ</h2>
+              <p class="muted">
+                Эти данные общие с Android-приложением: изменил здесь — увидел на телефоне, и наоборот.
+              </p>
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <label>
+              Предмет для вопросов
+              <select
+                :value="questionsSubjectId"
+                @change="loadQuestions($event.target.value)"
+              >
+                <option value="">Выберите предмет</option>
+                <option
+                  v-for="subject in adminSubjects"
+                  :key="subject.external_id"
+                  :value="subject.external_id"
+                >
+                  {{ subject.name }}
+                </option>
+              </select>
+            </label>
+
+            <label>
+              Предмет для материалов
+              <select
+                :value="materialsSubjectId"
+                @change="loadMaterials($event.target.value)"
+              >
+                <option value="">Выберите предмет</option>
+                <option
+                  v-for="subject in adminSubjects"
+                  :key="subject.external_id"
+                  :value="subject.external_id"
+                >
+                  {{ subject.name }}
+                </option>
+              </select>
+            </label>
+          </div>
+
+          <form v-if="questionsSubjectId" class="subject-form" @submit.prevent="addQuestion">
+            <h3>Добавить вопрос</h3>
+
+            <label>
+              Текст вопроса
+              <textarea v-model="questionForm.text" rows="3" maxlength="20000" required />
+            </label>
+
+            <div class="field-grid">
+              <label>
+                Максимальный балл
+                <input v-model.number="questionForm.max_score" type="number" min="0.01" step="0.01">
+              </label>
+
+              <label>
+                Ключевые пункты (по одному в строке, «пункт | цитата»)
+                <textarea v-model="questionForm.points" rows="3" />
+              </label>
+            </div>
+
+            <button :disabled="busy" type="submit">
+              {{ busy ? 'Сохраняем…' : 'Добавить в банк' }}
+            </button>
+          </form>
+
+          <div v-if="questionsSubjectId" class="item">
+            <h3>Вопросы выбранного предмета</h3>
+            <p v-if="adminQuestions.length === 0" class="muted">Вопросов пока нет.</p>
+            <article
+              v-for="question in adminQuestions"
+              :key="question.id"
+              class="item admin-item"
+            >
+              <div>
+                <p>{{ question.text }}</p>
+                <p class="muted">
+                  Максимум: {{ question.max_score }}
+                  · Пунктов: {{ question.points?.length || 0 }}
+                  · Статус: {{ question.status }}
+                </p>
+              </div>
+              <button
+                class="danger-button"
+                type="button"
+                :disabled="busy"
+                @click="deleteQuestion(question)"
+              >
+                В архив
+              </button>
+            </article>
+          </div>
+
+          <div v-if="materialsSubjectId" class="item">
+            <h3>Материалы выбранного предмета</h3>
+            <p v-if="adminMaterials.length === 0" class="muted">
+              Материалов, загруженных с Android, пока нет.
+            </p>
+            <article
+              v-for="material in adminMaterials"
+              :key="material.id"
+              class="item admin-item"
+            >
+              <div>
+                <p>{{ material.originalName }}</p>
+                <p class="muted">
+                  {{ Math.round((material.sizeBytes || 0) / 1024) }} КБ
+                  · {{ material.mimeType }}
+                  · {{ material.status }}
+                </p>
+              </div>
+              <button
+                class="secondary-button"
+                type="button"
+                @click="downloadMaterial(material)"
+              >
+                Скачать
+              </button>
+            </article>
+          </div>
+
+          <section class="user-management">
+            <h3>Модели и промпты</h3>
+
+            <p v-if="adminAi.models?.length === 0" class="muted">
+              Модели ещё не заполнены (нужен seed на сервере).
+            </p>
+
+            <div class="field-grid">
+              <label>
+                Модель генерации вопросов
+                <select v-model="aiForm.generationModelCode">
+                  <option value="">Не выбрана</option>
+                  <option
+                    v-for="model in adminAi.models"
+                    :key="model.code"
+                    :value="model.code"
+                  >
+                    {{ model.displayName }}
+                  </option>
+                </select>
+              </label>
+
+              <label>
+                Модель проверки ответов
+                <select v-model="aiForm.evaluationModelCode">
+                  <option value="">Не выбрана</option>
+                  <option
+                    v-for="model in adminAi.models"
+                    :key="model.code"
+                    :value="model.code"
+                  >
+                    {{ model.displayName }}
+                  </option>
+                </select>
+              </label>
+            </div>
+
+            <div class="button-row">
+              <button :disabled="busy" type="button" @click="saveAiSettings">
+                {{ busy ? 'Сохраняем…' : 'Сохранить модели' }}
+              </button>
+            </div>
+
+            <label>
+              Промпт
+              <select
+                :value="aiForm.promptCode"
+                @change="selectPrompt($event.target.value)"
+              >
+                <option
+                  v-for="prompt in adminAi.prompts"
+                  :key="prompt.code"
+                  :value="prompt.code"
+                >
+                  {{ prompt.title }} (v{{ prompt.version }})
+                </option>
+              </select>
+            </label>
+
+            <label>
+              Текст промпта
+              <textarea v-model="aiForm.promptBody" rows="8" maxlength="200000" />
+            </label>
+
+            <div class="button-row">
+              <button :disabled="busy || !aiForm.promptBody.trim()" type="button" @click="savePrompt">
+                {{ busy ? 'Сохраняем…' : 'Сохранить новую версию' }}
+              </button>
+            </div>
           </section>
         </section>
 
@@ -826,7 +1482,13 @@ onMounted(async () => {
                   </span>
                   <small>
                     {{ formatDate(attempt.started_at) }}
-                    <template v-if="attempt.result">
+                    <template v-if="attemptPercent(attempt) !== null">
+                      · {{ attemptPercent(attempt) }}%
+                      <template v-if="attemptGrade(attempt)">
+                        ({{ attemptGrade(attempt) }})
+                      </template>
+                    </template>
+                    <template v-else-if="attempt.result">
                       · {{ resultSummary(attempt.result) }}
                     </template>
                   </small>
@@ -856,20 +1518,40 @@ onMounted(async () => {
               </button>
             </div>
 
-            <section v-if="currentAttempt.result" class="result-panel">
+            <section v-if="currentAttempt.result || attemptPercent(currentAttempt) !== null" class="result-panel">
               <h3>Результат</h3>
+              <p v-if="attemptPercent(currentAttempt) !== null" class="result-score">
+                Итог: {{ attemptPercent(currentAttempt) }}%
+                <template v-if="attemptGrade(currentAttempt)">
+                  · оценка {{ attemptGrade(currentAttempt) }}
+                </template>
+              </p>
               <p
-                v-if="typeof currentAttempt.result.score === 'number'"
+                v-else-if="typeof currentAttempt.result.score === 'number'"
                 class="result-score"
               >
                 Итог: {{ Math.round(currentAttempt.result.score * 100) }}%
               </p>
-              <p v-if="currentAttempt.result.needs_review" class="muted">
+              <p v-if="currentAttempt.needs_review || currentAttempt.result?.needs_review" class="muted">
                 Требуется дополнительная проверка преподавателем.
               </p>
-              <p v-if="currentAttempt.result.comment">
+              <p v-if="currentAttempt.result?.comment">
                 {{ currentAttempt.result.comment }}
               </p>
+              <div v-if="currentAttempt.result?.questions?.length" class="answer-review-list">
+                <article
+                  v-for="item in currentAttempt.result.questions"
+                  :key="item.position || item.text"
+                  class="answer-review"
+                >
+                  <p><strong>Вопрос:</strong> {{ item.text }}</p>
+                  <p v-if="item.answer"><strong>Ответ:</strong> {{ item.answer }}</p>
+                  <p class="muted">
+                    Балл: {{ item.score ?? 0 }} / {{ item.maxScore ?? 0 }}
+                  </p>
+                  <p v-if="item.feedback">{{ item.feedback }}</p>
+                </article>
+              </div>
               <details>
                 <summary>Подробности оценки</summary>
                 <pre>{{ formatResult(currentAttempt.result) }}</pre>
@@ -1371,6 +2053,33 @@ select:disabled {
 .subsection-title {
   margin: 0;
   font-size: 16px;
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.answer-review-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.answer-review {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.answer-review p {
+  margin: 0 0 6px;
+}
+
+.answer-review p:last-child {
+  margin-bottom: 0;
 }
 
 label {

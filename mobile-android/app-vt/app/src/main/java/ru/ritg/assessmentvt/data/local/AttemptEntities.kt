@@ -77,6 +77,8 @@ data class AttemptEntity(
     val gradingPromptVersionId: String? = null,
     val ip: String? = null,
     val userAgent: String? = null,
+    /** Когда попытка успешно отправлена на сервер; null — ещё не отправлена. */
+    val syncedAt: Long? = null,
     val createdAt: Long = nowMillis(),
     val updatedAt: Long = nowMillis()
 )
