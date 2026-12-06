@@ -25,7 +25,7 @@ docker compose up --build
 
 Первый администратор: `admin@ulstu.ru` / `Vt#Admin2026` — смените пароль.
 
-Подробности — в [docs/mobile-web-integration.md](docs/mobile-web-integration.md).
+Подробности — в [docs/mobile-web-integration.md](docs/mobile-web-integration.md), инструкция по серверу — в [docs/deployment-timeweb.md](docs/deployment-timeweb.md).
 
 ## Android
 

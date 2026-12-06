@@ -1,0 +1,73 @@
+# Продакшен-надстройка: Caddy с автоматическим HTTPS.
+# Запуск:
+#   docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+#
+# Перед запуском в .env должны быть DOMAIN, ACME_EMAIL, APP_KEY,
+# пароль PostgreSQL, AI_AGENT_TOKEN и реальные SMTP-параметры.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Укажите DOMAIN в .env}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.ru}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+      - frontend
+
+  backend:
+    environment:
+      APP_URL: https://${DOMAIN}
+      FRONTEND_URL: https://${DOMAIN}
+      CORS_ALLOWED_ORIGINS: https://${DOMAIN}
+      SANCTUM_STATEFUL_DOMAINS: ${DOMAIN}
+      MAIL_MAILER: smtp
+      MAIL_HOST: ${MAIL_HOST:-smtp.yandex.ru}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-ssl}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@example.ru}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI Assessment Platform}
+
+  frontend:
+    environment:
+      NUXT_PUBLIC_API_BASE: https://${DOMAIN}
+
+  ai-agent:
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
+    depends_on:
+      - ollama
+
+  # CPU-вариант Ollama. Для GPU раскомментируйте deploy/reservations ниже
+  # после установки NVIDIA Container Toolkit.
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    expose:
+      - "11434"
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+volumes:
+  caddy_data:
+  caddy_config:
+  ollama_data:

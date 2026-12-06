@@ -1,0 +1,19 @@
+# Caddy для одного домена: /api и /sanctum — в Laravel, остальное — в Nuxt.
+# Домен и e-mail для Let's Encrypt берутся из .env (DOMAIN, ACME_EMAIL).
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	@backend path /api/* /sanctum/*
+	handle @backend {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}
