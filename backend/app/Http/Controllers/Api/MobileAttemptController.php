@@ -95,7 +95,7 @@ class MobileAttemptController extends Controller
             'messages.*.role' => ['required', Rule::in(['user', 'assistant', 'system'])],
             'messages.*.message_type' => ['nullable', Rule::in(['question', 'answer', 'feedback', 'system'])],
             'messages.*.question_id' => ['nullable', 'uuid'],
-            'messages.*.content' => ['present', 'string', 'max:100000'],
+            'messages.*.content' => ['nullable', 'string', 'max:100000'],
             'messages.*.content_format' => ['nullable', Rule::in(['text', 'markdown', 'json'])],
             'messages.*.metadata' => ['nullable', 'array'],
         ]);
@@ -171,7 +171,7 @@ class MobileAttemptController extends Controller
                     'role' => $message['role'],
                     'message_type' => $message['message_type'] ?? 'feedback',
                     'question_external_id' => $message['question_id'] ?? null,
-                    'content' => $message['content'],
+                    'content' => (string) ($message['content'] ?? ''),
                     'content_format' => $message['content_format'] ?? 'text',
                     'metadata' => $message['metadata'] ?? null,
                 ]);

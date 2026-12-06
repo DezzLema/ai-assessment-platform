@@ -11,9 +11,17 @@ plugins {
  * через -PAPI_BASE_URL=... или переменную окружения API_BASE_URL.
  * Для эмулятора по умолчанию используется 10.0.2.2 (хост-машина).
  */
-val apiBaseUrl: String = (project.findProperty("API_BASE_URL") as String?)
+val configuredApiBaseUrl: String? = (project.findProperty("API_BASE_URL") as String?)
     ?: System.getenv("API_BASE_URL")
-    ?: "http://10.0.2.2:8000"
+
+/** Для эмулятора: 10.0.2.2 — это хост-машина разработчика. */
+val debugApiBaseUrl: String = configuredApiBaseUrl ?: "http://10.0.2.2:8000"
+
+/**
+ * В релизе HTTP запрещён требованиями Google Play/RuStore.
+ * Адрес обязан быть передан через -PAPI_BASE_URL=https://...
+ */
+val releaseApiBaseUrl: String = configuredApiBaseUrl ?: "https://api.example.invalid"
 
 android {
     namespace = "ru.ritg.assessmentvt"
@@ -30,11 +38,12 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        buildConfigField("String", "API_BASE_URL", "\"$debugApiBaseUrl\"")
     }
 
     buildTypes {
         release {
+            buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
             isMinifyEnabled = true
             isShrinkResources = true // В новых версиях используется isMinifyEnabled
             proguardFiles(

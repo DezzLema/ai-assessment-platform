@@ -2,7 +2,7 @@
 set -e
 
 if [ -z "$APP_KEY" ]; then
-    php artisan key:generate --force
+    export APP_KEY="$(php artisan key:generate --show)"
 fi
 
 php artisan config:clear

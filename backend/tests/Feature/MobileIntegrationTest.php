@@ -266,6 +266,35 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonFragment(['role' => 'teacher']);
     }
 
+    public function test_skipped_answer_message_can_be_empty(): void
+    {
+        $student = $this->createUser('student');
+        $admin = $this->createUser('admin');
+        $subject = $this->createSubject($admin);
+        $attemptId = (string) Str::uuid();
+
+        $this->actingAs($student)
+            ->postJson('/api/mobile/attempts', [
+                'id' => $attemptId,
+                'subject_id' => $subject->external_id,
+                'status' => 'graded',
+                'started_at' => now()->subMinutes(10)->toIso8601ZuluString(),
+                'expires_at' => now()->addMinutes(10)->toIso8601ZuluString(),
+                'finished_at' => now()->toIso8601ZuluString(),
+                'percent' => 0,
+                'messages' => [
+                    [
+                        'sequence' => 1,
+                        'role' => 'user',
+                        'message_type' => 'answer',
+                        'content' => '',
+                    ],
+                ],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.messages.0.content', '');
+    }
+
     public function test_android_attempt_upload_is_idempotent(): void
     {
         $student = $this->createUser('student');

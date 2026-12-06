@@ -25,6 +25,8 @@ return [
         'text/markdown',
         'application/msword',
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     ],
 
     'material_max_kb' => (int) env('MOBILE_MATERIAL_MAX_KB', 51200),

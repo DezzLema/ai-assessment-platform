@@ -309,7 +309,8 @@ async function loadMaterials(subjectId) {
 
 async function downloadMaterial(material) {
   try {
-    const blob = await $fetch(material.downloadUrl, {
+    const path = new URL(material.downloadUrl, config.public.apiBase).pathname
+    const blob = await $fetch(path, {
       baseURL: config.public.apiBase,
       credentials: 'include',
       responseType: 'blob',
