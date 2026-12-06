@@ -71,7 +71,7 @@ class MobileSubjectController extends Controller
 
     public function update(Request $request, string $externalId, AuditLogger $audit): JsonResponse
     {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $subject = Subject::where('external_id', $externalId)->firstOrFail();
         $validated = $this->validatePayload($request, false);
@@ -154,7 +154,7 @@ class MobileSubjectController extends Controller
         string $externalId,
         AuditLogger $audit
     ): JsonResponse {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $subject = Subject::where('external_id', $externalId)->firstOrFail();
         $validated = $this->validateQuestion($request, true);
@@ -180,7 +180,7 @@ class MobileSubjectController extends Controller
         string $questionExternalId,
         AuditLogger $audit
     ): JsonResponse {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $subject = Subject::where('external_id', $externalId)->firstOrFail();
         $question = Question::where('external_id', $questionExternalId)
@@ -231,7 +231,7 @@ class MobileSubjectController extends Controller
         string $questionExternalId,
         AuditLogger $audit
     ): JsonResponse {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $subject = Subject::where('external_id', $externalId)->firstOrFail();
         $question = Question::where('external_id', $questionExternalId)
@@ -261,7 +261,7 @@ class MobileSubjectController extends Controller
         string $externalId,
         AuditLogger $audit
     ): JsonResponse {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $subject = Subject::where('external_id', $externalId)->firstOrFail();
 

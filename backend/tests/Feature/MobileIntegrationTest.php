@@ -427,6 +427,73 @@ class MobileIntegrationTest extends TestCase
         ]);
     }
 
+    public function test_staff_cannot_modify_subjects_or_questions_through_mobile_api(): void
+    {
+        $admin = $this->createUser('admin');
+        $staff = $this->createUser('teacher');
+        $subject = $this->createSubject($admin);
+        $questionId = (string) Str::uuid();
+
+        $this->actingAs($admin)
+            ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/questions", [
+                'id' => $questionId,
+                'text' => 'Исходный текст вопроса',
+                'points' => [
+                    ['text' => 'Критерий оценки'],
+                ],
+            ])
+            ->assertCreated();
+
+        $this->actingAs($staff)
+            ->patchJson("/api/mobile/admin/subjects/{$subject->external_id}", [
+                'title' => 'Изменённый предмет',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/questions", [
+                'id' => (string) Str::uuid(),
+                'text' => 'Новый вопрос',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->patchJson(
+                "/api/mobile/admin/subjects/{$subject->external_id}/questions/{$questionId}",
+                ['text' => 'Изменённый вопрос']
+            )
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->deleteJson(
+                "/api/mobile/admin/subjects/{$subject->external_id}/questions/{$questionId}"
+            )
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/questions/batch", [
+                'questions' => [
+                    [
+                        'id' => (string) Str::uuid(),
+                        'text' => 'Пакетный вопрос',
+                    ],
+                ],
+            ])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('subjects', [
+            'id' => $subject->id,
+            'name' => 'Тестовый предмет',
+        ]);
+
+        $this->assertDatabaseHas('questions', [
+            'external_id' => $questionId,
+            'text' => 'Исходный текст вопроса',
+            'deleted_at' => null,
+        ]);
+
+        $this->assertDatabaseCount('questions', 1);
+    }
     private function createUser(string $mobileRole): User
     {
         $role = User::roleFromMobile($mobileRole);
