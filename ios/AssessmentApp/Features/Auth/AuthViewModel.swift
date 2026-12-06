@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import SwiftData
 
 @MainActor
 final class AuthViewModel: ObservableObject {
@@ -9,41 +10,67 @@ final class AuthViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var errorMessage: String?
     
+    // Состояние подтверждения регистрации (6-значный код)
     @Published var isAwaitingVerification = false
+    @Published var pendingFullName = ""
     @Published var pendingEmail = ""
+    @Published var pendingPassword = ""
+    @Published var pendingDirectionId: UUID?
+    @Published var debugVerificationCode: String?
     
-    private let authService: AuthServiceProtocol
+    private let authService: RemoteAuthCapable
     private let keychain = KeychainManager.shared
-    private let userCacheKey = "cached_user_profile"
+    private let localDB = LocalDatabaseManager.shared
+    private var sessionObserver: AnyCancellable?
     
-    init(authService: AuthServiceProtocol = MockAuthService()) {
+    init(authService: RemoteAuthCapable = RemoteAuthService.shared) {
         self.authService = authService
         restoreSession()
+        observeUnauthorizedEvents()
     }
     
     var isAuthenticated: Bool {
         currentUser != nil
     }
     
+    private func observeUnauthorizedEvents() {
+        sessionObserver = NotificationCenter.default.publisher(for: .apiSessionExpired)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.forceLocalLogout()
+            }
+    }
+    
     private func restoreSession() {
-        guard keychain.read(for: .accessToken) != nil,
-              let data = UserDefaults.standard.data(forKey: userCacheKey),
-              let savedUser = try? JSONDecoder().decode(UserProfile.self, from: data) else {
-            return
+        guard keychain.read(for: .accessToken) != nil else { return }
+        let descriptor = FetchDescriptor<CachedUserEntity>(
+            sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
+        )
+        if let cached = try? localDB.context.fetch(descriptor).first {
+            self.currentUser = cached.toDomain()
         }
-        self.currentUser = savedUser
+        
+        // Фоново обновляем профиль с сервера, чтобы подхватить смену роли или блокировку
+        Task {
+            if let freshUser = try? await authService.fetchCurrentUser() {
+                self.currentUser = freshUser
+            }
+        }
     }
     
     private func persistUserCache() {
-        if let user = currentUser, let data = try? JSONEncoder().encode(user) {
-            UserDefaults.standard.set(data, forKey: userCacheKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: userCacheKey)
+        try? localDB.context.delete(model: CachedUserEntity.self)
+        if let user = currentUser {
+            localDB.context.insert(CachedUserEntity(from: user))
         }
+        try? localDB.context.save()
     }
     
+    // MARK: - Вход (без кода подтверждения)
+    
     func login(email: String, password: String) async {
-        guard !email.trimmingCharacters(in: .whitespaces).isEmpty else {
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanEmail.isEmpty else {
             errorMessage = "Введите электронную почту"
             return
         }
@@ -51,49 +78,11 @@ final class AuthViewModel: ObservableObject {
             errorMessage = "Введите пароль"
             return
         }
+        
         isLoading = true
         errorMessage = nil
         do {
-            try await authService.login(email: email, password: password)
-            pendingEmail = email
-            isAwaitingVerification = true
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        isLoading = false
-    }
-    
-    func register(fullName: String, email: String, password: String, direction: String) async {
-        guard !fullName.trimmingCharacters(in: .whitespaces).isEmpty else {
-            errorMessage = "Введите ФИО полностью"
-            return
-        }
-        guard !email.trimmingCharacters(in: .whitespaces).isEmpty else {
-            errorMessage = "Введите электронную почту"
-            return
-        }
-        guard !password.isEmpty else {
-            errorMessage = "Придумайте пароль"
-            return
-        }
-        isLoading = true
-        errorMessage = nil
-        do {
-            try await authService.register(fullName: fullName, email: email, password: password, direction: direction)
-            pendingEmail = email
-            isAwaitingVerification = true
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        isLoading = false
-    }
-    
-    func verifyCode(_ code: String) async {
-        isLoading = true
-        errorMessage = nil
-        do {
-            let user = try await authService.verifyEmailCode(email: pendingEmail, code: code)
-            keychain.save("jwt_token_\(user.id.uuidString)", for: .accessToken)
+            let user = try await authService.loginWithToken(email: cleanEmail, password: password)
             currentUser = user
             isAwaitingVerification = false
         } catch {
@@ -102,18 +91,107 @@ final class AuthViewModel: ObservableObject {
         isLoading = false
     }
     
+    // MARK: - Регистрация (шаг 1: отправка 6-значного кода на почту)
+    
+    func register(fullName: String, email: String, password: String, directionId: UUID?) async {
+        let cleanName = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        guard !cleanName.isEmpty else {
+            errorMessage = "Введите ФИО полностью"
+            return
+        }
+        guard !cleanEmail.isEmpty else {
+            errorMessage = "Введите электронную почту"
+            return
+        }
+        guard password.count >= 6 else {
+            errorMessage = "Пароль должен содержать минимум 6 символов"
+            return
+        }
+        
+        isLoading = true
+        errorMessage = nil
+        do {
+            let debugCode = try await authService.requestRegistrationCode(email: cleanEmail)
+            pendingFullName = cleanName
+            pendingEmail = cleanEmail
+            pendingPassword = password
+            pendingDirectionId = directionId
+            debugVerificationCode = debugCode
+            isAwaitingVerification = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+    
+    // MARK: - Регистрация (шаг 2: проверка 6-значного кода)
+    
+    func verifyCode(_ code: String) async {
+        let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleanCode.count == 6 else {
+            errorMessage = "Введите 6-значный код из письма"
+            return
+        }
+        
+        isLoading = true
+        errorMessage = nil
+        do {
+            let user = try await authService.verifyRegistration(
+                fullName: pendingFullName,
+                email: pendingEmail,
+                password: pendingPassword,
+                code: cleanCode,
+                directionId: pendingDirectionId
+            )
+            currentUser = user
+            isAwaitingVerification = false
+            pendingPassword = ""
+            debugVerificationCode = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+    
+    func resendRegistrationCode() async {
+        guard !pendingEmail.isEmpty else { return }
+        isLoading = true
+        errorMessage = nil
+        do {
+            debugVerificationCode = try await authService.requestRegistrationCode(email: pendingEmail)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+    
+    // MARK: - Выход и удаление аккаунта
+    
     func logout() {
+        Task {
+            await authService.logoutFromServer()
+        }
+        forceLocalLogout()
+    }
+    
+    func forceLocalLogout() {
         keychain.clearAllTokens()
+        localDB.clearAllUserData()
         currentUser = nil
         isAwaitingVerification = false
         pendingEmail = ""
+        pendingPassword = ""
+        debugVerificationCode = nil
     }
     
     func deleteAccount() async {
         isLoading = true
+        errorMessage = nil
         do {
             try await authService.deleteAccount()
-            logout()
+            forceLocalLogout()
         } catch {
             errorMessage = error.localizedDescription
         }

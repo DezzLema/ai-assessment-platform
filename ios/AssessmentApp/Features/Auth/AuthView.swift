@@ -1,4 +1,13 @@
 import SwiftUI
+import SwiftData
+
+private struct PublicDirectionsResponseDto: Decodable {
+    struct Item: Decodable {
+        let id: String
+        let name: String
+    }
+    let data: [Item]
+}
 
 struct AuthView: View {
     @EnvironmentObject var themeManager: ThemeManager
@@ -8,7 +17,8 @@ struct AuthView: View {
     @State private var fullName = ""
     @State private var email = ""
     @State private var password = ""
-    @State private var selectedDirection = OrganizationBrand.current.availableDirections.first ?? ""
+    @State private var directions: [Direction] = []
+    @State private var selectedDirectionId: UUID?
     @State private var showLoginHint = false
     
     var body: some View {
@@ -21,6 +31,9 @@ struct AuthView: View {
                 }
             }
             .background(themeManager.backgroundColor)
+            .task {
+                await loadDirections()
+            }
             .sheet(isPresented: $authViewModel.isAwaitingVerification) {
                 VerificationCodeSheet(authViewModel: authViewModel)
                     .presentationDetents([.medium])
@@ -28,10 +41,43 @@ struct AuthView: View {
         }
     }
     
-    // MARK: - Экран входа/регистрации в стиле СДО УлГТУ (как на скриншоте)
+    private func loadDirections() async {
+        // Сначала пробуем загрузить актуальные направления с сервера
+        if let response: PublicDirectionsResponseDto = try? await APIClient.shared.request(
+            endpoint: "/api/directions",
+            method: .get,
+            requiresAuth: false
+        ) {
+            let mapped = response.data.enumerated().compactMap { idx, item -> Direction? in
+                guard let uuid = UUID(uuidString: item.id) else { return nil }
+                return Direction(id: uuid, code: nil, title: item.name, description: nil, sortOrder: idx, isActive: true)
+            }
+            if !mapped.isEmpty {
+                directions = mapped
+                if selectedDirectionId == nil {
+                    selectedDirectionId = mapped.first?.id
+                }
+                return
+            }
+        }
+        
+        // Fallback: кэш SwiftData или локальный список бренда
+        let descriptor = FetchDescriptor<CachedDirectionEntity>(sortBy: [SortDescriptor(\.sortOrder)])
+        if let cached = try? LocalDatabaseManager.shared.context.fetch(descriptor), !cached.isEmpty {
+            directions = cached.map { $0.toDomain() }
+        } else {
+            directions = OrganizationBrand.current.availableDirections.enumerated().map { idx, title in
+                Direction(id: UUID(), code: nil, title: title, description: nil, sortOrder: idx, isActive: true)
+            }
+        }
+        if selectedDirectionId == nil {
+            selectedDirectionId = directions.first?.id
+        }
+    }
+    
+    // MARK: - Экран входа/регистрации в стиле СДО УлГТУ
     private var ulstuAuthContent: some View {
         VStack(spacing: 18) {
-            // Эмблема УлГТУ
             VStack(spacing: 10) {
                 UlstuEmblemView(color: themeManager.accentColor)
                     .frame(width: 150, height: 76)
@@ -43,7 +89,6 @@ struct AuthView: View {
             }
             .padding(.top, 24)
             
-            // Заголовок как на скриншоте СДО УлГТУ
             VStack(spacing: 4) {
                 Text(isRegisterMode ? "Регистрация" : "Вход")
                     .font(.system(size: 30, weight: .medium))
@@ -55,7 +100,6 @@ struct AuthView: View {
             }
             .padding(.top, 4)
             
-            // Поля ввода в строгом прямоугольном стиле
             VStack(spacing: 12) {
                 if isRegisterMode {
                     TextField("ФИО (Иванов Иван Иванович)", text: $fullName)
@@ -68,9 +112,9 @@ struct AuthView: View {
                                 .stroke(Color(.systemGray3), lineWidth: 1)
                         )
                     
-                    Picker("Направление", selection: $selectedDirection) {
-                        ForEach(OrganizationBrand.current.availableDirections, id: \.self) { dir in
-                            Text(dir).tag(dir)
+                    Picker("Направление", selection: $selectedDirectionId) {
+                        ForEach(directions) { dir in
+                            Text(dir.title).tag(Optional(dir.id))
                         }
                     }
                     .pickerStyle(.menu)
@@ -84,7 +128,6 @@ struct AuthView: View {
                     )
                 }
                 
-                // Поле Логин / Email с кнопкой "?" справа как на скриншоте
                 HStack(spacing: 0) {
                     TextField("Логин или email (student@ulstu.ru)", text: $email)
                         .keyboardType(.emailAddress)
@@ -134,11 +177,15 @@ struct AuthView: View {
                     .multilineTextAlignment(.center)
             }
             
-            // Широкая прямоугольная кнопка "Войти" (#0B5694)
             Button {
                 Task {
                     if isRegisterMode {
-                        await authViewModel.register(fullName: fullName, email: email, password: password, direction: selectedDirection)
+                        await authViewModel.register(
+                            fullName: fullName,
+                            email: email,
+                            password: password,
+                            directionId: selectedDirectionId
+                        )
                     } else {
                         await authViewModel.login(email: email, password: password)
                     }
@@ -148,7 +195,7 @@ struct AuthView: View {
                     if authViewModel.isLoading {
                         ProgressView().tint(.white)
                     } else {
-                        Text(isRegisterMode ? "Зарегистрироваться" : "Войти")
+                        Text(isRegisterMode ? "Получить код подтверждения" : "Войти")
                             .font(.body.weight(.medium))
                     }
                 }
@@ -160,7 +207,6 @@ struct AuthView: View {
             }
             .disabled(authViewModel.isLoading)
             
-            // Переключение между входом и регистрацией в стиле синих ссылок УлГТУ
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     isRegisterMode.toggle()
@@ -221,9 +267,9 @@ struct AuthView: View {
                         Text("Отдел / Специализация")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
-                        Picker("Направление", selection: $selectedDirection) {
-                            ForEach(OrganizationBrand.current.availableDirections, id: \.self) { dir in
-                                Text(dir).tag(dir)
+                        Picker("Направление", selection: $selectedDirectionId) {
+                            ForEach(directions) { dir in
+                                Text(dir.title).tag(Optional(dir.id))
                             }
                         }
                         .pickerStyle(.menu)
@@ -249,7 +295,7 @@ struct AuthView: View {
                     Text("Пароль")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    SecureField("Введите пароль", text: $password)
+                    SecureField("Введите пароль (минимум 6 символов)", text: $password)
                         .textContentType(isRegisterMode ? .newPassword : .password)
                         .padding(14)
                         .brandCardStyle()
@@ -266,7 +312,12 @@ struct AuthView: View {
             Button {
                 Task {
                     if isRegisterMode {
-                        await authViewModel.register(fullName: fullName, email: email, password: password, direction: selectedDirection)
+                        await authViewModel.register(
+                            fullName: fullName,
+                            email: email,
+                            password: password,
+                            directionId: selectedDirectionId
+                        )
                     } else {
                         await authViewModel.login(email: email, password: password)
                     }
@@ -276,7 +327,7 @@ struct AuthView: View {
                     if authViewModel.isLoading {
                         ProgressView().tint(.white)
                     } else {
-                        Text(isRegisterMode ? "Зарегистрироваться" : "Войти")
+                        Text(isRegisterMode ? "Получить код" : "Войти")
                             .fontWeight(.semibold)
                     }
                 }
@@ -290,19 +341,16 @@ struct AuthView: View {
     }
 }
 
-/// Векторный стилизованный логотип УлГТУ («тарелка» + академическая шапочка-буква К)
 struct UlstuEmblemView: View {
     let color: Color
     
     var body: some View {
-        // Если в Assets добавите картинку "UlstuLogo", она отобразится автоматически
         if UIImage(named: "UlstuLogo") != nil {
             Image("UlstuLogo")
                 .resizable()
                 .scaledToFit()
         } else {
             ZStack {
-                // Левая угловая дуга-шапочка
                 Path { path in
                     path.move(to: CGPoint(x: 42, y: 12))
                     path.addLine(to: CGPoint(x: 16, y: 36))
@@ -310,14 +358,12 @@ struct UlstuEmblemView: View {
                 }
                 .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
                 
-                // Кисточка слева
                 Path { path in
                     path.move(to: CGPoint(x: 16, y: 36))
                     path.addLine(to: CGPoint(x: 16, y: 54))
                 }
                 .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 
-                // Верхний и нижний купол «тарелки»
                 VStack(spacing: 4) {
                     Capsule()
                         .stroke(color, lineWidth: 3)
@@ -347,7 +393,7 @@ struct VerificationCodeSheet: View {
     @State private var code = ""
     
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 20) {
             Capsule()
                 .fill(Color.secondary.opacity(0.3))
                 .frame(width: 40, height: 5)
@@ -356,26 +402,45 @@ struct VerificationCodeSheet: View {
             VStack(spacing: 8) {
                 Text("Подтверждение почты")
                     .font(.title3.bold())
-                Text("Мы отправили 4-значный код на\n\(authViewModel.pendingEmail)")
+                Text("Мы отправили 6-значный код на\n\(authViewModel.pendingEmail)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                
+                #if DEBUG
+                if let debugCode = authViewModel.debugVerificationCode, !debugCode.isEmpty {
+                    Text("Dev-код сервера: \(debugCode)")
+                        .font(.caption.monospaced())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(themeManager.softAccentTint)
+                        .foregroundStyle(themeManager.accentColor)
+                        .clipShape(Capsule())
+                }
+                #endif
             }
             
-            TextField("0000", text: $code)
+            TextField("000000", text: $code)
                 .keyboardType(.numberPad)
-                .font(.system(size: 32, weight: .bold, design: .monospaced))
+                .textContentType(.oneTimeCode)
+                .font(.system(size: 30, weight: .bold, design: .monospaced))
                 .multilineTextAlignment(.center)
                 .padding()
                 .brandCardStyle()
                 .onChange(of: code) { _, newValue in
-                    if newValue.count > 4 { code = String(newValue.prefix(4)) }
+                    let digitsOnly = newValue.filter(\.isNumber)
+                    if digitsOnly.count > 6 {
+                        code = String(digitsOnly.prefix(6))
+                    } else if digitsOnly != newValue {
+                        code = digitsOnly
+                    }
                 }
             
             if let error = authViewModel.errorMessage {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
             }
             
             Button {
@@ -383,13 +448,30 @@ struct VerificationCodeSheet: View {
                     await authViewModel.verifyCode(code)
                 }
             } label: {
-                Text("Подтвердить и войти")
-                    .fontWeight(.semibold)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                if authViewModel.isLoading {
+                    ProgressView().tint(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                } else {
+                    Text("Подтвердить и создать аккаунт")
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                }
             }
-            .buttonStyle(BrandPrimaryButtonStyle(isDisabled: code.count < 4 || authViewModel.isLoading))
-            .disabled(code.count < 4 || authViewModel.isLoading)
+            .buttonStyle(BrandPrimaryButtonStyle(isDisabled: code.count < 6 || authViewModel.isLoading))
+            .disabled(code.count < 6 || authViewModel.isLoading)
+            
+            Button {
+                Task {
+                    await authViewModel.resendRegistrationCode()
+                }
+            } label: {
+                Text("Отправить код повторно")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(themeManager.accentColor)
+            }
+            .disabled(authViewModel.isLoading)
             
             Spacer()
         }

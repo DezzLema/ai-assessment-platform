@@ -11,16 +11,19 @@ final class TestSessionViewModel: ObservableObject {
     @Published var remainingSeconds: Int
     @Published var isLoading = false
     @Published var isSendingAnswer = false
+    @Published var errorMessage: String?
     @Published var testResult: TestResult?
     
     let subject: Subject
-    private let testService: TestSessionServiceProtocol
-    private let draftStorage = DraftStorageService.shared
+    private let remoteService = RemoteTestSessionService.shared
+    private let localDB = LocalDatabaseManager.shared
+    private var currentAttemptId: UUID?
+    private var attemptStartedAt: Date = Date()
+    private var attemptExpiresAt: Date = Date()
     private var timerCancellable: AnyCancellable?
     
-    init(subject: Subject, testService: TestSessionServiceProtocol = MockAssessmentService.shared) {
+    init(subject: Subject) {
         self.subject = subject
-        self.testService = testService
         self.remainingSeconds = subject.timeLimitMinutes * 60
     }
     
@@ -42,19 +45,43 @@ final class TestSessionViewModel: ObservableObject {
     
     func startSession() async {
         isLoading = true
+        errorMessage = nil
+        let userId = localDB.fetchCurrentUserId()
+        
         do {
-            var loadedQuestions = try await testService.startTest(subjectId: subject.id)
-            let savedDrafts = draftStorage.loadDrafts(subjectId: subject.id)
-            for idx in loadedQuestions.indices {
-                if let draft = savedDrafts[loadedQuestions[idx].id], !draft.isEmpty {
-                    loadedQuestions[idx].userAnswer = draft
+            var loadedQuestions = try await remoteService.startTest(subjectId: subject.id)
+            
+            if let existingAttempt = localDB.fetchActiveAttempt(subjectId: subject.id, userId: userId) {
+                currentAttemptId = existingAttempt.id
+                attemptStartedAt = existingAttempt.startedAt
+                attemptExpiresAt = existingAttempt.expiresAt
+                
+                let remaining = Int(existingAttempt.expiresAt.timeIntervalSinceNow)
+                if remaining > 0 {
+                    remainingSeconds = remaining
                 }
+                
+                for idx in loadedQuestions.indices {
+                    if let cachedQ = existingAttempt.questions.first(where: { $0.questionId == loadedQuestions[idx].id }) {
+                        loadedQuestions[idx].userAnswer = cachedQ.answerText
+                        loadedQuestions[idx].status = AnswerStatus(rawValue: cachedQ.answerStatusRaw) ?? .notAnswered
+                    }
+                }
+            } else {
+                attemptStartedAt = Date()
+                attemptExpiresAt = attemptStartedAt.addingTimeInterval(TimeInterval(subject.timeLimitMinutes * 60))
+                currentAttemptId = localDB.createAttempt(
+                    userId: userId,
+                    subject: subject,
+                    questions: loadedQuestions
+                )
             }
+            
             questions = loadedQuestions
             syncCurrentAnswerField()
             startTimer()
         } catch {
-            // Обработка ошибки загрузки вопросов
+            errorMessage = error.localizedDescription
         }
         isLoading = false
     }
@@ -77,7 +104,7 @@ final class TestSessionViewModel: ObservableObject {
         guard questions.indices.contains(index) else { return }
         if questions.indices.contains(currentIndex) {
             questions[currentIndex].userAnswer = currentAnswerText
-            persistDrafts()
+            persistCurrentDraft()
         }
         currentIndex = index
         syncCurrentAnswerField()
@@ -87,20 +114,36 @@ final class TestSessionViewModel: ObservableObject {
         currentAnswerText = currentQuestion?.userAnswer ?? ""
     }
     
-    private func persistDrafts() {
-        var map: [UUID: String] = [:]
-        for q in questions where !q.userAnswer.isEmpty {
-            map[q.id] = q.userAnswer
-        }
-        draftStorage.saveDrafts(subjectId: subject.id, answers: map)
+    private func persistCurrentDraft() {
+        guard let attemptId = currentAttemptId,
+              questions.indices.contains(currentIndex) else { return }
+        let q = questions[currentIndex]
+        let status: AnswerStatus = q.status == .submitted ? .submitted : (q.userAnswer.isEmpty ? .notAnswered : .draft)
+        localDB.saveAnswerDraft(
+            attemptId: attemptId,
+            questionId: q.id,
+            text: q.userAnswer,
+            status: status,
+            format: q.answerFormat
+        )
     }
     
     func skipCurrentQuestion() async {
         guard let question = currentQuestion else { return }
         questions[currentIndex].status = .skipped
         questions[currentIndex].userAnswer = currentAnswerText
-        persistDrafts()
-        try? await testService.skipQuestion(questionId: question.id)
+        
+        if let attemptId = currentAttemptId {
+            localDB.saveAnswerDraft(
+                attemptId: attemptId,
+                questionId: question.id,
+                text: currentAnswerText,
+                status: .skipped,
+                format: question.answerFormat
+            )
+        }
+        
+        try? await remoteService.skipQuestion(questionId: question.id)
         moveToNextAvailableQuestion()
     }
     
@@ -109,22 +152,57 @@ final class TestSessionViewModel: ObservableObject {
         guard !trimmed.isEmpty, let question = currentQuestion else { return }
         
         isSendingAnswer = true
+        let userId = localDB.fetchCurrentUserId()
+        let nextSequence = chatLogs.count + 1
         
         let userMsg = ChatLogMessage(
             id: UUID(),
+            attemptId: currentAttemptId,
             questionId: question.id,
-            sender: .user,
+            sequence: nextSequence,
+            role: .user,
+            messageType: .answer,
             text: trimmed,
+            contentFormat: .text,
             timestamp: Date()
         )
         chatLogs.append(userMsg)
         
         questions[currentIndex].userAnswer = trimmed
-        questions[currentIndex].status = .answered
-        persistDrafts()
+        questions[currentIndex].status = .submitted
         
-        if let aiResponse = try? await testService.submitAnswer(questionId: question.id, answer: trimmed) {
-            chatLogs.append(aiResponse)
+        if let attemptId = currentAttemptId {
+            localDB.saveAnswerDraft(
+                attemptId: attemptId,
+                questionId: question.id,
+                text: trimmed,
+                status: .submitted,
+                format: question.answerFormat
+            )
+            localDB.appendDialogMessage(attemptId: attemptId, userId: userId, message: userMsg)
+        }
+        
+        if let aiResponse = try? await remoteService.submitAnswerWithContext(
+            subjectId: subject.id,
+            question: question,
+            questionId: question.id,
+            answer: trimmed
+        ) {
+            let indexedAiMsg = ChatLogMessage(
+                id: aiResponse.id,
+                attemptId: currentAttemptId,
+                questionId: question.id,
+                sequence: chatLogs.count + 1,
+                role: .assistant,
+                messageType: .feedback,
+                text: aiResponse.text,
+                contentFormat: .text,
+                timestamp: aiResponse.timestamp
+            )
+            chatLogs.append(indexedAiMsg)
+            if let attemptId = currentAttemptId {
+                localDB.appendDialogMessage(attemptId: attemptId, userId: userId, message: indexedAiMsg)
+            }
         }
         
         isSendingAnswer = false
@@ -133,17 +211,35 @@ final class TestSessionViewModel: ObservableObject {
     func moveToNextAvailableQuestion() {
         if currentIndex + 1 < questions.count {
             selectQuestion(at: currentIndex + 1)
-        } else if let firstSkipped = questions.firstIndex(where: { $0.status == .skipped || $0.status == .unanswered }) {
+        } else if let firstSkipped = questions.firstIndex(where: { $0.status == .skipped || $0.status == .notAnswered }) {
             selectQuestion(at: firstSkipped)
         }
     }
     
     func finishTest() async {
         timerCancellable?.cancel()
+        if questions.indices.contains(currentIndex) {
+            questions[currentIndex].userAnswer = currentAnswerText
+        }
         isLoading = true
-        if let result = try? await testService.finishTest(subjectId: subject.id, answers: questions) {
-            draftStorage.clearDrafts(subjectId: subject.id)
+        errorMessage = nil
+        
+        do {
+            let result = try await remoteService.finishAttempt(
+                attemptId: currentAttemptId,
+                subjectId: subject.id,
+                assessmentId: subject.assessmentId,
+                startedAt: attemptStartedAt,
+                expiresAt: attemptExpiresAt,
+                questions: questions,
+                dialogMessages: chatLogs
+            )
+            if let attemptId = currentAttemptId {
+                localDB.markAttemptSynced(attemptId: attemptId)
+            }
             testResult = result
+        } catch {
+            errorMessage = error.localizedDescription
         }
         isLoading = false
     }

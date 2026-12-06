@@ -17,28 +17,13 @@ struct ProfileView: View {
                             Text("Направление")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Text(user.direction)
+                            Text(user.directionTitle)
                                 .font(.subheadline)
                         }
                         .padding(.vertical, 2)
                     }
-                    
-                    // Переключатель роли для тестирования интерфейса Препода и Админа на моках
-                    Section("Режим тестирования ролей (Debug)") {
-                        Picker("Текущая роль", selection: Binding(
-                            get: { user.role },
-                            set: { newRole in
-                                authViewModel.currentUser?.role = newRole
-                            }
-                        )) {
-                            ForEach(UserRole.allCases) { role in
-                                Text(role.displayName).tag(role)
-                            }
-                        }
-                    }
                 }
                 
-                // Переключатель Светлой / Тёмной / Системной темы
                 Section("Оформление") {
                     Picker("Тема приложения", selection: $themeManager.selectedScheme) {
                         ForEach(AppColorScheme.allCases) { scheme in
@@ -49,7 +34,14 @@ struct ProfileView: View {
                     .padding(.vertical, 4)
                 }
                 
-                // Управление аккаунтом (требования безопасности App Store)
+                if let error = authViewModel.errorMessage {
+                    Section {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+                
                 Section {
                     Button(role: .destructive) {
                         authViewModel.logout()
@@ -62,8 +54,9 @@ struct ProfileView: View {
                     } label: {
                         Label("Удалить аккаунт и данные", systemImage: "trash")
                     }
+                    .disabled(authViewModel.isLoading)
                 } footer: {
-                    Text("Удаление аккаунта безвозвратно сотрет вашу историю попыток и логи диалогов из системы \(themeManager.brandTitle).")
+                    Text("Удаление аккаунта скроет ваш профиль и запланирует безвозвратную очистку данных из системы \(themeManager.brandTitle).")
                 }
             }
             .navigationTitle("Профиль")
@@ -79,7 +72,7 @@ struct ProfileView: View {
                 }
                 Button("Отмена", role: .cancel) {}
             } message: {
-                Text("Это действие нельзя отменить. Все ваши результаты и данные будут удалены.")
+                Text("Это действие нельзя отменить. Доступ к текущему аккаунту будет немедленно закрыт.")
             }
         }
     }

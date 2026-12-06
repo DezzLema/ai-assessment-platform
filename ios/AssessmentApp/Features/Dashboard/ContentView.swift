@@ -3,11 +3,11 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var authViewModel: AuthViewModel
-    @StateObject private var dashboardVM = DashboardViewModel(subjectService: MockAssessmentService.shared)
+    @StateObject private var dashboardVM = DashboardViewModel(subjectService: RemoteSubjectService.shared)
     
     var canAccessManagement: Bool {
         let role = authViewModel.currentUser?.role
-        return role == .teacherOrStaff || role == .admin
+        return role == .teacher || role == .admin
     }
     
     var body: some View {
@@ -21,9 +21,25 @@ struct ContentView: View {
                             VStack(alignment: .leading, spacing: 16) {
                                 BrandHeaderBanner()
                                 
+                                if let error = dashboardVM.errorMessage {
+                                    Text(error)
+                                        .font(.footnote)
+                                        .foregroundStyle(.red)
+                                        .padding(12)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .brandCardStyle()
+                                }
+                                
                                 if themeManager.currentBrand == .ritg {
                                     BrandSectionEyebrow(text: "Доступные направления оценки")
                                         .padding(.top, 4)
+                                }
+                                
+                                if dashboardVM.subjects.isEmpty && !dashboardVM.isLoading {
+                                    Text("Пока нет доступных дисциплин. Потяните вниз, чтобы обновить.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.top, 20)
                                 }
                                 
                                 ForEach(Array(dashboardVM.subjects.enumerated()), id: \.element.id) { index, subject in
@@ -47,15 +63,18 @@ struct ContentView: View {
                 .refreshable {
                     await dashboardVM.loadSubjects()
                 }
-                .onAppear {
-                    Task {
-                        await dashboardVM.loadSubjects()
-                    }
+                .task {
+                    await dashboardVM.loadSubjects()
                 }
             }
             .tabItem {
                 Label(themeManager.currentBrand == .vtDepartment ? "Дисциплины" : "Модули", systemImage: "checklist")
             }
+            
+            AttemptsHistoryView()
+                .tabItem {
+                    Label("Результаты", systemImage: "chart.bar.xaxis")
+                }
             
             if canAccessManagement {
                 AdminPanelView(authViewModel: authViewModel)
@@ -125,7 +144,6 @@ private struct BrandHeaderBanner: View {
     }
 }
 
-// MARK: - Карточка дисциплины в стиле СДО УлГТУ (как на скриншоте 2)
 private struct UlstuModuleCardView: View {
     @EnvironmentObject var themeManager: ThemeManager
     let index: Int
@@ -133,12 +151,10 @@ private struct UlstuModuleCardView: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Бирюзовая верхняя полоса-акцент как в модулях СДО УлГТУ
             Rectangle()
                 .fill(Color(red: 0.11, green: 0.77, blue: 0.91))
                 .frame(height: 4)
             
-            // Светло-голубая шапка темы
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(index). \(subject.title)")
                     .font(.headline)
@@ -154,7 +170,6 @@ private struct UlstuModuleCardView: View {
             .padding(14)
             .background(themeManager.accentColor.opacity(0.08))
             
-            // Блок теста с зелёной иконкой и статусом "Выполнено"
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     ZStack {
@@ -218,7 +233,6 @@ private struct UlstuModuleCardView: View {
     }
 }
 
-// MARK: - Карточка модуля в стиле сайта РИТГ (ritg.ru)
 private struct RitgModuleCardView: View {
     @EnvironmentObject var themeManager: ThemeManager
     let subject: Subject

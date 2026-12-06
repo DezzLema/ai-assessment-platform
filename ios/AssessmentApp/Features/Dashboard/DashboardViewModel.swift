@@ -10,7 +10,7 @@ final class DashboardViewModel: ObservableObject {
     
     private let subjectService: SubjectServiceProtocol
     
-    init(subjectService: SubjectServiceProtocol = MockAssessmentService()) {
+    init(subjectService: SubjectServiceProtocol = RemoteSubjectService.shared) {
         self.subjectService = subjectService
     }
     

@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import UniformTypeIdentifiers
 
 struct AdminPanelView: View {
@@ -28,6 +29,14 @@ struct AdminPanelView: View {
                 .padding()
                 .background(themeManager.cardBackgroundColor)
                 
+                if let error = adminVM.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal)
+                        .padding(.top, 6)
+                }
+                
                 if selectedTab == 0 {
                     subjectsManagementList
                 } else if selectedTab == 1 {
@@ -55,7 +64,10 @@ struct AdminPanelView: View {
                 }
             }
             .task {
-                await adminVM.loadAllData()
+                await adminVM.loadAllData(includeUsers: isAdmin)
+            }
+            .refreshable {
+                await adminVM.loadAllData(includeUsers: isAdmin)
             }
             .sheet(isPresented: $showAddSubjectSheet) {
                 AddSubjectSheet(adminVM: adminVM)
@@ -68,7 +80,7 @@ struct AdminPanelView: View {
         }
     }
     
-    // 1. Настройка предметов (Препод + Админ, удаление/создание только Админ)
+    // 1. Настройка предметов и банка вопросов (Преподаватель + Админ, создание/удаление только Админ)
     private var subjectsManagementList: some View {
         List {
             ForEach(adminVM.subjects) { subject in
@@ -76,9 +88,11 @@ struct AdminPanelView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(subject.title)
                             .font(.headline)
-                        Text("Модель: \(subject.selectedModel)")
-                            .font(.caption)
-                            .foregroundStyle(themeManager.accentColor)
+                        if !subject.selectedModel.isEmpty {
+                            Text("Модель: \(subject.selectedModel)")
+                                .font(.caption)
+                                .foregroundStyle(themeManager.accentColor)
+                        }
                         Text("Вопросов: \(subject.totalQuestions) • Таймер: \(subject.timeLimitMinutes) мин")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -92,7 +106,7 @@ struct AdminPanelView: View {
         }
     }
     
-    // 2. Результаты и логи диалогов студентов (Препод + Админ)
+    // 2. Результаты и протоколы попыток студентов (Преподаватель + Админ)
     private var resultsList: some View {
         List(adminVM.studentResults) { record in
             VStack(alignment: .leading, spacing: 6) {
@@ -100,13 +114,28 @@ struct AdminPanelView: View {
                     Text(record.studentName)
                         .font(.headline)
                     Spacer()
-                    Text("\(record.score)%")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(themeManager.accentColor)
+                    HStack(spacing: 6) {
+                        Text("\(record.score)%")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(themeManager.accentColor)
+                        if let grade = record.gradeCode, !grade.isEmpty {
+                            Text("(\(grade))")
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                Text("\(record.subjectTitle) • \(record.direction)")
+                
+                Text("\(record.subjectTitle) • Попытка №\(record.attemptNumber)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                
+                if record.needsReview {
+                    Label("Требует проверки", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.orange)
+                }
+                
                 Text(record.dialogSummary)
                     .font(.subheadline)
                     .padding(.top, 2)
@@ -144,36 +173,53 @@ struct AdminPanelView: View {
     }
 }
 
-// Экран настройки параметров экзамена и LLM (для Препода и Админа)
+// Экран настройки параметров экзамена, банка вопросов, материалов и LLM
 struct SubjectSettingsEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var themeManager: ThemeManager
     
     @State var subject: Subject
     @ObservedObject var adminVM: AdminViewModel
+    
+    @State private var materials: [StudyMaterial] = []
+    @State private var isLoadingMaterials = false
+    @State private var isUploadingMaterial = false
     @State private var showFileImporter = false
-    @State private var uploadedFileName: String?
+    @State private var materialError: String?
     
     var body: some View {
         Form {
+            Section("Банк вопросов") {
+                NavigationLink(destination: AdminQuestionsEditorView(subject: subject)) {
+                    Label("Управление вопросами и критериями", systemImage: "list.bullet.rectangle.portrait")
+                        .foregroundStyle(themeManager.accentColor)
+                }
+            }
+            
             Section("Модель ИИ и системный промпт") {
-                Picker("Языковая модель", selection: $subject.selectedModel) {
-                    ForEach(adminVM.availableModels, id: \.self) { model in
-                        Text(model).tag(model)
+                if adminVM.availableModels.isEmpty {
+                    Text("Список моделей загружается с сервера...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Языковая модель", selection: $subject.selectedModel) {
+                        ForEach(adminVM.availableModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
                     }
                 }
                 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Системный промпт экзаменатора")
+                    Text("Системный промпт оценивания")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextEditor(text: $subject.systemPrompt)
-                        .frame(minHeight: 100)
+                        .frame(minHeight: 110)
                 }
             }
             
             Section("Параметры тестирования") {
-                Stepper("Количество вопросов: \(subject.totalQuestions)", value: $subject.totalQuestions, in: 1...50)
+                Stepper("Количество вопросов в билете: \(subject.totalQuestions)", value: $subject.totalQuestions, in: 1...50)
                 Stepper("Лимит времени: \(subject.timeLimitMinutes) мин", value: $subject.timeLimitMinutes, in: 5...180, step: 5)
             }
             
@@ -198,21 +244,62 @@ struct SubjectSettingsEditorView: View {
             }
             
             Section("Учебные материалы") {
+                if let materialError {
+                    Text(materialError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                
+                if isLoadingMaterials {
+                    ProgressView()
+                } else {
+                    ForEach(materials) { mat in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mat.title)
+                                    .font(.subheadline)
+                                Text(mat.fileType)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .onDelete { offsets in
+                        Task { await deleteMaterials(at: offsets) }
+                    }
+                }
+                
                 Button {
                     showFileImporter = true
                 } label: {
-                    Label("Загрузить материал (PDF / DOCX)", systemImage: "doc.badge.plus")
+                    HStack {
+                        if isUploadingMaterial {
+                            ProgressView()
+                            Text("Загрузка файла...")
+                        } else {
+                            Label("Загрузить материал (PDF / DOCX / TXT / MD)", systemImage: "doc.badge.plus")
+                        }
+                    }
                 }
-                
-                if let fileName = uploadedFileName {
-                    Text("Загружен: \(fileName)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                .disabled(isUploadingMaterial)
             }
         }
         .navigationTitle("Настройка дисциплины")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if subject.selectedModel.isEmpty, !adminVM.selectedGradingModelCode.isEmpty {
+                subject.selectedModel = adminVM.selectedGradingModelCode
+            }
+            if subject.systemPrompt.isEmpty, !adminVM.activeGradingPromptBody.isEmpty {
+                subject.systemPrompt = adminVM.activeGradingPromptBody
+            }
+        }
+        .task {
+            isLoadingMaterials = true
+            materials = await adminVM.fetchMaterials(for: subject.id)
+            isLoadingMaterials = false
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Сохранить") {
@@ -230,7 +317,31 @@ struct SubjectSettingsEditorView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                uploadedFileName = url.lastPathComponent
+                Task { await uploadSelectedFile(url) }
+            }
+        }
+    }
+    
+    private func uploadSelectedFile(_ url: URL) async {
+        isUploadingMaterial = true
+        materialError = nil
+        do {
+            let uploaded = try await adminVM.uploadMaterialFile(subjectId: subject.id, fileURL: url)
+            materials.append(uploaded)
+        } catch {
+            materialError = error.localizedDescription
+        }
+        isUploadingMaterial = false
+    }
+    
+    private func deleteMaterials(at offsets: IndexSet) async {
+        for idx in offsets {
+            let item = materials[idx]
+            do {
+                try await adminVM.deleteMaterial(materialId: item.id)
+                materials.remove(at: idx)
+            } catch {
+                materialError = error.localizedDescription
             }
         }
     }
@@ -262,7 +373,7 @@ private struct AddSubjectSheet: View {
                             dismiss()
                         }
                     }
-                    .disabled(title.isEmpty)
+                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
@@ -275,8 +386,10 @@ private struct AddUserSheet: View {
     @ObservedObject var adminVM: AdminViewModel
     @State private var fullName = ""
     @State private var email = ""
-    @State private var direction = OrganizationBrand.current.availableDirections.first ?? ""
-    @State private var role: UserRole = .studentOrEmployee
+    @State private var password = ""
+    @State private var directions: [Direction] = []
+    @State private var selectedDirectionId: UUID?
+    @State private var role: UserRole = .student
     
     var body: some View {
         NavigationStack {
@@ -285,6 +398,8 @@ private struct AddUserSheet: View {
                 TextField("Электронная почта", text: $email)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Временный пароль (минимум 6 символов)", text: $password)
                 
                 Picker("Роль", selection: $role) {
                     ForEach(UserRole.allCases) { r in
@@ -292,14 +407,23 @@ private struct AddUserSheet: View {
                     }
                 }
                 
-                Picker("Направление", selection: $direction) {
-                    ForEach(OrganizationBrand.current.availableDirections, id: \.self) { dir in
-                        Text(dir).tag(dir)
+                if !directions.isEmpty {
+                    Picker("Направление", selection: $selectedDirectionId) {
+                        ForEach(directions) { dir in
+                            Text(dir.title).tag(Optional(dir.id))
+                        }
                     }
                 }
             }
             .navigationTitle("Новый пользователь")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                let descriptor = FetchDescriptor<CachedDirectionEntity>(sortBy: [SortDescriptor(\.sortOrder)])
+                if let cached = try? LocalDatabaseManager.shared.context.fetch(descriptor) {
+                    directions = cached.map { $0.toDomain() }
+                    selectedDirectionId = directions.first?.id
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") { dismiss() }
@@ -307,11 +431,17 @@ private struct AddUserSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Добавить") {
                         Task {
-                            await adminVM.addUser(fullName: fullName, email: email, direction: direction, role: role)
+                            await adminVM.addUser(
+                                fullName: fullName,
+                                email: email,
+                                password: password,
+                                directionId: selectedDirectionId,
+                                role: role
+                            )
                             dismiss()
                         }
                     }
-                    .disabled(fullName.isEmpty || email.isEmpty)
+                    .disabled(fullName.isEmpty || email.isEmpty || password.count < 6)
                 }
             }
         }

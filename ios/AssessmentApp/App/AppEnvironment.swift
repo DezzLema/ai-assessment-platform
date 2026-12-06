@@ -4,7 +4,6 @@ enum OrganizationBrand: String, Codable {
     case vtDepartment = "Кафедра ВТ"
     case ritg = "РИТГ"
     
-    // Определяем текущий бренд сборки (сейчас фокус на Кафедру ВТ)
     static var current: OrganizationBrand {
         #if RITG
         return .ritg
@@ -13,13 +12,31 @@ enum OrganizationBrand: String, Codable {
         #endif
     }
     
+    /// Базовый URL сервера (без /api/mobile). Читается из Info.plist (API_BASE_URL) с разделением Debug/Release.
     var baseURL: URL {
+        if let override = UserDefaults.standard.string(forKey: "override_api_base_url"),
+           !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let url = URL(string: override.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return url
+        }
+        
+        if let plistValue = Bundle.main.object(forInfoDictionaryKey: "API_BASE_URL") as? String {
+            let trimmed = plistValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !trimmed.hasPrefix("$("), let url = URL(string: trimmed) {
+                return url
+            }
+        }
+        
+        #if DEBUG
+        return URL(string: "http://127.0.0.1:8000")!
+        #else
         switch self {
         case .vtDepartment:
-            return URL(string: "https://api-vt.example.com")!
+            return URL(string: "https://vt.ai-assessment.ru")!
         case .ritg:
-            return URL(string: "https://api-ritg.example.com")!
+            return URL(string: "https://ritg.ai-assessment.ru")!
         }
+        #endif
     }
     
     var userRoleTitle: String {
@@ -36,7 +53,6 @@ enum OrganizationBrand: String, Codable {
         }
     }
     
-    // Направления подготовки для ВУЗа (или отделы для РИТГ)
     var availableDirections: [String] {
         switch self {
         case .vtDepartment:

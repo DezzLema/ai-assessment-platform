@@ -6,15 +6,38 @@ struct SubjectDetailView: View {
     
     @State private var materials: [StudyMaterial] = []
     @State private var isLoadingMaterials = false
+    @State private var downloadingMaterialId: UUID?
+    @State private var downloadedFileURL: URL?
+    @State private var downloadError: String?
     @State private var isStartingTest = false
     
-    private let subjectService: SubjectServiceProtocol = MockAssessmentService.shared
+    private let subjectService = RemoteSubjectService.shared
+    
+    var hasAttemptsLeft: Bool {
+        guard let max = subject.maxAttempts else { return true }
+        return subject.completedAttempts < max
+    }
     
     var isAvailableNow: Bool {
         let now = Date()
+        if subject.status != .published { return false }
         if let start = subject.availableFrom, now < start { return false }
         if let end = subject.deadline, now > end { return false }
-        return true
+        return hasAttemptsLeft
+    }
+    
+    var unavailableReason: String {
+        let now = Date()
+        if let start = subject.availableFrom, now < start {
+            return "Откроется \(start.formatted(date: .abbreviated, time: .shortened))"
+        }
+        if let end = subject.deadline, now > end {
+            return "Срок сдачи истёк"
+        }
+        if !hasAttemptsLeft {
+            return "Исчерпан лимит попыток (\(subject.completedAttempts)/\(subject.maxAttempts ?? 0))"
+        }
+        return "Тестирование недоступно"
     }
     
     var body: some View {
@@ -39,6 +62,16 @@ struct SubjectDetailView: View {
                         InfoPill(title: "Лучший балл", value: subject.bestScore != nil ? "\(subject.bestScore!)%" : "—", icon: "chart.bar")
                     }
                     
+                    if let max = subject.maxAttempts {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .foregroundStyle(themeManager.accentColor)
+                            Text("Использовано попыток: \(subject.completedAttempts) из \(max)")
+                                .font(.caption.weight(.medium))
+                        }
+                        .padding(.top, 2)
+                    }
+                    
                     if let deadline = subject.deadline {
                         HStack(spacing: 6) {
                             Image(systemName: "calendar.badge.clock")
@@ -46,7 +79,7 @@ struct SubjectDetailView: View {
                             Text("Срок сдачи до: \(deadline.formatted(date: .long, time: .shortened))")
                                 .font(.caption.weight(.medium))
                         }
-                        .padding(.top, 4)
+                        .padding(.top, 2)
                     }
                 }
                 .padding()
@@ -56,6 +89,12 @@ struct SubjectDetailView: View {
                     Text("Материалы для подготовки")
                         .font(.headline)
                     
+                    if let downloadError {
+                        Text(downloadError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    
                     if isLoadingMaterials {
                         ProgressView()
                     } else if materials.isEmpty {
@@ -64,30 +103,44 @@ struct SubjectDetailView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(materials) { item in
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .fill(themeManager.accentColor)
-                                        .frame(width: 36, height: 36)
-                                    Image(systemName: "arrow.down.to.line")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(.white)
+                            Button {
+                                Task {
+                                    await downloadAndOpen(item)
                                 }
-                                
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(.subheadline.weight(.medium))
-                                    Text(item.fileType)
-                                        .font(.caption2)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(themeManager.accentColor)
+                                            .frame(width: 36, height: 36)
+                                        if downloadingMaterialId == item.id {
+                                            ProgressView().tint(.white)
+                                        } else {
+                                            Image(systemName: "arrow.down.to.line")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                                    
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .multilineTextAlignment(.leading)
+                                        Text(item.fileType)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                .padding(12)
+                                .brandCardStyle()
                             }
-                            .padding(12)
-                            .brandCardStyle()
+                            .buttonStyle(.plain)
+                            .disabled(downloadingMaterialId != nil)
                         }
                     }
                 }
@@ -97,7 +150,7 @@ struct SubjectDetailView: View {
                 } label: {
                     HStack {
                         Image(systemName: "play.fill")
-                        Text(isAvailableNow ? (themeManager.currentBrand == .vtDepartment ? "Начать тестирование" : "Начать аттестацию") : "Тестирование недоступно")
+                        Text(isAvailableNow ? (themeManager.currentBrand == .vtDepartment ? "Начать тестирование" : "Начать аттестацию") : unavailableReason)
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -117,9 +170,29 @@ struct SubjectDetailView: View {
             materials = (try? await subjectService.fetchMaterials(for: subject.id)) ?? []
             isLoadingMaterials = false
         }
+        .sheet(isPresented: Binding(
+            get: { downloadedFileURL != nil },
+            set: { if !$0 { downloadedFileURL = nil } }
+        )) {
+            if let fileURL = downloadedFileURL {
+                ActivityShareSheet(items: [fileURL])
+            }
+        }
         .fullScreenCover(isPresented: $isStartingTest) {
             TestSessionView(subject: subject)
         }
+    }
+    
+    private func downloadAndOpen(_ material: StudyMaterial) async {
+        downloadingMaterialId = material.id
+        downloadError = nil
+        do {
+            let localURL = try await subjectService.downloadMaterialToTempFile(material)
+            downloadedFileURL = localURL
+        } catch {
+            downloadError = error.localizedDescription
+        }
+        downloadingMaterialId = nil
     }
 }
 
@@ -143,4 +216,14 @@ private struct InfoPill: View {
                 .font(.subheadline.bold())
         }
     }
+}
+
+private struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

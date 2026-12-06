@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 final class MockAuthService: AuthServiceProtocol {
@@ -11,10 +12,12 @@ final class MockAuthService: AuthServiceProtocol {
         pendingUser = UserProfile(
             id: UUID(),
             fullName: "Иванов Иван Иванович",
-            email: email,
+            email: email.lowercased(),
             isEmailVerified: false,
-            direction: OrganizationBrand.current.availableDirections.first ?? "",
-            role: .studentOrEmployee
+            directionId: nil,
+            directionTitle: OrganizationBrand.current.availableDirections.first ?? "",
+            role: .student,
+            status: .active
         )
     }
     
@@ -26,10 +29,12 @@ final class MockAuthService: AuthServiceProtocol {
         pendingUser = UserProfile(
             id: UUID(),
             fullName: fullName,
-            email: email,
+            email: email.lowercased(),
             isEmailVerified: false,
-            direction: direction,
-            role: .studentOrEmployee
+            directionId: nil,
+            directionTitle: direction,
+            role: .student,
+            status: .active
         )
     }
     
@@ -41,10 +46,12 @@ final class MockAuthService: AuthServiceProtocol {
         var user = pendingUser ?? UserProfile(
             id: UUID(),
             fullName: "Студент Кафедры ВТ",
-            email: email,
+            email: email.lowercased(),
             isEmailVerified: true,
-            direction: OrganizationBrand.current.availableDirections.first ?? "",
-            role: .studentOrEmployee
+            directionId: nil,
+            directionTitle: OrganizationBrand.current.availableDirections.first ?? "",
+            role: .student,
+            status: .active
         )
         user.isEmailVerified = true
         return user
@@ -59,19 +66,26 @@ final class MockAuthService: AuthServiceProtocol {
 final class MockAssessmentService: SubjectServiceProtocol, TestSessionServiceProtocol, AdminServiceProtocol {
     static let shared = MockAssessmentService()
     
-    // Постоянные UUID для предметов и вопросов, чтобы черновики переживали перезапуск приложения
     private static let subject1Id = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
     private static let subject2Id = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
     
     private var subjects: [Subject] = [
         Subject(
             id: subject1Id,
+            assessmentId: UUID(uuidString: "aaaa1111-1111-1111-1111-111111111111"),
+            code: "SW-TEST",
             title: "Тестирование программного обеспечения",
             description: "Зачет по дисциплине: виды тестирования, тест-дизайн, модульное и интеграционное тестирование.",
-            deadline: Calendar.current.date(byAdding: .day, value: 3, to: Date()),
+            status: .published,
             availableFrom: Date(),
+            deadline: Calendar.current.date(byAdding: .day, value: 3, to: Date()),
             timeLimitMinutes: 20,
             totalQuestions: 4,
+            maxAttempts: nil,
+            passingScore: 60.0,
+            timezone: "Europe/Samara",
+            shuffleQuestions: true,
+            showResultsImmediately: true,
             completedAttempts: 1,
             bestScore: 85,
             selectedModel: "GPT-4o / GigaChat-Pro",
@@ -79,12 +93,20 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         ),
         Subject(
             id: subject2Id,
+            assessmentId: UUID(uuidString: "aaaa2222-2222-2222-2222-222222222222"),
+            code: "AMPS-EXAM",
             title: "АМПС (Экзамен)",
             description: "Архитектура микропроцессорных систем: прерывания, конвейеризация, организация кэш-памяти.",
-            deadline: Calendar.current.date(byAdding: .day, value: 7, to: Date()),
+            status: .published,
             availableFrom: Date(),
+            deadline: Calendar.current.date(byAdding: .day, value: 7, to: Date()),
             timeLimitMinutes: 30,
             totalQuestions: 4,
+            maxAttempts: 2,
+            passingScore: 60.0,
+            timezone: "Europe/Samara",
+            shuffleQuestions: true,
+            showResultsImmediately: true,
             completedAttempts: 0,
             bestScore: nil,
             selectedModel: "YandexGPT Pro 4",
@@ -93,9 +115,36 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
     ]
     
     private var users: [UserProfile] = [
-        UserProfile(id: UUID(), fullName: "Петров Алексей Сергеевич", email: "petrov@edu.ru", isEmailVerified: true, direction: "09.03.01 Информатика и вычислительная техника", role: .studentOrEmployee),
-        UserProfile(id: UUID(), fullName: "Смирнова Елена Викторовна", email: "smirnova@edu.ru", isEmailVerified: true, direction: "09.03.04 Программная инженерия", role: .studentOrEmployee),
-        UserProfile(id: UUID(), fullName: "Игонин Дмитрий Андреевич", email: "igonin@edu.ru", isEmailVerified: true, direction: "Кафедра ВТ", role: .teacherOrStaff)
+        UserProfile(
+            id: UUID(),
+            fullName: "Петров Алексей Сергеевич",
+            email: "petrov@edu.ru",
+            isEmailVerified: true,
+            directionId: nil,
+            directionTitle: "09.03.01 Информатика и вычислительная техника",
+            role: .student,
+            status: .active
+        ),
+        UserProfile(
+            id: UUID(),
+            fullName: "Смирнова Елена Викторовна",
+            email: "smirnova@edu.ru",
+            isEmailVerified: true,
+            directionId: nil,
+            directionTitle: "09.03.04 Программная инженерия",
+            role: .student,
+            status: .active
+        ),
+        UserProfile(
+            id: UUID(),
+            fullName: "Игонин Дмитрий Андреевич",
+            email: "igonin@edu.ru",
+            isEmailVerified: true,
+            directionId: nil,
+            directionTitle: "Кафедра ВТ",
+            role: .teacher,
+            status: .active
+        )
     ]
     
     func fetchSubjects() async throws -> [Subject] {
@@ -113,10 +162,58 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
     func startTest(subjectId: UUID) async throws -> [TestQuestion] {
         try await Task.sleep(for: .milliseconds(200))
         return [
-            TestQuestion(id: UUID(uuidString: "00000001-0000-0000-0000-000000000001")!, number: 1, text: "В чем ключевое отличие верификации от валидации в процессе разработки ПО?", userAnswer: "", status: .unanswered),
-            TestQuestion(id: UUID(uuidString: "00000002-0000-0000-0000-000000000002")!, number: 2, text: "Объясните принцип работы техники граничных значений при составлении тест-кейсов.", userAnswer: "", status: .unanswered),
-            TestQuestion(id: UUID(uuidString: "00000003-0000-0000-0000-000000000003")!, number: 3, text: "Что такое пирамида тестирования и почему модульных тестов должно быть больше, чем E2E?", userAnswer: "", status: .unanswered),
-            TestQuestion(id: UUID(uuidString: "00000004-0000-0000-0000-000000000004")!, number: 4, text: "Как регрессионное тестирование помогает при рефакторинге легаси-кода?", userAnswer: "", status: .unanswered)
+            TestQuestion(
+                id: UUID(uuidString: "00000001-0000-0000-0000-000000000001")!,
+                subjectId: subjectId,
+                number: 1,
+                text: "В чем ключевое отличие верификации от валидации в процессе разработки ПО?",
+                type: .open,
+                maxScore: 1.0,
+                explanation: nil,
+                points: [],
+                userAnswer: "",
+                answerFormat: .text,
+                status: .notAnswered
+            ),
+            TestQuestion(
+                id: UUID(uuidString: "00000002-0000-0000-0000-000000000002")!,
+                subjectId: subjectId,
+                number: 2,
+                text: "Объясните принцип работы техники граничных значений при составлении тест-кейсов.",
+                type: .open,
+                maxScore: 1.0,
+                explanation: nil,
+                points: [],
+                userAnswer: "",
+                answerFormat: .text,
+                status: .notAnswered
+            ),
+            TestQuestion(
+                id: UUID(uuidString: "00000003-0000-0000-0000-000000000003")!,
+                subjectId: subjectId,
+                number: 3,
+                text: "Что такое пирамида тестирования и почему модульных тестов должно быть больше, чем E2E?",
+                type: .open,
+                maxScore: 1.0,
+                explanation: nil,
+                points: [],
+                userAnswer: "",
+                answerFormat: .text,
+                status: .notAnswered
+            ),
+            TestQuestion(
+                id: UUID(uuidString: "00000004-0000-0000-0000-000000000004")!,
+                subjectId: subjectId,
+                number: 4,
+                text: "Как регрессионное тестирование помогает при рефакторинге легаси-кода?",
+                type: .open,
+                maxScore: 1.0,
+                explanation: nil,
+                points: [],
+                userAnswer: "",
+                answerFormat: .text,
+                status: .notAnswered
+            )
         ]
     }
     
@@ -124,9 +221,13 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         try await Task.sleep(for: .milliseconds(400))
         return ChatLogMessage(
             id: UUID(),
+            attemptId: nil,
             questionId: questionId,
-            sender: .aiModel,
+            sequence: 2,
+            role: .assistant,
+            messageType: .feedback,
             text: "Ответ принят и залогирован. Хорошо раскрыта суть понятия; уточните при случае, как это применяется на практике в CI/CD.",
+            contentFormat: .text,
             timestamp: Date()
         )
     }
@@ -135,13 +236,13 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
     
     func finishTest(subjectId: UUID, answers: [TestQuestion]) async throws -> TestResult {
         try await Task.sleep(for: .milliseconds(300))
-        let answeredCount = answers.filter { $0.status == .answered }.count
+        let answeredCount = answers.filter { $0.status == .submitted }.count
         let score = Int((Double(answeredCount) / Double(max(answers.count, 1))) * 100)
         return TestResult(
             id: UUID(),
             score: score,
             maxScore: 100,
-            aiFeedback: "Вы ответили на \(answeredCount) из \(answers.count) вопросов. Диалог с моделью успешно сохранен в систему кафедры.",
+            aiFeedback: "Вы ответили на \(answeredCount) из \(answers.count) вопросов. Диалог с моделью успешно сохранен в систему.",
             completedAt: Date()
         )
     }
@@ -168,19 +269,37 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         return [
             StudentAttemptRecord(
                 id: UUID(),
+                userId: nil,
                 studentName: "Петров Алексей Сергеевич",
                 direction: "09.03.01 ИВТ",
+                subjectId: MockAssessmentService.subject1Id,
                 subjectTitle: "Тестирование программного обеспечения",
+                attemptNumber: 1,
+                status: .graded,
+                earnedPoints: 3.68,
+                maxPoints: 4.0,
                 score: 92,
+                gradeCode: OrganizationBrand.current == .ritg ? "A" : "5",
+                needsReview: false,
+                startedAt: Date().addingTimeInterval(-4200),
                 completedAt: Date().addingTimeInterval(-3600),
                 dialogSummary: "Ответил на 4/4 вопросов. Уверенно объяснил пирамиду тестирования и техники тест-дизайна."
             ),
             StudentAttemptRecord(
                 id: UUID(),
+                userId: nil,
                 studentName: "Смирнова Елена Викторовна",
                 direction: "09.03.04 Программная инженерия",
+                subjectId: MockAssessmentService.subject2Id,
                 subjectTitle: "АМПС (Экзамен)",
+                attemptNumber: 1,
+                status: .graded,
+                earnedPoints: 2.96,
+                maxPoints: 4.0,
                 score: 74,
+                gradeCode: OrganizationBrand.current == .ritg ? "B" : "4",
+                needsReview: false,
+                startedAt: Date().addingTimeInterval(-87600),
                 completedAt: Date().addingTimeInterval(-86400),
                 dialogSummary: "Ответила на 3/4 вопросов. Затруднилась с вопросом про когерентность кэш-памяти."
             )
@@ -190,12 +309,20 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
     func createSubject(title: String, description: String) async throws -> Subject {
         let newSubject = Subject(
             id: UUID(),
+            assessmentId: UUID(),
+            code: nil,
             title: title,
             description: description,
-            deadline: Calendar.current.date(byAdding: .day, value: 14, to: Date()),
+            status: .published,
             availableFrom: Date(),
+            deadline: Calendar.current.date(byAdding: .day, value: 14, to: Date()),
             timeLimitMinutes: 25,
             totalQuestions: 4,
+            maxAttempts: nil,
+            passingScore: 60.0,
+            timezone: "Europe/Samara",
+            shuffleQuestions: true,
+            showResultsImmediately: true,
             completedAttempts: 0,
             bestScore: nil,
             selectedModel: "GPT-4o / GigaChat-Pro",
@@ -214,7 +341,16 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
     }
     
     func addUser(fullName: String, email: String, direction: String, role: UserRole) async throws -> UserProfile {
-        let user = UserProfile(id: UUID(), fullName: fullName, email: email, isEmailVerified: true, direction: direction, role: role)
+        let user = UserProfile(
+            id: UUID(),
+            fullName: fullName,
+            email: email.lowercased(),
+            isEmailVerified: true,
+            directionId: nil,
+            directionTitle: direction,
+            role: role,
+            status: .active
+        )
         users.append(user)
         return user
     }
@@ -223,3 +359,4 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         users.removeAll { $0.id == userId }
     }
 }
+#endif

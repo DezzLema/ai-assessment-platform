@@ -45,10 +45,49 @@ struct StudyMaterial: Identifiable, Codable {
     let urlString: String
 }
 
+struct QuestionResultBreakdown: Identifiable, Codable {
+    let id: UUID
+    let position: Int
+    let questionText: String
+    let userAnswer: String
+    let earnedScore: Double
+    let maxScore: Double
+    let feedback: String?
+}
+
 struct TestResult: Identifiable, Codable {
     let id: UUID
     let score: Int
     let maxScore: Int
+    let earnedPoints: Double?
+    let maxPoints: Double?
+    let gradeCode: String?
+    let needsReview: Bool
     let aiFeedback: String
     let completedAt: Date
+    let breakdowns: [QuestionResultBreakdown]
+    
+    init(
+        id: UUID,
+        score: Int,
+        maxScore: Int = 100,
+        earnedPoints: Double? = nil,
+        maxPoints: Double? = nil,
+        gradeCode: String? = nil,
+        needsReview: Bool = false,
+        aiFeedback: String,
+        completedAt: Date,
+        breakdowns: [QuestionResultBreakdown] = []
+    ) {
+        self.id = id
+        self.score = score
+        self.maxScore = maxScore
+        self.earnedPoints = earnedPoints
+        self.maxPoints = maxPoints
+        self.gradeCode = gradeCode
+        self.needsReview = needsReview
+        self.aiFeedback = aiFeedback
+        self.completedAt = completedAt
+        self.breakdowns = breakdowns
+    }
 }
