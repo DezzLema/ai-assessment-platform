@@ -109,7 +109,8 @@ data class AiModelDto(
 data class AiSettingDto(
     val purpose: String,
     val modelCode: String,
-    val parameters: kotlinx.serialization.json.JsonObject? = null
+    /** Может быть объектом или пустым массивом — сервер не гарантирует форму. */
+    val parameters: kotlinx.serialization.json.JsonElement? = null
 )
 
 @Serializable

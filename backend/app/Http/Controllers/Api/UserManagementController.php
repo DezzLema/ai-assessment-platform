@@ -54,6 +54,12 @@ class UserManagementController extends Controller
             ]);
         }
 
+        if ($user->is_protected && $validated['role'] !== User::ROLE_ADMIN) {
+            throw ValidationException::withMessages([
+                'role' => ['Нельзя понизить защищённого администратора.'],
+            ]);
+        }
+
         if (
             $user->role === User::ROLE_ADMIN
             && $validated['role'] !== User::ROLE_ADMIN
