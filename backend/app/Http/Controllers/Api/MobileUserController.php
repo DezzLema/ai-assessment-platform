@@ -17,7 +17,7 @@ class MobileUserController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $users = User::query()
             ->with('direction')

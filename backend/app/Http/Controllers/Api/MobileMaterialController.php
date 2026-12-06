@@ -40,7 +40,7 @@ class MobileMaterialController extends Controller
         AuditLogger $audit,
         AiAgentClient $aiAgent
     ): JsonResponse {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $subject = Subject::where('external_id', $subjectExternalId)->firstOrFail();
 
@@ -135,7 +135,7 @@ class MobileMaterialController extends Controller
         string $materialExternalId,
         AuditLogger $audit
     ): JsonResponse {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $material = Material::where('external_id', $materialExternalId)->firstOrFail();
 
@@ -222,5 +222,10 @@ class MobileMaterialController extends Controller
     private function ensureManager(Request $request): void
     {
         abort_unless($request->user()?->isManager(), 403);
+    }
+
+    private function ensureAdmin(Request $request): void
+    {
+        abort_unless($request->user()?->isAdmin(), 403);
     }
 }

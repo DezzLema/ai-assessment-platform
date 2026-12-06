@@ -205,7 +205,7 @@ class MobileAttemptController extends Controller
         $user = $request->user();
 
         $attempt = AssessmentAttempt::where('external_id', $externalId)
-            ->when(! $user->isManager(), fn ($query) => $query->where('user_id', $user->id))
+            ->when(! $user->isAdmin(), fn ($query) => $query->where('user_id', $user->id))
             ->firstOrFail();
 
         $attempt->delete();

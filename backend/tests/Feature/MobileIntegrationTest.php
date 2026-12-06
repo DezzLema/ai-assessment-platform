@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AiModel;
 use App\Models\AiModelSetting;
 use App\Models\Direction;
+use App\Models\Material;
 use App\Models\PromptTemplate;
 use App\Models\Subject;
 use App\Models\User;
@@ -494,6 +495,105 @@ class MobileIntegrationTest extends TestCase
 
         $this->assertDatabaseCount('questions', 1);
     }
+
+    public function test_staff_cannot_manage_users_or_materials_through_mobile_api(): void
+    {
+        Storage::fake('local');
+
+        $admin = $this->createUser('admin');
+        $staff = $this->createUser('teacher');
+        $subject = $this->createSubject($admin);
+
+        $storageKey = 'materials/test-lecture.txt';
+        $contents = 'Учебный материал';
+        Storage::disk('local')->put($storageKey, $contents);
+
+        $material = Material::create([
+            'external_id' => (string) Str::uuid(),
+            'subject_id' => $subject->id,
+            'uploaded_by' => $admin->id,
+            'original_name' => 'lecture.txt',
+            'storage_disk' => 'local',
+            'storage_key' => $storageKey,
+            'mime_type' => 'text/plain',
+            'size_bytes' => strlen($contents),
+            'checksum_sha256' => hash('sha256', $contents),
+            'status' => 'uploaded',
+        ]);
+
+        $this->actingAs($staff)
+            ->getJson('/api/mobile/admin/users')
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->getJson("/api/mobile/admin/subjects/{$subject->external_id}/materials")
+            ->assertOk();
+
+        $this->actingAs($staff)
+            ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/materials", [])
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->deleteJson("/api/mobile/admin/materials/{$material->external_id}")
+            ->assertForbidden();
+
+        Storage::disk('local')->assertExists($storageKey);
+
+        $this->assertDatabaseHas('materials', [
+            'id' => $material->id,
+            'deleted_at' => null,
+        ]);
+    }
+
+    public function test_staff_can_delete_own_mobile_attempt_but_not_another_users_attempt(): void
+    {
+        $admin = $this->createUser('admin');
+        $staff = $this->createUser('teacher');
+        $otherUser = $this->createUser('student');
+        $subject = $this->createSubject($admin);
+
+        $ownAttemptId = (string) Str::uuid();
+        $otherAttemptId = (string) Str::uuid();
+
+        $staff->assessmentAttempts()->create([
+            'external_id' => $ownAttemptId,
+            'subject_id' => $subject->id,
+            'status' => 'graded',
+            'started_at' => now(),
+        ]);
+
+        $otherUser->assessmentAttempts()->create([
+            'external_id' => $otherAttemptId,
+            'subject_id' => $subject->id,
+            'status' => 'graded',
+            'started_at' => now(),
+        ]);
+
+        $this->actingAs($staff)
+            ->deleteJson("/api/mobile/attempts/{$ownAttemptId}")
+            ->assertOk();
+
+        $this->actingAs($staff)
+            ->deleteJson("/api/mobile/attempts/{$otherAttemptId}")
+            ->assertNotFound();
+
+        $this->assertDatabaseMissing('assessment_attempts', [
+            'external_id' => $ownAttemptId,
+        ]);
+
+        $this->assertDatabaseHas('assessment_attempts', [
+            'external_id' => $otherAttemptId,
+        ]);
+
+        $this->actingAs($admin)
+            ->deleteJson("/api/mobile/attempts/{$otherAttemptId}")
+            ->assertOk();
+
+        $this->assertDatabaseMissing('assessment_attempts', [
+            'external_id' => $otherAttemptId,
+        ]);
+    }
+
     private function createUser(string $mobileRole): User
     {
         $role = User::roleFromMobile($mobileRole);
