@@ -46,3 +46,12 @@ cd backend && php artisan test
 cd frontend && npm run build
 cd mobile-android/app-vt && .\gradlew.bat :app:testDebugUnitTest
 ```
+## Тесты+
+
+Тесты Laravel запускаются в отдельном контейнере с SQLite в памяти. Не запускайте
+их через `docker compose exec backend`: основной backend подключён к PostgreSQL.
+
+Собрать тестовый образ:
+
+```powershell
+docker compose -f compose.yaml -f compose.test.yaml build test
