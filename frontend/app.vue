@@ -828,6 +828,30 @@ function resultSummary(result) {
   return result == null ? 'Результат не рассчитан' : 'Результат доступен'
 }
 
+function answerStatusLabel(status) {
+  switch (status) {
+    case 'not_answered': return 'Не отвечен'
+    case 'draft': return 'Черновик'
+    case 'submitted': return 'Отправлен'
+    case 'skipped': return 'Пропущен'
+    default: return status || 'Статус не указан'
+  }
+}
+
+function pointStatusLabel(status) {
+  switch (status) {
+    case 'full': return 'Засчитан полностью'
+    case 'partial': return 'Засчитан частично'
+    case 'none': return 'Не засчитан'
+    default: return status || 'Нет оценки'
+  }
+}
+
+function pointResultFor(question, point) {
+  return question?.pointResults?.find(
+    result => Number(result.position) === Number(point.position)
+  )
+}
 function attemptPercent(attempt) {
   const percent = attempt?.percent ?? attempt?.result?.percent
   return typeof percent === 'number' ? Math.round(percent) : null
@@ -1551,6 +1575,43 @@ onMounted(async () => {
                     Балл: {{ item.score ?? 0 }} / {{ item.maxScore ?? 0 }}
                   </p>
                   <p v-if="item.feedback">{{ item.feedback }}</p>
+
+                  <p v-if="item.answerStatus" class="muted">
+                    <strong>Статус ответа:</strong> {{ answerStatusLabel(item.answerStatus) }}
+                  </p>
+
+                  <p v-if="item.needsReview" class="muted">
+                    Требуется проверка преподавателем.
+                  </p>
+
+                  <div v-if="item.points?.length" class="point-review-list">
+                    <p><strong>Критерии оценки:</strong></p>
+
+                    <div
+                      v-for="point in item.points"
+                      :key="point.position || point.text"
+                      class="point-review"
+                    >
+                      <p>
+                        <strong>{{ point.position }}. {{ point.text }}</strong>
+                        <span v-if="point.weight"> — вес {{ point.weight }}</span>
+                      </p>
+
+                      <p v-if="point.quote">
+                        <strong>Фрагмент материала:</strong> {{ point.quote }}
+                      </p>
+
+                      <p>
+                        <strong>Оценка критерия:</strong>
+                        {{ pointStatusLabel(pointResultFor(item, point)?.status) }}
+                      </p>
+
+                      <p v-if="pointResultFor(item, point)?.evidence">
+                        <strong>Обоснование:</strong>
+                        {{ pointResultFor(item, point).evidence }}
+                      </p>
+                    </div>
+                  </div>
                 </article>
               </div>
               <details>

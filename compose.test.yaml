@@ -1,0 +1,12 @@
+services:
+  test:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.test
+    environment:
+      APP_ENV: testing
+      APP_KEY: "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ":memory:"
+      DB_URL: ""
+    command: ["php", "artisan", "test", "--no-ansi"]
