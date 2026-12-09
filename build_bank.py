@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import config
 import db
@@ -69,22 +70,21 @@ def reuse_questions(con, chunk, limit):
     ).rowcount
 
 
-def generate_questions(con, chunk, limit):
-    existing = [r["text"] for r in con.execute("SELECT text FROM questions WHERE chunk_id=?", (chunk["id"],))]
-    count = 0
+def make_questions(text, existing, limit):
+    """Вопросы по одному фрагменту: только обращения к модели, базы здесь нет (выполняется в потоке).
+    Вопросы внутри фрагмента идут по очереди: каждый следующий знает о предыдущих.
+    Возвращает (вопросы, True если во фрагменте нечего спрашивать, секунды)."""
+    t0 = time.perf_counter()
+    existing, made = list(existing), []
     for _ in range(limit):
-        q = generate_question(chunk["text"], existing)
+        q = generate_question(text, existing)
         if q is False:          # во фрагменте нечего спрашивать
-            return count, True
+            return made, True, time.perf_counter() - t0
         if q is None:
             continue
         existing.append(q["question"])
-        con.execute(
-            "INSERT INTO questions (material_id, chunk_id, text, points, model) VALUES (?, ?, ?, ?, ?)",
-            (chunk["material_id"], chunk["id"], q["question"], json.dumps(q["points"], ensure_ascii=False), config.MODEL),
-        )
-        count += 1
-    return count, False
+        made.append(q)
+    return made, False, time.perf_counter() - t0
 
 
 def main():
@@ -106,19 +106,37 @@ def main():
     print(f"Материал {material_id}. Фрагментов: {len(chunks)}, пропущено без осмысленного текста: {skipped}. "
           f"Вопросов в плане: {sum(quotas.values())} (максимум по материалу и настройкам)")
 
+    todo = []   # (фрагмент, сколько вопросов уже есть, их тексты, сколько нужно ещё)
     for c in chunks:
-        have = con.execute("SELECT COUNT(*) FROM questions WHERE chunk_id=?", (c["id"],)).fetchone()[0]
-        need = quotas[c["id"]] - have
+        existing = [r["text"] for r in con.execute("SELECT text FROM questions WHERE chunk_id=?", (c["id"],))]
+        need = quotas[c["id"]] - len(existing)
         if need <= 0:
             continue
-        t0 = time.perf_counter()
-        count, empty = (reuse_questions(con, c, need) if have == 0 else 0), False
-        if not count:
-            count, empty = generate_questions(con, c, need)
-        status = "done" if have + count else "skipped" if empty else "failed"
+        if not existing and reuse_questions(con, c, need):   # такой же фрагмент уже обработан: берём его вопросы
+            con.execute("UPDATE chunks SET status='done' WHERE id=?", (c["id"],))
+            con.commit()
+            continue
+        todo.append((c, len(existing), existing, need))
+
+    pool = ThreadPoolExecutor(max_workers=config.WORKERS)
+    futures = {pool.submit(make_questions, c["text"], existing, need): (c, have) for c, have, existing, need in todo}
+    for done, future in enumerate(as_completed(futures), 1):
+        c, have = futures[future]
+        try:
+            made, empty, seconds = future.result()
+        except LLMError:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        for q in made:   # запись в базу только из главного потока
+            con.execute(
+                "INSERT INTO questions (material_id, chunk_id, text, points, model) VALUES (?, ?, ?, ?, ?)",
+                (c["material_id"], c["id"], q["question"], json.dumps(q["points"], ensure_ascii=False), config.MODEL),
+            )
+        status = "done" if have + len(made) else "skipped" if empty else "failed"
         con.execute("UPDATE chunks SET status=? WHERE id=?", (status, c["id"]))
         con.commit()  # вопросы фрагмента сохраняются только целиком
-        print(f"Фрагмент {c['idx'] + 1}: вопросов {count} ({time.perf_counter() - t0:.0f} с)")
+        print(f"[{done}/{len(todo)}] Фрагмент {c['idx'] + 1}: вопросов {len(made)} ({seconds:.0f} с)")
+    pool.shutdown()
 
 
 if __name__ == "__main__":
@@ -128,3 +146,6 @@ if __name__ == "__main__":
         print(f"\nОшибка чтения материала: {e}")
     except LLMError as e:
         print(f"\nОшибка модели: {e}")
+    except KeyboardInterrupt:
+        print("\nПрервано. Готовые вопросы сохранены, запустите скрипт снова, чтобы продолжить.", flush=True)
+        os._exit(1)   # не ждём запросы, которые уже ушли в модель
