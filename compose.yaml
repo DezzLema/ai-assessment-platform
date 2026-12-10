@@ -1,12 +1,16 @@
 name: aiplat
 
+x-restart: &restart
+  restart: unless-stopped
+
 services:
   db:
+    <<: *restart
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-assessment}
       POSTGRES_USER: ${POSTGRES_USER:-assessment}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env (openssl rand -hex 24)}
     ports:
       - "127.0.0.1:${DB_PORT:-5433}:5432"
     volumes:
@@ -18,6 +22,7 @@ services:
       retries: 10
 
   backend:
+    <<: *restart
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -29,12 +34,13 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost:3000,127.0.0.1:3000}
+      SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
       DB_CONNECTION: pgsql
       DB_HOST: db
       DB_PORT: "5432"
       DB_DATABASE: ${POSTGRES_DB:-assessment}
       DB_USERNAME: ${POSTGRES_USER:-assessment}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env (openssl rand -hex 24)}
       SESSION_DRIVER: file
       CACHE_STORE: file
       MAIL_MAILER: smtp
@@ -43,11 +49,11 @@ services:
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@example.test}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI Assessment Platform}
       AI_AGENT_URL: http://ai-agent:8100
-      AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:-change-me}
+      AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:?Задайте AI_AGENT_TOKEN в .env (openssl rand -hex 24)}
       MOBILE_DEBUG_CODES: ${MOBILE_DEBUG_CODES:-false}
       MOBILE_PREPARE_MATERIALS: ${MOBILE_PREPARE_MATERIALS:-true}
       MOBILE_FIRST_ADMIN_EMAIL: ${MOBILE_FIRST_ADMIN_EMAIL:-admin@ulstu.ru}
-      MOBILE_FIRST_ADMIN_PASSWORD: ${MOBILE_FIRST_ADMIN_PASSWORD:-Vt#Admin2026}
+      MOBILE_FIRST_ADMIN_PASSWORD: ${MOBILE_FIRST_ADMIN_PASSWORD:-}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     volumes:
@@ -56,19 +62,36 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "docker/healthcheck.php"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   frontend:
+    <<: *restart
     build:
       context: ./frontend
       dockerfile: Dockerfile
     environment:
       NUXT_PUBLIC_API_BASE: ${PUBLIC_API_BASE:-http://localhost:8000}
+      NUXT_PUBLIC_BRAND: ${NUXT_PUBLIC_BRAND:-ritg}
+      NUXT_PUBLIC_BRAND_SWITCH: ${NUXT_PUBLIC_BRAND_SWITCH:-0}
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   ai-agent:
+    <<: *restart
     build:
       context: ./ai-agent
       dockerfile: Dockerfile
@@ -76,7 +99,7 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
       AI_LANGUAGE: ${AI_LANGUAGE:-Russian}
-      AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:-change-me}
+      AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:?Задайте AI_AGENT_TOKEN в .env (openssl rand -hex 24)}
     expose:
       - "8100"
     healthcheck:
@@ -89,11 +112,13 @@ services:
       timeout: 3s
       retries: 5
 
+  # Локальный SMTP-приёмник: письма с кодами подтверждения видны на
+  # http://localhost:8026. В production не нужен — там реальный SMTP из .env.
   mailpit:
+    <<: *restart
     image: axllent/mailpit:latest
-    profiles: ["dev"]
     ports:
-      - "${MAILPIT_UI_PORT:-8026}:8025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8026}:8025"
 
 volumes:
   postgres_data:

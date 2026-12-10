@@ -1,130 +1,148 @@
 # ai-assessment-platform
 
-Платформа оценки знаний (кафедра ВТ УлГТУ и РИТГ): **один backend, одна база
-данных, три платформы** — веб, Android и iOS. Изменение, сделанное в одном
-клиенте, сохраняется на сервере и появляется во всех остальных.
+Платформа аттестации и зачётов: **один backend, одна база данных, три
+платформы** — веб, Android (два приложения: кафедра ВТ и РИТГ) и iOS (два
+бренда из одной кодовой базы). Сервер — единственный источник истины: он
+выдаёт вопросы, считает баллы, проверяет сроки и лимиты, а клиенты показывают
+результат.
 
 ```
 web (Nuxt) ─┐
-Android VT ─┼──► Laravel 12 /api (+ /api/mobile) ──► PostgreSQL
+Android ВТ ─┼──► Laravel 12 /api (+ /api/mobile) ──► PostgreSQL
 Android РИТГ┤                                        ▲
-iOS VT/РИТГ ┘                                        └── ai-agent ──► Ollama
+iOS ВТ/РИТГ ┘                                        └── ai-agent ──► Ollama
 ```
+
+## Что уже работает
+
+**Экзамен.** Попытка — это билет из N вопросов (`questions_count`), а не один
+вопрос. Есть «Вопрос N из M», прогресс, навигатор, пропуск и возврат к
+пропущенным, таймер от сервера, автозавершение по времени. Вопросы берутся из
+банка (перемешивание при `shuffle_questions`) или генерируются по материалу
+через ai-agent. Окно доступа (`available_from`/`available_until`), длительность
+и лимит попыток проверяет сервер: обойти сменой часов клиента нельзя.
+Баллы считает сервер (ключевые пункты детерминированно, без пунктов — через
+ai-agent); клиентские оценки игнорируются.
+
+**Диалог.** Каждый вопрос, ответ и комментарий модели сохраняются в
+`attempt_messages` и видны студенту, преподавателю и в веб-админке.
+
+**Роли.**
+- *Пользователь/студент* — ФИО, направление, вход по коду из письма, свои
+  попытки, статистика, удаление аккаунта.
+- *Админ* — всё: пользователи, предметы, материалы, вопросы, модель ИИ,
+  промпты, дедлайн и время, результаты и статистика.
+- *Преподаватель/сотрудник* — то же, кроме создания/удаления предметов,
+  пользователей и смены ролей.
+
+**Данные.** Материал, загруженный в любом клиенте, виден во всех: один банк
+`materials`, одна таблица вопросов, одна история попыток. Изменения подхватываются
+обновлением (веб опрашивает сервер каждые 25 с, Android — при старте и возврате
+в приложение, iOS — pull-to-refresh).
+
+**ИИ.** Админ выбирает модель и правит промпты; backend передаёт выбранную
+модель и активную версию промпта в ai-agent. Модели, промпты и версии хранятся
+в БД.
 
 ## Структура
 
 | Каталог | Что это |
 |---|---|
-| `backend/` | Laravel 12: веб-API, мобильный API `/api/mobile`, Sanctum, роли, вызовы ИИ |
-| `frontend/` | Nuxt 3: вход/регистрация, предметы, попытки, админка (пользователи, предметы, вопросы, материалы, ИИ) |
+| `backend/` | Laravel 12: `/api` для веба, `/api/mobile` для приложений, Sanctum, роли, экзаменационное ядро, статистика |
+| `frontend/` | Nuxt 3: вход/регистрация, экзамен с прогрессом и пропусками, попытки, админка и панель преподавателя, статистика, голосовой ввод |
 | `ai-agent/` | Python-сервис: нарезка материалов, генерация вопросов, проверка ответов через Ollama |
-| `ai-agent/legacy-standalone/` | архив первой (автономной) итерации ИИ-части — в работе не участвует |
+| `ai-agent/legacy-standalone/` | архив первой автономной итерации ИИ-части (не используется) |
 | `mobile-android/app-vt/` | Android-приложение кафедры ВТ (Kotlin, Compose, Room, Hilt) |
 | `mobile-android/app-ritg/` | Android-приложение РИТГ (аттестация сотрудников) |
-| `ios/` | iOS-приложение: два таргета (ВТ и РИТГ) из одной кодовой базы (SwiftUI, SwiftData) |
-| `docs/` | архитектура, каноническая схема БД, контракт API, развёртывание |
-| `compose.yaml` | PostgreSQL + backend + frontend + ai-agent одной командой |
+| `ios/` | iOS: два таргета (ВТ и РИТГ), SwiftUI + SwiftData |
+| `docs/` | архитектура, контракт экзамена, схема БД, развёртывание, релиз |
+| `tools/` | вспомогательные скрипты (генерация иконок) |
+| `compose.yaml`, `compose.prod.yaml` | запуск всего стека |
 
-Все клиенты работают с **одним** экземпляром backend и одной БД; сервер —
-единственный источник истины, а Room/SwiftData на устройствах — кэш для
-быстрого старта и офлайна. Подробно: [`docs/architecture.md`](docs/architecture.md).
-
-## Быстрый старт (веб + API + ИИ)
+## Быстрый старт
 
 ```bash
-cp .env.example .env          # задайте POSTGRES_PASSWORD, APP_KEY, AI_AGENT_TOKEN
+cp .env.example .env
+# в .env задайте POSTGRES_PASSWORD и AI_AGENT_TOKEN (openssl rand -hex 24)
 docker compose up --build
 ```
 
 - веб: <http://localhost:3000>
 - API: <http://localhost:8000/api/health>
+- почта (mailpit): <http://localhost:8026> — письма с кодами подтверждения
 - PostgreSQL: `localhost:5433` (наружу не публикуется)
-- mailpit (письма, профиль `dev`): `docker compose --profile dev up` → <http://localhost:8026>
 
-Backend при старте сам применяет миграции и создаёт первого администратора:
-`admin@ulstu.ru` / `Vt#Admin2026` (`MOBILE_FIRST_ADMIN_EMAIL` /
-`MOBILE_FIRST_ADMIN_PASSWORD`) — смените пароль после первого входа.
+При первом старте backend применяет миграции, создаёт администратора
+`admin@ulstu.ru` и **печатает его пароль в логах** (`docker compose logs backend`)
+— задать свой можно через `MOBILE_FIRST_ADMIN_PASSWORD`. `APP_KEY` генерируется
+один раз и сохраняется в томе, поэтому сессии не теряются при рестартах.
 
-Для локальной разработки без Docker (PHP 8.4 + SQLite, Node 20+):
+Без Docker (PHP 8.4 + SQLite, Node 20+):
 
 ```powershell
 cd backend; copy .env.example .env; php artisan key:generate; php artisan migrate:fresh --seed; php artisan serve
 cd frontend; npm ci; $env:NUXT_PUBLIC_API_BASE='http://127.0.0.1:8000'; npm run dev
 ```
 
-## Android (два приложения)
+## Клиенты
 
-Адрес API не хранится в исходниках — он задаётся при сборке
-(`-PAPI_BASE_URL=...` или переменная окружения `API_BASE_URL`):
+### Веб
+
+Один деплой — один бренд: `NUXT_PUBLIC_BRAND=ritg` (сотрудники) или `vt`
+(студенты). Бренд задаёт подписи, оформление и терминологию; для локальной
+демонстрации переключатель включается `NUXT_PUBLIC_BRAND_SWITCH=1`.
+
+### Android
 
 ```powershell
-# кафедра ВТ
-cd mobile-android/app-vt
-.\gradlew.bat :app:assembleDebug -PAPI_BASE_URL=http://10.0.2.2:8000
-
-# РИТГ
-cd mobile-android/app-ritg
+cd mobile-android/app-vt            # или app-ritg
 .\gradlew.bat :app:assembleDebug -PAPI_BASE_URL=http://10.0.2.2:8000
 ```
 
-`10.0.2.2` — это хост-машина для эмулятора. Для физического устройства:
-`adb reverse tcp:8000 tcp:8000` и `-PAPI_BASE_URL=http://127.0.0.1:8000`.
-HTTP разрешён только для `10.0.2.2`/`127.0.0.1`/`localhost`; релиз — только HTTPS.
+`10.0.2.2` — хост-машина для эмулятора. Для устройства: `adb reverse tcp:8000
+tcp:8000` и `-PAPI_BASE_URL=http://127.0.0.1:8000`. Релиз — только HTTPS,
+подпись настраивается через `keystore.properties` (см. `docs/release-guide.md`).
 
-Оба приложения работают с одним `/api/mobile`: логин/регистрация по коду,
-`bootstrap` (направления, предметы, вопросы, профиль, настройки ИИ), админские
-CRUD-операции, загрузка/скачивание материалов и отправка завершённых попыток.
-Неотправленные попытки доезжают при следующем запуске.
-
-## iOS
-
-Клиент для iPhone (SwiftUI) лежит в `ios/` и работает с тем же `/api/mobile`.
-Один код — два бренда, две схемы: `AssessmentApp_VT` («Кафедра ВТ») и
-`AssessmentApp_RITG` («РИТГ»). Адрес API — build-настройка `API_BASE_URL`
-(Debug — `http://127.0.0.1:8000`, Release — прод-домен бренда), её можно
-переопределить в рантайме ключом `override_api_base_url` в `UserDefaults`.
+### iOS
 
 ```bash
-docker compose up --build          # backend :8000
-# macOS: open ios/AssessmentApp.xcodeproj → выбрать схему → Run (⌘R)
+docker compose up --build
+open ios/AssessmentApp.xcodeproj   # macOS + Xcode
+# схема AssessmentApp_VT или AssessmentApp_RITG → Run
 ```
 
-Структура, настройка адреса API и известные пробелы — в [`ios/README.md`](ios/README.md).
+Debug ходит на `http://127.0.0.1:8000`, Release — на прод-домен бренда
+(`API_BASE_URL`). Подробности — [`ios/README.md`](ios/README.md).
 
-## Что синхронизируется и как
-
-| Действие | Где видно | Как быстро |
-|---|---|---|
-| Пользователь, предмет, вопрос, материал, промпт, модель ИИ | веб-админка, оба Android-приложения, iOS | сразу у автора; у остальных — при обновлении (веб опрашивает сервер каждые 25 с при активной вкладке, Android обновляется при запуске и возврате в приложение, iOS — pull-to-refresh) |
-| Завершённая попытка | веб «Все попытки» (процент, оценка, ответы, лог диалога), админка Android/iOS | сразу после отправки; при офлайне — при следующем запуске |
-| Профиль (ФИО, направление) | все клиенты | после обновления данных |
-
-Правила: пишет только сервер; локальная копия обновляется из
-`/api/mobile/bootstrap`; админское действие без ответа сервера локально не
-применяется, чтобы клиенты не разъехались; повторная отправка попытки
-идемпотентна по UUID.
-
-## Тесты
+## Проверки
 
 ```bash
-cd backend && php artisan test                       # 66 тестов, включая сквозную связку клиентов
+cd backend && php artisan test                     # 102 теста, 597 проверок
 cd frontend && npm run build
-cd mobile-android/app-vt && ./gradlew :app:testDebugUnitTest
-cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest
+cd mobile-android/app-vt && ./gradlew :app:testDebugUnitTest      # 48 тестов
+cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest    # 22 теста
 ```
 
-`MobileIntegrationTest` проверяет требование «изменение в одном месте видно
-везде»: пользователь/предмет/вопрос, созданные мобильным API, читаются
-веб-эндпоинтами; попытка с диалогом видна администратору; повторная отправка не
-дублирует данные; материал, загруженный в вебе, виден мобильным клиентам;
-студент получает вопросы и материалы опубликованного предмета; справочник
-направлений доступен до входа.
+`ExamFlowTest` проверяет билет из N вопросов, пропуск и возврат, завершение,
+окно доступа, лимит попыток и серверный пересчёт; `MobileIntegrationTest` —
+связку «Android/iOS ↔ веб»: созданное на телефоне видно в вебе и наоборот,
+материалы, вопросы, статистика, удаление аккаунта.
 
 ## Документация
 
-- [`docs/architecture.md`](docs/architecture.md) — как связаны клиенты, где источник истины, запуск.
-- [`docs/mobile-web-integration.md`](docs/mobile-web-integration.md) — контракт `/api/mobile`, что кэшируется, ограничения.
+- [`docs/architecture.md`](docs/architecture.md) — как связаны клиенты, где источник истины.
+- [`docs/exam-flow.md`](docs/exam-flow.md) — контракт экзамена (вопросы, пропуски, сроки, оценка, API).
+- [`docs/mobile-web-integration.md`](docs/mobile-web-integration.md) — мобильный API, кэш, роли.
 - [`docs/database-schema.md`](docs/database-schema.md) — каноническая схема БД.
-- [`docs/deployment-timeweb.md`](docs/deployment-timeweb.md) — развёртывание на сервере (Docker, Caddy, HTTPS).
-- [`docs/repository-branches.md`](docs/repository-branches.md) — как собрана единая ветка из прежних веток.
-- [`frontend/README.md`](frontend/README.md), [`ios/README.md`](ios/README.md) — по клиентам.
+- [`docs/deployment-timeweb.md`](docs/deployment-timeweb.md) — развёртывание на сервере.
+- [`docs/release-guide.md`](docs/release-guide.md) — подпись, сборка, чек-лист магазинов.
+- [`docs/repository-branches.md`](docs/repository-branches.md) — как собрана единая ветка.
+- [`frontend/README.md`](frontend/README.md), [`ios/README.md`](ios/README.md), [`backend/README.md`](backend/README.md).
+
+## Что осталось за рамками кода
+
+Юридические документы (политика конфиденциальности, согласия, 152-ФЗ),
+заполнение карточек магазинов (Data safety, App Privacy, возрастной рейтинг,
+скриншоты), публикация в RuStore/App Store/Google Play и прогон «в бою» —
+отдельный этап. Технически приложения к этому готовы: подпись, иконки,
+privacy manifest, удаление аккаунта и запрос микрофона на месте.

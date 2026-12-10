@@ -139,6 +139,11 @@ SANCTUM_STATEFUL_DOMAINS=app.example.ru
 POSTGRES_PASSWORD=<длинный случайный пароль>
 AI_AGENT_TOKEN=<длинный случайный токен>
 MOBILE_DEBUG_CODES=false
+# Пароль первого администратора: оставьте пустым — backend сгенерирует
+# надёжный пароль и напечатает его в логах один раз (см. логи backend).
+MOBILE_FIRST_ADMIN_PASSWORD=
+# Бренд веб-версии: ritg (сотрудники) или vt (студенты).
+NUXT_PUBLIC_BRAND=ritg
 
 MAIL_MAILER=smtp
 MAIL_HOST=smtp.yandex.ru
@@ -151,13 +156,18 @@ MAIL_FROM_ADDRESS=<почта>
 OLLAMA_MODEL=qwen3.5:4b
 ```
 
-Сгенерируйте `APP_KEY`:
+`POSTGRES_PASSWORD` и `AI_AGENT_TOKEN` обязательны: `docker compose` не стартует
+с пустыми значениями (это защита от деплоя с дефолтными секретами).
+
+`APP_KEY` можно не задавать: при `APP_ENV=production` контейнер сгенерирует ключ
+один раз и сохранит его в томе `backend_storage` (`storage/app/.app_key`), поэтому
+сессии не теряются при рестартах. Если хотите управлять ключом вручную:
 
 ```bash
 docker run --rm php:8.4-cli php -r "echo 'base64:'.base64_encode(random_bytes(32)).PHP_EOL;"
 ```
 
-Вставьте результат в `.env` как `APP_KEY=base64:...`.
+и вставьте результат в `.env` как `APP_KEY=base64:...`.
 
 `DOMAIN` указывается **без** `https://`, только домен.
 
@@ -197,7 +207,7 @@ curl https://app.example.ru/api/health
 Откройте `https://app.example.ru`, войдите первым админом:
 
 - `admin@ulstu.ru`
-- `Vt#Admin2026`
+- пароль печатается в логах backend при первом старте (или задайте `MOBILE_FIRST_ADMIN_PASSWORD`)
 
 Сразу смените пароль.
 
