@@ -3,45 +3,184 @@ const config = useRuntimeConfig()
 const route = useRoute()
 const router = useRouter()
 
-const activeTheme = computed(() => route.query.brand === 'vt' ? 'vt' : 'ritg')
-const brandTitle = computed(() =>
-  activeTheme.value === 'vt' ? 'Вычислительная техника' : 'РИТГ',
-)
+/*
+|--------------------------------------------------------------------------
+| Бренд
+|--------------------------------------------------------------------------
+| Бренд фиксируется на развёртывание: NUXT_PUBLIC_BRAND (по умолчанию ritg).
+| Переключение через ?brand= разрешено только при NUXT_PUBLIC_BRAND_SWITCH=1
+| (локальная разработка) и запоминается в localStorage. В production query
+| игнорируется, чтобы один адрес не показывал два разных продукта.
+*/
+const BRAND_STORAGE_KEY = 'aiplat.brand'
+const BRAND_CODES = ['ritg', 'vt']
 
-async function selectTheme(theme) {
+const BRAND_PRESETS = {
+  ritg: {
+    mark: 'Р',
+    title: 'РИТГ',
+    kicker: 'Образовательная платформа',
+    subtitle: 'Платформа оценки знаний',
+    labels: {
+      audience: 'Сотрудник',
+      staffRole: 'Преподаватель',
+      participant: 'Сотрудник',
+      exam: 'Аттестация',
+      examGenitive: 'аттестации',
+      examDative: 'аттестации',
+      examAccusative: 'аттестацию',
+      examAction: 'Начать аттестацию',
+      subject: 'Аттестация',
+      subjectsDative: 'аттестациям',
+      catalog: 'Аттестации',
+      participants: 'Сотрудники',
+    },
+  },
+  vt: {
+    mark: 'ВТ',
+    title: 'Вычислительная техника',
+    kicker: 'Кафедра вычислительной техники',
+    subtitle: 'Платформа оценки знаний',
+    labels: {
+      audience: 'Студент',
+      staffRole: 'Преподаватель',
+      participant: 'Студент',
+      exam: 'Экзамен',
+      examGenitive: 'экзамена',
+      examDative: 'экзамену',
+      examAccusative: 'экзамен',
+      examAction: 'Начать экзамен',
+      subject: 'Дисциплина',
+      subjectsDative: 'дисциплинам',
+      catalog: 'Дисциплины',
+      participants: 'Студенты',
+    },
+  },
+}
+
+function normalizeBrand(value) {
+  const code = String(value ?? '').trim().toLowerCase()
+  return BRAND_CODES.includes(code) ? code : 'ritg'
+}
+
+const brandSwitchEnabled = computed(
+  () => String(config.public.brandSwitch ?? '') === '1',
+)
+const brandCode = ref(normalizeBrand(config.public.brand))
+const brand = computed(() => BRAND_PRESETS[brandCode.value])
+const labels = computed(() => brand.value.labels)
+const activeTheme = computed(() => brandCode.value)
+
+function readPersistedBrand() {
+  try {
+    return window.localStorage.getItem(BRAND_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function persistBrand(code) {
+  try {
+    window.localStorage.setItem(BRAND_STORAGE_KEY, code)
+  } catch {
+    // Приватный режим браузера: переключение просто не запомнится.
+  }
+}
+
+// Вызывается только на клиенте: SSR отдаёт бренд развёртывания.
+function resolveBrand() {
+  if (!brandSwitchEnabled.value) {
+    brandCode.value = normalizeBrand(config.public.brand)
+    return
+  }
+
+  const requested = route.query.brand
+  if (requested != null) {
+    brandCode.value = normalizeBrand(requested)
+    persistBrand(brandCode.value)
+
+    const query = { ...route.query }
+    delete query.brand
+    router.replace({ path: route.path, query })
+
+    return
+  }
+
+  brandCode.value = normalizeBrand(readPersistedBrand() || config.public.brand)
+}
+
+// Dev-переключатель: только при NUXT_PUBLIC_BRAND_SWITCH=1.
+async function selectBrand(code) {
+  if (!brandSwitchEnabled.value) return
+  brandCode.value = normalizeBrand(code)
+  persistBrand(brandCode.value)
   await router.replace({
     path: route.path,
-    query: { ...route.query, brand: theme },
+    query: { ...route.query, brand: brandCode.value },
   })
 }
 
+/*
+|--------------------------------------------------------------------------
+| Состояние экранов
+|--------------------------------------------------------------------------
+*/
 const mode = ref('login')
 const user = ref(null)
 const subjects = ref([])
 const attempts = ref([])
-const adminSubjects = ref([])
-const adminUsers = ref([])
-const adminDirections = ref([])
-const adminQuestions = ref([])
-const adminMaterials = ref([])
-const adminAi = ref({ models: [], settings: [], prompts: [] })
-const questionsSubjectId = ref('')
-const materialsSubjectId = ref('')
-const currentAttempt = ref(null)
-const draftMessage = ref('')
 const busy = ref(false)
 const message = ref('')
 const errorMessage = ref('')
 const codeRequested = ref(false)
-const editingSubjectId = ref(null)
 const refreshing = ref(false)
 const lastSyncedAt = ref(null)
 const syncError = ref('')
+
+const adminSubjects = ref([])
+const adminUsers = ref([])
+const adminDirections = ref([])
+const adminAi = ref({ models: [], settings: [], prompts: [] })
+const adminQuestions = ref([])
+const adminMaterials = ref([])
+const questionsSubjectId = ref('')
+const materialsSubjectId = ref('')
+const editingSubjectId = ref(null)
+const editingUserId = ref(null)
+const userAccessDenied = ref(false)
+
+const directions = ref([])
+const directionsMode = ref('uuid')
+
+const attemptsLoading = ref(false)
+const attemptsError = ref('')
+const attemptsExporting = ref(false)
+const attemptsMeta = reactive({ total: 0, currentPage: 1, lastPage: 1 })
+
+const attemptFilters = reactive({
+  subject_id: '',
+  status: '',
+  user_id: '',
+  from: '',
+  to: '',
+})
+
+const attemptStatusOptions = [
+  { value: 'in_progress', label: 'Идёт' },
+  { value: 'graded', label: 'Проверена' },
+  { value: 'submitted', label: 'Отправлена' },
+  { value: 'expired', label: 'Истекла' },
+  { value: 'abandoned', label: 'Прервана' },
+]
 
 const materialFiles = reactive({})
 const materialInputKeys = reactive({})
 const bankMaterialFiles = reactive({})
 const bankMaterialInputKeys = reactive({})
+
+const promptVersions = ref([])
+const promptVersionsLoading = ref(false)
+const promptVersionsError = ref('')
 
 // Интервал фонового обновления: данные пишут ещё и Android/iOS,
 // поэтому вкладка админки сама подтягивает изменения с сервера.
@@ -52,9 +191,12 @@ const lastSyncLabel = computed(() =>
   lastSyncedAt.value ? lastSyncedAt.value.toLocaleTimeString('ru-RU') : '',
 )
 
-const isManager = computed(() =>
-  ['admin', 'staff'].includes(user.value?.role),
-)
+const isManager = computed(() => ['admin', 'staff'].includes(user.value?.role))
+const isAdmin = computed(() => user.value?.role === 'admin')
+
+const sectionNo = computed(() => (isManager.value
+  ? { subjects: '01', users: '02', bank: '03', catalog: '04', stats: '05', attempts: '06' }
+  : { catalog: '01', stats: '', attempts: '02' }))
 
 const loginForm = reactive({
   email: '',
@@ -67,6 +209,7 @@ const registrationForm = reactive({
   code: '',
   password: '',
   password_confirmation: '',
+  direction_id: '',
 })
 
 const subjectForm = reactive({
@@ -88,6 +231,11 @@ const newUserForm = reactive({
   direction_id: '',
 })
 
+const userEditForm = reactive({
+  name: '',
+  direction_id: '',
+})
+
 const questionForm = reactive({
   text: '',
   max_score: 1,
@@ -101,12 +249,21 @@ const aiForm = reactive({
   promptBody: '',
 })
 
-const availableRoles = [
-  { value: 'user', label: 'Студент (Пользак)' },
-  { value: 'staff', label: 'Преподаватель/Сотрудник' },
+const availableRoles = computed(() => [
+  { value: 'user', label: labels.value.audience },
+  { value: 'staff', label: labels.value.staffRole },
   { value: 'admin', label: 'Администратор' },
-]
+])
 
+function roleLabel(role) {
+  return availableRoles.value.find((item) => item.value === role)?.label || role
+}
+
+/*
+|--------------------------------------------------------------------------
+| HTTP-обёртка: сессия Laravel + CSRF
+|--------------------------------------------------------------------------
+*/
 function readCsrfToken() {
   const cookie = document.cookie
     .split('; ')
@@ -143,7 +300,34 @@ async function apiRequest(path, options = {}) {
   })
 }
 
+function errorStatus(error) {
+  return error?.status ?? error?.statusCode ?? error?.response?.status ?? null
+}
+
+function isForbidden(error) {
+  return errorStatus(error) === 403
+}
+
+function isAuthError(error) {
+  return errorStatus(error) === 401
+}
+
+function errorCode(error) {
+  const data = error?.data
+  return String(data?.code ?? data?.error ?? data?.reason ?? '')
+}
+
 function getErrorMessage(error) {
+  const status = errorStatus(error)
+
+  if (status === 403) {
+    return 'Недостаточно прав для этого действия. Обратитесь к администратору.'
+  }
+
+  if (status === 419) {
+    return 'Сессия устарела. Обновите страницу и попробуйте снова.'
+  }
+
   const data = error?.data
 
   if (data?.errors) {
@@ -154,53 +338,80 @@ function getErrorMessage(error) {
   return data?.message || error?.message || 'Произошла ошибка. Попробуйте ещё раз.'
 }
 
-async function loadDashboard() {
-  const requests = [
-    apiRequest('/api/subjects'),
-    apiRequest('/api/attempts'),
-  ]
-
-  if (user.value?.role === 'admin') {
-    requests.push(
-      apiRequest('/api/admin/subjects'),
-      apiRequest('/api/admin/users'),
-    )
+/*
+|--------------------------------------------------------------------------
+| Загрузка данных
+|--------------------------------------------------------------------------
+*/
+async function loadSubjects({ silent = false } = {}) {
+  try {
+    const result = await apiRequest('/api/subjects')
+    subjects.value = result.data
+    return true
+  } catch (error) {
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
   }
+}
 
-  const results = await Promise.all(requests)
-
-  subjects.value = results[0].data
-  attempts.value = results[1].data
-
-  if (user.value?.role === 'admin') {
-    adminSubjects.value = results[2].data
-    adminUsers.value = results[3].data
-  } else {
+async function loadAdminSubjects({ silent = false } = {}) {
+  if (!isManager.value) {
     adminSubjects.value = []
-    adminUsers.value = []
+    return true
   }
 
-  await loadAdminExtras()
+  try {
+    const result = await apiRequest('/api/admin/subjects')
+    adminSubjects.value = result.data
+    return true
+  } catch (error) {
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
+  }
+}
 
-  lastSyncedAt.value = new Date()
-  syncError.value = ''
+// Список пользователей доступен и преподавателю (только чтение); сервер
+// может ответить 403, пока роль не расширена, — это не ломает экран.
+async function loadAdminUsers({ silent = false } = {}) {
+  if (!isManager.value) {
+    adminUsers.value = []
+    userAccessDenied.value = false
+    return true
+  }
+
+  try {
+    const result = await apiRequest('/api/admin/users')
+    adminUsers.value = result.data
+    userAccessDenied.value = false
+    return true
+  } catch (error) {
+    adminUsers.value = []
+
+    if (isForbidden(error)) {
+      userAccessDenied.value = true
+      return true
+    }
+
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
+  }
 }
 
 async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
-  if (user.value?.role !== 'admin') {
+  if (!isManager.value) {
     adminAi.value = { models: [], settings: [], prompts: [] }
     adminDirections.value = []
     return true
   }
 
   try {
-    const [ai, directions] = await Promise.all([
+    const [ai, directionsResult] = await Promise.all([
       apiRequest('/api/mobile/ai'),
       apiRequest('/api/directions'),
     ])
 
     adminAi.value = ai.data
-    adminDirections.value = directions.data
+    adminDirections.value = directionsResult.data
 
     if (syncForm) {
       const generation = ai.data.settings?.find((item) => item.purpose === 'generation')
@@ -211,6 +422,8 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
 
       const template = ai.data.prompts?.find((item) => item.code === aiForm.promptCode)
       aiForm.promptBody = template?.body || ''
+
+      await loadPromptVersions()
     }
 
     return true
@@ -220,6 +433,933 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
     if (!silent) errorMessage.value = getErrorMessage(error)
     return false
   }
+}
+
+// Публичный справочник направлений: мобильный маршрут отдаёт UUID,
+// веб-маршрут — целые id. Регистрация предпочитает UUID.
+async function loadDirections() {
+  try {
+    const result = await apiRequest('/api/mobile/directions')
+    directions.value = (result.data || []).map((direction) => ({
+      id: direction.id,
+      name: direction.title ?? direction.name ?? 'Направление',
+    }))
+    directionsMode.value = 'uuid'
+    return true
+  } catch {
+    try {
+      const result = await apiRequest('/api/directions')
+      directions.value = (result.data || []).map((direction) => ({
+        id: direction.id,
+        name: direction.name ?? direction.title ?? 'Направление',
+      }))
+      directionsMode.value = 'legacy'
+      return true
+    } catch {
+      directions.value = []
+      return false
+    }
+  }
+}
+
+async function loadQuestions(subjectId, { silent = false } = {}) {
+  questionsSubjectId.value = subjectId
+  if (!subjectId) {
+    adminQuestions.value = []
+    return true
+  }
+
+  try {
+    const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/questions`)
+    adminQuestions.value = result.data
+    return true
+  } catch (error) {
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
+  }
+}
+
+async function loadMaterials(subjectId, { silent = false } = {}) {
+  materialsSubjectId.value = subjectId
+  if (!subjectId) {
+    adminMaterials.value = []
+    return true
+  }
+
+  try {
+    const result = await apiRequest(
+      `/api/mobile/admin/subjects/${subjectId}/materials`,
+    )
+    adminMaterials.value = result.data
+    return true
+  } catch (error) {
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Экзамен / аттестация: серверная попытка с N вопросами
+|--------------------------------------------------------------------------
+| Контракт v2: сервер выбирает вопросы, хранит статусы, считает баллы.
+| Клиент показывает вопросы, отправляет ответы/пропуски и берёт итог
+| (percent/gradeCode) из ответа сервера.
+*/
+const EXAM_STORAGE_KEY = 'aiplat.exam.attempt'
+
+const exam = reactive({
+  visible: false,
+  loading: false,
+  attemptId: null,
+  subjectName: '',
+  status: 'in_progress',
+  startedAt: null,
+  expiresAt: null,
+  remainingSeconds: 0,
+  hasTimer: false,
+  questions: [],
+  position: 1,
+  answeredCount: 0,
+  skippedCount: 0,
+  messages: [],
+  earnedPoints: null,
+  maxPoints: null,
+  percent: null,
+  gradeCode: null,
+  needsReview: false,
+  userName: '',
+  userEmail: '',
+  readOnly: false,
+  submitting: false,
+  completing: false,
+  confirmOpen: false,
+  logOpen: true,
+  note: '',
+  noteKind: 'info',
+  drafts: {},
+})
+
+let examTickTimer = null
+let examExpiresAtMs = 0
+let examAutoCompleteTriggered = false
+const examTyping = ref(false)
+
+function pickNumber(...values) {
+  for (const value of values) {
+    if (value === null || value === undefined || value === '') continue
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+
+  return null
+}
+
+function normalizeQuestion(raw, index) {
+  return {
+    position: pickNumber(raw?.position, raw?.index) ?? index + 1,
+    id: raw?.id ?? raw?.externalId ?? raw?.external_id ?? null,
+    text: raw?.text ?? raw?.question ?? '',
+    maxScore: pickNumber(raw?.maxScore, raw?.max_score) ?? 1,
+    status: raw?.status || 'not_answered',
+    answer: raw?.answer ?? null,
+    score: pickNumber(raw?.score),
+    feedback: raw?.feedback ?? null,
+  }
+}
+
+function normalizeMessage(raw, index) {
+  return {
+    id: raw?.id ?? `message-${index}`,
+    role: raw?.role === 'user' ? 'user' : 'assistant',
+    content: raw?.content ?? raw?.text ?? '',
+    createdAt: raw?.createdAt ?? raw?.created_at ?? null,
+  }
+}
+
+function normalizeAttempt(payload) {
+  const data = payload?.data ?? payload ?? {}
+  const questions = Array.isArray(data.questions)
+    ? data.questions.map(normalizeQuestion).sort((a, b) => a.position - b.position)
+    : []
+
+  const answeredCount = pickNumber(data.answeredCount, data.answered_count)
+    ?? questions.filter((question) => question.status === 'answered').length
+  const skippedCount = pickNumber(data.skippedCount, data.skipped_count)
+    ?? questions.filter((question) => question.status === 'skipped').length
+
+  return {
+    id: data.id ?? data.externalId ?? data.external_id ?? null,
+    subjectName: data.subjectTitle ?? data.subject?.name ?? data.subject_name ?? '',
+    status: data.status || 'in_progress',
+    startedAt: data.startedAt ?? data.started_at ?? null,
+    expiresAt: data.expiresAt ?? data.expires_at ?? null,
+    remainingSeconds: pickNumber(data.remainingSeconds, data.remaining_seconds),
+    questions,
+    answeredCount,
+    skippedCount,
+    currentPosition: pickNumber(data.currentPosition, data.current_position),
+    messages: Array.isArray(data.messages)
+      ? data.messages.map(normalizeMessage)
+      : [],
+    earnedPoints: pickNumber(data.earnedPoints, data.earned_points),
+    maxPoints: pickNumber(data.maxPoints, data.max_points),
+    percent: pickNumber(data.percent),
+    gradeCode: data.gradeCode ?? data.grade_code ?? null,
+    needsReview: Boolean(data.needsReview ?? data.needs_review),
+    userName: data.userName ?? data.user?.name ?? '',
+    userEmail: data.userEmail ?? data.user?.email ?? '',
+  }
+}
+
+const examQuestionCount = computed(() => exam.questions.length)
+const examQuestion = computed(
+  () => exam.questions.find((question) => question.position === exam.position)
+    || exam.questions[0]
+    || null,
+)
+const examUnansweredCount = computed(
+  () => Math.max(0, examQuestionCount.value - exam.answeredCount - exam.skippedCount),
+)
+const examProgress = computed(() => {
+  if (!examQuestionCount.value) return 0
+  const processed = exam.answeredCount + exam.skippedCount
+  return Math.min(100, Math.round((processed / examQuestionCount.value) * 100))
+})
+const examFinished = computed(() => exam.status !== 'in_progress')
+const examCanAnswer = computed(
+  () => !exam.readOnly && exam.status === 'in_progress' && Boolean(examQuestion.value),
+)
+const examCurrentDraft = computed(() => exam.drafts[exam.position] ?? '')
+const examDraftLength = computed(() => examCurrentDraft.value.trim().length)
+const examTimeWarning = computed(
+  () => exam.status === 'in_progress'
+    && exam.hasTimer
+    && exam.remainingSeconds > 0
+    && exam.remainingSeconds <= 300,
+)
+const examStatusText = computed(() => attemptStatusLabel(exam.status))
+const examGradeText = computed(() => gradeLabel(exam.gradeCode))
+const examPercentText = computed(
+  () => (exam.percent === null ? '—' : `${Math.round(exam.percent)}%`),
+)
+
+function gradeLabel(code) {
+  if (code === null || code === undefined || code === '') return ''
+  const map = {
+    5: 'отлично',
+    4: 'хорошо',
+    3: 'удовлетворительно',
+    2: 'неудовлетворительно',
+  }
+  return map[String(code)] ? `${code} — ${map[String(code)]}` : String(code)
+}
+
+function formatClock(totalSeconds) {
+  const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const rest = seconds % 60
+  const pad = (value) => String(value).padStart(2, '0')
+  return hours > 0
+    ? `${hours}:${pad(minutes)}:${pad(rest)}`
+    : `${pad(minutes)}:${pad(rest)}`
+}
+
+function remainingFromExpiry(value) {
+  if (!value) return null
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  return Math.max(0, Math.floor((date.getTime() - Date.now()) / 1000))
+}
+
+function statusLabel(status) {
+  const map = {
+    not_answered: 'не отвечен',
+    answered: 'отвечен',
+    skipped: 'пропущен',
+    in_progress: 'идёт',
+    graded: 'проверен',
+    completed: 'завершён',
+    submitted: 'отправлен',
+    grading: 'на проверке',
+    expired: 'истёк',
+    abandoned: 'прерван',
+  }
+  return map[status] || status
+}
+
+function attemptStatusLabel(status) {
+  return statusLabel(status)
+}
+
+function statusClass(status) {
+  return `status-chip--${String(status || 'unknown').replace(/_/g, '-')}`
+}
+
+function attemptRouteId(attempt) {
+  return attempt?.id ?? attempt?.external_id ?? attempt?.externalId ?? null
+}
+
+function persistExamId(id) {
+  try {
+    if (id === null || id === undefined) window.localStorage.removeItem(EXAM_STORAGE_KEY)
+    else window.localStorage.setItem(EXAM_STORAGE_KEY, String(id))
+  } catch {
+    // localStorage может быть недоступен — резюме просто не сработает.
+  }
+}
+
+function readPersistedExamId() {
+  try {
+    return window.localStorage.getItem(EXAM_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function seedDraft(position) {
+  if (position === null || position === undefined) return
+  if (Object.prototype.hasOwnProperty.call(exam.drafts, position)) return
+  const question = exam.questions.find((item) => item.position === position)
+  exam.drafts[position] = question?.answer ?? ''
+}
+
+function stopExamClock() {
+  if (examTickTimer !== null) {
+    clearInterval(examTickTimer)
+    examTickTimer = null
+  }
+}
+
+function startExamClock(seconds) {
+  stopExamClock()
+  if (typeof window === 'undefined') return
+
+  exam.remainingSeconds = Math.max(0, Math.round(Number(seconds) || 0))
+  examExpiresAtMs = Date.now() + exam.remainingSeconds * 1000
+  examAutoCompleteTriggered = false
+
+  examTickTimer = window.setInterval(() => {
+    const remaining = Math.max(
+      0,
+      Math.round((examExpiresAtMs - Date.now()) / 1000),
+    )
+    exam.remainingSeconds = remaining
+
+    if (remaining > 0) return
+
+    stopExamClock()
+    if (examAutoCompleteTriggered || exam.readOnly || exam.status !== 'in_progress') return
+
+    examAutoCompleteTriggered = true
+    exam.note = 'Время вышло — отправляем ответы на проверку.'
+    exam.noteKind = 'warning'
+    completeExam({ auto: true })
+  }, 1000)
+}
+
+function hydrateExam(attempt) {
+  exam.visible = true
+  exam.attemptId = attempt.id
+  exam.subjectName = attempt.subjectName || labels.value.exam
+  exam.status = attempt.status
+  exam.startedAt = attempt.startedAt
+  exam.expiresAt = attempt.expiresAt
+  exam.questions = attempt.questions
+  exam.answeredCount = attempt.answeredCount
+  exam.skippedCount = attempt.skippedCount
+  exam.messages = attempt.messages
+  exam.earnedPoints = attempt.earnedPoints
+  exam.maxPoints = attempt.maxPoints
+  exam.percent = attempt.percent
+  exam.gradeCode = attempt.gradeCode
+  exam.needsReview = attempt.needsReview
+  exam.userName = attempt.userName
+  exam.userEmail = attempt.userEmail
+  exam.readOnly = !(user.value?.role === 'user' && attempt.status === 'in_progress')
+  exam.confirmOpen = false
+  exam.note = ''
+  exam.noteKind = 'info'
+  exam.drafts = {}
+
+  const target = attempt.currentPosition
+    && attempt.questions.some((question) => question.position === attempt.currentPosition)
+    ? attempt.currentPosition
+    : (attempt.questions.find((question) => question.status === 'not_answered')?.position
+      ?? attempt.questions[0]?.position
+      ?? 1)
+
+  exam.position = target
+  seedDraft(target)
+
+  const remaining = attempt.remainingSeconds ?? remainingFromExpiry(attempt.expiresAt)
+  exam.hasTimer = remaining !== null && attempt.status === 'in_progress'
+  if (exam.hasTimer) startExamClock(remaining)
+  else {
+    stopExamClock()
+    exam.remainingSeconds = remaining ?? 0
+  }
+
+  if (attempt.status === 'in_progress' && !exam.readOnly) {
+    persistExamId(attempt.id)
+  } else {
+    persistExamId(null)
+  }
+
+  if (attempt.questions.length === 0) {
+    exam.note = 'Сервер не вернул вопросы этой попытки. Проверьте данные позже или сообщите преподавателю.'
+    exam.noteKind = 'warning'
+  }
+}
+
+async function openAttempt(summary) {
+  const id = attemptRouteId(summary)
+  if (!id || exam.loading) return
+
+  exam.loading = true
+  errorMessage.value = ''
+
+  try {
+    const result = await apiRequest(`/api/attempts/${id}`)
+    const attempt = normalizeAttempt(result.data)
+    if (!attempt.subjectName) {
+      attempt.subjectName = summary?.subject?.name ?? summary?.subjectTitle ?? ''
+    }
+    hydrateExam(attempt)
+    await nextTick()
+    document.getElementById('exam-shell')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    })
+  } catch (error) {
+    errorMessage.value = examErrorMessage(error)
+  } finally {
+    exam.loading = false
+  }
+}
+
+async function startExam(subject) {
+  if (busy.value) return
+
+  const active = attempts.value.find(
+    (attempt) => (attempt.subject_id ?? attempt.subjectId) === subject.id
+      && attempt.status === 'in_progress',
+  )
+
+  if (active) {
+    await openAttempt(active)
+    return
+  }
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+  exam.note = ''
+
+  try {
+    const result = await apiRequest(`/api/subjects/${subject.id}/attempts`, {
+      method: 'POST',
+    })
+    const attempt = normalizeAttempt(result.data)
+    if (!attempt.subjectName) attempt.subjectName = subject.name
+    hydrateExam(attempt)
+
+    // §4.1 не обязан содержать remainingSeconds/messages: если таймера нет,
+    // перечитываем попытку по §4.3, чтобы отсчёт и журнал были доступны сразу.
+    if (!exam.hasTimer) await refreshExamState()
+
+    message.value = exam.questions.length
+      ? `${labels.value.exam} начата.`
+      : `${labels.value.exam} открыта, но вопросы пока не получены.`
+    await loadAttempts({ silent: true })
+    await nextTick()
+    document.getElementById('exam-shell')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    })
+  } catch (error) {
+    errorMessage.value = examErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function restoreExam() {
+  if (user.value?.role !== 'user') return
+  const savedId = readPersistedExamId()
+  if (!savedId) return
+
+  try {
+    const result = await apiRequest(`/api/attempts/${savedId}`)
+    const attempt = normalizeAttempt(result.data)
+
+    if (attempt.status === 'in_progress') {
+      hydrateExam(attempt)
+      message.value = `${labels.value.exam} восстановлена с сохранённым прогрессом.`
+    } else {
+      persistExamId(null)
+    }
+  } catch {
+    persistExamId(null)
+  }
+}
+
+function closeExam() {
+  exam.visible = false
+  exam.confirmOpen = false
+  // Отсчёт останавливаем: при возврате остаток времени перечитаем с сервера.
+  stopExamClock()
+  stopDictation()
+  stopSpeaking()
+}
+
+function goToQuestion(position) {
+  if (!exam.questions.some((question) => question.position === position)) return
+  exam.position = position
+  seedDraft(position)
+  exam.note = ''
+  exam.noteKind = 'info'
+  stopSpeaking()
+  stopDictation()
+  examTyping.value = false
+}
+
+function onDraftInput(event) {
+  exam.drafts[exam.position] = event.target.value
+  examTyping.value = true
+}
+
+function applyQuestionUpdate(payload, position) {
+  const data = payload?.data ?? payload ?? {}
+  const updated = data.question ?? (data.position != null && data.status != null ? data : null)
+  const index = exam.questions.findIndex((question) => question.position === position)
+
+  if (updated && index >= 0) {
+    const merged = normalizeQuestion({ ...exam.questions[index], ...updated }, index)
+    merged.position = position
+    exam.questions.splice(index, 1, merged)
+    exam.drafts[position] = merged.answer ?? exam.drafts[position] ?? ''
+  }
+
+  exam.answeredCount = pickNumber(data.answeredCount, data.answered_count)
+    ?? exam.questions.filter((question) => question.status === 'answered').length
+  exam.skippedCount = pickNumber(data.skippedCount, data.skipped_count)
+    ?? exam.questions.filter((question) => question.status === 'skipped').length
+
+  const currentPosition = pickNumber(data.currentPosition, data.current_position)
+  if (currentPosition && exam.questions.some((item) => item.position === currentPosition)) {
+    exam.position = currentPosition
+    seedDraft(currentPosition)
+  }
+}
+
+function goToNextUnprocessed() {
+  const next = exam.questions.find(
+    (question) => question.position > exam.position
+      && question.status === 'not_answered',
+  ) ?? exam.questions.find((question) => question.position > exam.position)
+
+  if (next) {
+    goToQuestion(next.position)
+  } else if (examUnansweredCount.value === 0) {
+    exam.note = `Все вопросы обработаны. Можно завершать ${labels.value.examAccusative}.`
+    exam.noteKind = 'success'
+  }
+}
+
+async function patchQuestion(body, { advance = true } = {}) {
+  const question = examQuestion.value
+  if (!question || exam.submitting) return
+
+  exam.submitting = true
+  exam.note = ''
+  exam.noteKind = 'info'
+  errorMessage.value = ''
+  const position = question.position
+
+  try {
+    const result = await apiRequest(
+      `/api/attempts/${exam.attemptId}/questions/${position}`,
+      { method: 'PATCH', body },
+    )
+
+    const beforePosition = exam.position
+    applyQuestionUpdate(result, position)
+    examTyping.value = false
+
+    // Если сервер сам предложил следующий вопрос (currentPosition),
+    // его выбор приоритетнее локального «вперёд».
+    if (advance && exam.position === beforePosition) goToNextUnprocessed()
+    else seedDraft(exam.position)
+  } catch (error) {
+    const noteText = examErrorMessage(error)
+    if (errorStatus(error) === 422) {
+      // 422 может значить, что попытка уже завершена на сервере.
+      await refreshExamState()
+    }
+    exam.note = noteText
+    exam.noteKind = 'error'
+  } finally {
+    exam.submitting = false
+  }
+}
+
+async function submitAnswer() {
+  if (!examCanAnswer.value) return
+
+  if (!examCurrentDraft.value.trim()) {
+    exam.note = 'Введите ответ или воспользуйтесь диктовкой.'
+    exam.noteKind = 'warning'
+    return
+  }
+
+  await patchQuestion({ answer: examCurrentDraft.value.trim() })
+}
+
+async function skipQuestion() {
+  if (!examCanAnswer.value) return
+  await patchQuestion({ skip: true })
+}
+
+async function refreshExamState() {
+  if (!exam.attemptId) return
+
+  try {
+    const result = await apiRequest(`/api/attempts/${exam.attemptId}`)
+    const attempt = normalizeAttempt(result.data)
+    const wasReadOnly = exam.readOnly
+    const subjectName = exam.subjectName
+    hydrateExam(attempt)
+    exam.subjectName = attempt.subjectName || subjectName
+    if (wasReadOnly) exam.readOnly = !(user.value?.role === 'user' && attempt.status === 'in_progress')
+  } catch {
+    // Тихий фолбэк: экран сохраняет последние данные.
+  }
+}
+
+async function completeExam({ auto = false } = {}) {
+  if (!exam.attemptId || exam.completing) return
+
+  exam.confirmOpen = false
+  exam.completing = true
+  exam.note = ''
+  exam.noteKind = 'info'
+
+  try {
+    const result = await apiRequest(`/api/attempts/${exam.attemptId}/complete`, {
+      method: 'POST',
+    })
+    const completed = normalizeAttempt(result.data)
+
+    exam.status = completed.status
+    if (completed.questions.length > 0) exam.questions = completed.questions
+    if (completed.messages.length > 0) exam.messages = completed.messages
+    exam.answeredCount = completed.answeredCount
+    exam.skippedCount = completed.skippedCount
+    exam.earnedPoints = completed.earnedPoints
+    exam.maxPoints = completed.maxPoints
+    exam.percent = completed.percent
+    exam.gradeCode = completed.gradeCode
+    exam.needsReview = completed.needsReview
+    exam.readOnly = true
+    exam.remainingSeconds = 0
+    exam.hasTimer = false
+    stopExamClock()
+    stopDictation()
+    stopSpeaking()
+    persistExamId(null)
+
+    exam.note = auto
+      ? 'Время вышло: ответы отправлены, сервер рассчитал результат.'
+      : `${labels.value.exam} завершена. Результат рассчитан сервером.`
+    exam.noteKind = auto ? 'warning' : 'success'
+
+    await loadAttempts({ silent: true })
+    if (isManager.value) await loadStats()
+  } catch (error) {
+    if (errorStatus(error) === 422) {
+      await refreshExamState()
+      exam.note = examErrorMessage(error)
+      exam.noteKind = 'error'
+    } else {
+      exam.note = examErrorMessage(error)
+      exam.noteKind = 'error'
+    }
+  } finally {
+    exam.completing = false
+  }
+}
+
+function examErrorMessage(error) {
+  const code = errorCode(error)
+  const messages = {
+    window_closed: `Окно доступа к этому ${labels.value.examDative} закрыто. Обратитесь к преподавателю.`,
+    no_questions: `В этой ${labels.value.subject.toLowerCase()} пока нет вопросов — попытка невозможна. Сообщите преподавателю.`,
+    attempts_exhausted: 'Лимит попыток исчерпан. Следующая попытка будет доступна после решения преподавателя.',
+    ai_unavailable: 'Сервис ИИ временно недоступен. Попробуйте начать через минуту.',
+    already_completed: 'Попытка уже завершена. Показан сохранённый результат.',
+    attempt_expired: 'Время на попытку истекло. Ответы больше не принимаются.',
+    attempt_not_found: 'Попытка не найдена. Обновите список попыток.',
+    not_owner: 'Отвечать можно только на свою попытку.',
+    unauthorized: 'Сессия истекла. Войдите снова, чтобы продолжить.',
+  }
+
+  if (messages[code]) return messages[code]
+  if (errorStatus(error) === 503) return messages.ai_unavailable
+  if (errorStatus(error) === 404) return messages.attempt_not_found
+
+  return getErrorMessage(error)
+}
+
+function onDraftKeydown(event) {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && examCanAnswer.value) {
+    event.preventDefault()
+    submitAnswer()
+  }
+}
+
+// Применяет ответ списка попыток: данные + мета постраничной навигации.
+function applyAttemptsPayload(payload) {
+  const items = Array.isArray(payload?.data) ? payload.data : []
+  attempts.value = items
+  attemptsMeta.total = pickNumber(payload?.meta?.total) ?? items.length
+  attemptsMeta.currentPage = pickNumber(payload?.meta?.currentPage) ?? 1
+  attemptsMeta.lastPage = pickNumber(payload?.meta?.lastPage) ?? 1
+}
+
+async function loadAttempts({ silent = false } = {}) {
+  if (!user.value) return true
+
+  attemptsLoading.value = true
+
+  try {
+    applyAttemptsPayload(await apiRequest(`/api/attempts${attemptQueryString()}`))
+    attemptsError.value = ''
+    return true
+  } catch (error) {
+    attemptsError.value = getErrorMessage(error)
+    if (!silent) errorMessage.value = attemptsError.value
+    return false
+  } finally {
+    attemptsLoading.value = false
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Фильтры попыток и выгрузка
+|--------------------------------------------------------------------------
+*/
+function attemptQueryString() {
+  const params = new URLSearchParams()
+
+  if (attemptFilters.subject_id) params.set('subject_id', attemptFilters.subject_id)
+  if (attemptFilters.status) params.set('status', attemptFilters.status)
+  if (isManager.value && attemptFilters.user_id) {
+    params.set('user_id', attemptFilters.user_id)
+  }
+  if (attemptFilters.from) params.set('from', `${attemptFilters.from}T00:00:00`)
+  if (attemptFilters.to) params.set('to', `${attemptFilters.to}T23:59:59`)
+
+  const query = params.toString()
+  return query ? `?${query}` : ''
+}
+
+function resetAttemptFilters() {
+  attemptFilters.subject_id = ''
+  attemptFilters.status = ''
+  attemptFilters.user_id = ''
+  attemptFilters.from = ''
+  attemptFilters.to = ''
+  loadAttempts()
+}
+
+async function exportAttemptsCsv() {
+  if (attemptsExporting.value) return
+
+  attemptsExporting.value = true
+  errorMessage.value = ''
+
+  try {
+    const params = new URLSearchParams(attemptQueryString().replace(/^\?/, ''))
+    params.set('format', 'csv')
+
+    const response = await fetch(
+      `${config.public.apiBase}/api/attempts/export?${params.toString()}`,
+      { credentials: 'include', headers: { Accept: 'text/csv' } },
+    )
+
+    if (!response.ok) {
+      throw new Error(response.status === 403
+        ? 'Недостаточно прав для выгрузки результатов.'
+        : `Сервер вернул ${response.status} при выгрузке.`)
+    }
+
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `attempts-${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+
+    message.value = 'Файл CSV сформирован и скачан.'
+  } catch (error) {
+    errorMessage.value = error?.message || 'Не удалось выгрузить результаты.'
+  } finally {
+    attemptsExporting.value = false
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Статистика (admin / teacher)
+|--------------------------------------------------------------------------
+*/
+const stats = reactive({
+  loading: false,
+  ready: false,
+  error: '',
+  data: {
+    totals: {
+      attempts: 0,
+      students: 0,
+      averagePercent: null,
+      needsReview: 0,
+      gradeDistribution: { 5: 0, 4: 0, 3: 0, 2: 0 },
+    },
+    subjects: [],
+    students: [],
+  },
+})
+
+const statsFilters = reactive({
+  subject_id: '',
+  direction_id: '',
+  from: '',
+  to: '',
+})
+
+function numberOrZero(value) {
+  return pickNumber(value) ?? 0
+}
+
+function normalizeStats(payload) {
+  const data = payload?.data ?? payload ?? {}
+  const totals = data.totals ?? {}
+  const distribution = totals.gradeDistribution ?? totals.grade_distribution ?? {}
+
+  return {
+    totals: {
+      attempts: numberOrZero(totals.attempts),
+      students: numberOrZero(totals.students),
+      averagePercent: pickNumber(totals.averagePercent, totals.average_percent),
+      needsReview: numberOrZero(totals.needsReview, totals.needs_review),
+      gradeDistribution: {
+        5: numberOrZero(distribution['5']),
+        4: numberOrZero(distribution['4']),
+        3: numberOrZero(distribution['3']),
+        2: numberOrZero(distribution['2']),
+      },
+    },
+    subjects: (data.subjects || []).map((subject) => ({
+      id: subject.id ?? subject.subjectId ?? subject.subject_id ?? null,
+      title: subject.title ?? subject.name ?? '—',
+      attempts: numberOrZero(subject.attempts),
+      averagePercent: pickNumber(subject.averagePercent, subject.average_percent),
+      students: numberOrZero(subject.students ?? subject.studentsCount),
+    })),
+    students: (data.students || []).map((student) => ({
+      id: student.id ?? student.userId ?? student.user_id ?? null,
+      fullName: student.fullName ?? student.full_name ?? student.name ?? '—',
+      attempts: numberOrZero(student.attempts),
+      averagePercent: pickNumber(student.averagePercent, student.average_percent),
+      bestPercent: pickNumber(student.bestPercent, student.best_percent),
+      lastAttemptAt: student.lastAttemptAt ?? student.last_attempt_at ?? null,
+    })),
+  }
+}
+
+const statsGradeRows = computed(() => {
+  const distribution = stats.data.totals.gradeDistribution
+  const max = Math.max(1, ...[2, 3, 4, 5].map((grade) => distribution[grade] || 0))
+  return [5, 4, 3, 2].map((grade) => ({
+    grade,
+    label: gradeLabel(grade) || String(grade),
+    count: distribution[grade] || 0,
+    width: Math.round(((distribution[grade] || 0) / max) * 100),
+  }))
+})
+
+function statsQueryString() {
+  const params = new URLSearchParams()
+
+  if (statsFilters.subject_id) params.set('subject_id', statsFilters.subject_id)
+  if (statsFilters.direction_id) params.set('direction_id', statsFilters.direction_id)
+  if (statsFilters.from) params.set('from', `${statsFilters.from}T00:00:00`)
+  if (statsFilters.to) params.set('to', `${statsFilters.to}T23:59:59`)
+
+  const query = params.toString()
+  return query ? `?${query}` : ''
+}
+
+async function loadStats({ manual = false } = {}) {
+  if (!isManager.value) return true
+  // Фоновая синхронизация не должна дёргать кнопку и скелетон каждые 25 с.
+  if (manual || !stats.ready) stats.loading = true
+
+  try {
+    const result = await apiRequest(`/api/admin/stats${statsQueryString()}`)
+    stats.data = normalizeStats(result.data)
+    stats.error = ''
+    stats.ready = true
+    return true
+  } catch (error) {
+    const status = errorStatus(error)
+
+    if (status === 403) {
+      stats.error = 'Статистика доступна администратору и преподавателю.'
+    } else if (status === 404 || status === 405) {
+      stats.error = 'Сервер пока не отдаёт статистику: раздел включится после обновления backend.'
+    } else {
+      stats.error = `Не удалось загрузить статистику: ${getErrorMessage(error)}`
+    }
+
+    return false
+  } finally {
+    stats.loading = false
+  }
+}
+
+function resetStatsFilters() {
+  statsFilters.subject_id = ''
+  statsFilters.direction_id = ''
+  statsFilters.from = ''
+  statsFilters.to = ''
+  loadStats({ manual: true })
+}
+
+/*
+|--------------------------------------------------------------------------
+| Каталог, админка: предметы, пользователи, банк, ИИ
+|--------------------------------------------------------------------------
+*/
+const availableDirectionsForAdmin = computed(() => adminDirections.value)
+const filterSubjects = computed(
+  () => (isManager.value ? adminSubjects.value : subjects.value),
+)
+const filterStudents = computed(
+  () => (isManager.value ? adminUsers.value : []),
+)
+
+function activeAttemptFor(subjectId) {
+  return attempts.value.find(
+    (attempt) => (attempt.subject_id ?? attempt.subjectId) === subjectId
+      && attempt.status === 'in_progress',
+  ) || null
 }
 
 function toDateTimeLocal(value) {
@@ -239,23 +1379,6 @@ function fromDateTimeLocal(value) {
   if (!value) return null
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
-}
-
-async function loadQuestions(subjectId, { silent = false } = {}) {
-  questionsSubjectId.value = subjectId
-  if (!subjectId) {
-    adminQuestions.value = []
-    return true
-  }
-
-  try {
-    const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/questions`)
-    adminQuestions.value = result.data
-    return true
-  } catch (error) {
-    if (!silent) errorMessage.value = getErrorMessage(error)
-    return false
-  }
 }
 
 async function addQuestion() {
@@ -313,25 +1436,6 @@ async function deleteQuestion(question) {
     errorMessage.value = getErrorMessage(error)
   } finally {
     busy.value = false
-  }
-}
-
-async function loadMaterials(subjectId, { silent = false } = {}) {
-  materialsSubjectId.value = subjectId
-  if (!subjectId) {
-    adminMaterials.value = []
-    return true
-  }
-
-  try {
-    const result = await apiRequest(
-      `/api/mobile/admin/subjects/${subjectId}/materials`,
-    )
-    adminMaterials.value = result.data
-    return true
-  } catch (error) {
-    if (!silent) errorMessage.value = getErrorMessage(error)
-    return false
   }
 }
 
@@ -449,7 +1553,7 @@ async function addUser() {
     newUserForm.password = ''
     newUserForm.role = 'user'
     newUserForm.direction_id = ''
-    await loadDashboard()
+    await Promise.all([loadAdminUsers(), loadStats()])
     message.value = 'Пользователь создан и виден в Android-приложении.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
@@ -471,8 +1575,54 @@ async function deleteUser(account) {
 
   try {
     await apiRequest(`/api/admin/users/${account.id}`, { method: 'DELETE' })
-    await loadDashboard()
+    await Promise.all([loadAdminUsers(), loadStats()])
     message.value = 'Пользователь удалён.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+function startUserEdit(account) {
+  editingUserId.value = account.id
+  userEditForm.name = account.name || ''
+  userEditForm.direction_id = account.direction?.id ?? account.direction_id ?? ''
+  message.value = ''
+  errorMessage.value = ''
+}
+
+function cancelUserEdit() {
+  editingUserId.value = null
+  userEditForm.name = ''
+  userEditForm.direction_id = ''
+}
+
+// Контракт v2: PATCH /api/admin/users/{user} — ФИО и направление.
+// Сервер принимает `name` и `direction_id` (целый id или UUID направления).
+async function saveUserEdit(account) {
+  if (busy.value) return
+  if (!userEditForm.name.trim()) {
+    errorMessage.value = 'Укажите ФИО.'
+    return
+  }
+
+  busy.value = true
+  errorMessage.value = ''
+  message.value = ''
+
+  try {
+    await apiRequest(`/api/admin/users/${account.id ?? account.external_id}`, {
+      method: 'PATCH',
+      body: {
+        name: userEditForm.name.trim(),
+        direction_id: userEditForm.direction_id || null,
+      },
+    })
+
+    await Promise.all([loadAdminUsers(), loadStats()])
+    cancelUserEdit()
+    message.value = 'Данные пользователя обновлены.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -515,6 +1665,33 @@ function selectPrompt(code) {
   aiForm.promptCode = code
   const template = adminAi.value.prompts?.find((item) => item.code === code)
   aiForm.promptBody = template?.body || ''
+  loadPromptVersions()
+}
+
+async function loadPromptVersions() {
+  if (!aiForm.promptCode || !isManager.value) return
+
+  promptVersionsLoading.value = true
+  promptVersionsError.value = ''
+
+  try {
+    const result = await apiRequest(
+      `/api/mobile/ai/prompts/${encodeURIComponent(aiForm.promptCode)}/versions`,
+    )
+    promptVersions.value = (result.data || []).map((version) => ({
+      version: version.version,
+      body: version.body || '',
+      isActive: Boolean(version.isActive ?? version.is_active),
+      createdAt: version.createdAt ?? version.created_at ?? null,
+    }))
+  } catch (error) {
+    promptVersions.value = []
+    promptVersionsError.value = isForbidden(error)
+      ? 'История версий доступна администратору и преподавателю.'
+      : 'Не удалось загрузить историю версий промпта.'
+  } finally {
+    promptVersionsLoading.value = false
+  }
 }
 
 async function savePrompt() {
@@ -531,101 +1708,6 @@ async function savePrompt() {
     })
     await loadAdminExtras()
     message.value = 'Сохранена новая версия промпта.'
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    busy.value = false
-  }
-}
-
-async function selectAttempt(attemptId, { resetDraft = true, silent = false } = {}) {
-  if (!silent) errorMessage.value = ''
-
-  try {
-    const result = await apiRequest(`/api/attempts/${attemptId}`)
-    currentAttempt.value = result.data
-    if (resetDraft) draftMessage.value = ''
-    return true
-  } catch (error) {
-    if (!silent) errorMessage.value = getErrorMessage(error)
-    return false
-  }
-}
-
-async function startAttempt(subject) {
-  busy.value = true
-  message.value = ''
-  errorMessage.value = ''
-
-  try {
-    const result = await apiRequest(`/api/subjects/${subject.id}/attempts`, {
-      method: 'POST',
-    })
-
-    await loadDashboard()
-    await selectAttempt(result.data.id)
-    message.value = 'Попытка начата.'
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    busy.value = false
-  }
-}
-
-async function sendMessage() {
-  const content = draftMessage.value.trim()
-
-  if (!content || !currentAttempt.value || busy.value) return
-
-  busy.value = true
-  message.value = ''
-  errorMessage.value = ''
-
-  try {
-    const attemptId = currentAttempt.value.id
-    const result = await apiRequest(`/api/attempts/${attemptId}/messages`, {
-      method: 'POST',
-      body: { content },
-    })
-
-    if (result.assistant_message) {
-      await loadDashboard()
-      await selectAttempt(attemptId)
-      message.value = result.result?.needs_review
-        ? 'Ответ проверен и отправлен преподавателю на дополнительную проверку.'
-        : 'Ответ проверен.'
-    } else {
-      currentAttempt.value.messages = [
-        ...(currentAttempt.value.messages || []),
-        result.data,
-      ]
-      draftMessage.value = ''
-    }
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    busy.value = false
-  }
-}
-
-async function completeAttempt() {
-  if (!currentAttempt.value || busy.value) return
-
-  const confirmed = window.confirm(
-    'Завершить попытку? После этого отправлять сообщения будет нельзя.',
-  )
-  if (!confirmed) return
-
-  busy.value = true
-  message.value = ''
-  errorMessage.value = ''
-
-  try {
-    const attemptId = currentAttempt.value.id
-    await apiRequest(`/api/attempts/${attemptId}/complete`, { method: 'POST' })
-    await loadDashboard()
-    await selectAttempt(attemptId)
-    message.value = 'Попытка завершена.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -662,6 +1744,11 @@ function editSubject(subject) {
 async function saveSubject() {
   if (busy.value) return
 
+  if (!editingSubjectId.value && !isAdmin.value) {
+    errorMessage.value = 'Создавать предметы может только администратор.'
+    return
+  }
+
   busy.value = true
   message.value = ''
   errorMessage.value = ''
@@ -694,7 +1781,7 @@ async function saveSubject() {
     }
 
     resetSubjectForm()
-    await loadDashboard()
+    await Promise.all([loadAdminSubjects(), loadSubjects(), loadStats()])
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -724,15 +1811,12 @@ async function uploadMaterial(subject) {
 
     const result = await apiRequest(
       `/api/admin/subjects/${subject.id}/material`,
-      {
-        method: 'POST',
-        body: formData,
-      },
+      { method: 'POST', body: formData },
     )
 
     materialFiles[subject.id] = null
     materialInputKeys[subject.id] = (materialInputKeys[subject.id] || 0) + 1
-    await loadDashboard()
+    await loadAdminSubjects()
 
     const chunkCount = result.data.chunks_count ?? 0
     message.value = `Материал загружен и обработан. Подготовлено фрагментов: ${chunkCount}.`
@@ -754,8 +1838,10 @@ async function toggleSubject(subject) {
       body: { is_active: !subject.is_active },
     })
 
-    await loadDashboard()
-    message.value = subject.is_active ? 'Предмет деактивирован.' : 'Предмет активирован.'
+    await loadAdminSubjects()
+    message.value = subject.is_active
+      ? 'Предмет деактивирован.'
+      : 'Предмет активирован.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -764,7 +1850,7 @@ async function toggleSubject(subject) {
 }
 
 async function deleteSubject(subject) {
-  if (busy.value) return
+  if (busy.value || !isAdmin.value) return
 
   const confirmed = window.confirm(
     `Удалить предмет «${subject.name}»? Это действие нельзя отменить.`,
@@ -777,7 +1863,7 @@ async function deleteSubject(subject) {
 
   try {
     await apiRequest(`/api/admin/subjects/${subject.id}`, { method: 'DELETE' })
-    await loadDashboard()
+    await Promise.all([loadAdminSubjects(), loadSubjects(), loadStats()])
     message.value = 'Предмет удалён.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
@@ -815,10 +1901,11 @@ async function updateUserRole(account, event) {
   }
 }
 
-function roleLabel(role) {
-  return availableRoles.find((item) => item.value === role)?.label || role
-}
-
+/*
+|--------------------------------------------------------------------------
+| Вход, регистрация, выход
+|--------------------------------------------------------------------------
+*/
 async function login() {
   busy.value = true
   message.value = ''
@@ -831,7 +1918,8 @@ async function login() {
     })
 
     user.value = result.data
-    await loadDashboard()
+    await loadWorkspace()
+    await restoreExam()
     startAutoRefresh()
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
@@ -866,17 +1954,34 @@ async function verifyRegistration() {
   errorMessage.value = ''
 
   try {
+    const payload = {
+      name: registrationForm.name,
+      email: registrationForm.email,
+      code: registrationForm.code,
+      password: registrationForm.password,
+      password_confirmation: registrationForm.password_confirmation,
+    }
+
+    if (registrationForm.direction_id) {
+      payload.direction_id = directionsMode.value === 'legacy'
+        ? Number(registrationForm.direction_id)
+        : registrationForm.direction_id
+    }
+
     const result = await apiRequest('/api/register/verify', {
       method: 'POST',
-      body: registrationForm,
+      body: payload,
     })
 
     user.value = result.data
-    await loadDashboard()
+    await loadWorkspace()
     startAutoRefresh()
     message.value = result.message
   } catch (error) {
-    errorMessage.value = getErrorMessage(error)
+    const directionError = error?.data?.errors?.direction_id?.[0]
+    errorMessage.value = directionError
+      ? 'Направление не принято сервером. Выберите «Не задано» и повторите — либо сообщите администратору.'
+      : getErrorMessage(error)
   } finally {
     busy.value = false
   }
@@ -890,12 +1995,33 @@ async function logout() {
     await apiRequest('/api/logout', { method: 'POST' })
 
     stopAutoRefresh()
+    stopExamClock()
+    stopDictation()
+    stopSpeaking()
+    persistExamId(null)
+
     user.value = null
     subjects.value = []
     attempts.value = []
     adminSubjects.value = []
     adminUsers.value = []
-    currentAttempt.value = null
+    adminQuestions.value = []
+    adminMaterials.value = []
+    adminAi.value = { models: [], settings: [], prompts: [] }
+    promptVersions.value = []
+    promptVersionsError.value = ''
+    userAccessDenied.value = false
+    stats.ready = false
+    stats.error = ''
+    stats.data = normalizeStats(null)
+    editingUserId.value = null
+    exam.visible = false
+    exam.attemptId = null
+    exam.questions = []
+    exam.drafts = {}
+    exam.messages = []
+    exam.percent = null
+    exam.gradeCode = null
     lastSyncedAt.value = null
     syncError.value = ''
     message.value = 'Вы вышли из системы.'
@@ -913,51 +2039,38 @@ function selectMode(nextMode) {
   codeRequested.value = false
 }
 
-function formatDate(value) {
-  if (!value) return '—'
-  return new Date(value).toLocaleString('ru-RU')
-}
-
-function resultSummary(result) {
-  if (typeof result?.percent === 'number') {
-    return `${Math.round(result.percent)}%${result.gradeCode ? `, оценка ${result.gradeCode}` : ''}`
-  }
-
-  if (typeof result?.score === 'number') {
-    const score = `${Math.round(result.score * 100)}%`
-    return result.needs_review ? `${score}, нужна проверка` : score
-  }
-
-  return result == null ? 'Результат не рассчитан' : 'Результат доступен'
-}
-
-function attemptPercent(attempt) {
-  const percent = attempt?.percent ?? attempt?.result?.percent
-  return typeof percent === 'number' ? Math.round(percent) : null
-}
-
-function attemptGrade(attempt) {
-  return attempt?.grade_code || attempt?.result?.gradeCode || null
-}
-
-function formatResult(result) {
-  return JSON.stringify(result, null, 2)
-}
-
 /*
 |--------------------------------------------------------------------------
 | Синхронизация с сервером
 |--------------------------------------------------------------------------
 | Одни и те же таблицы пишут веб-админка, Android и iOS. Поэтому списки
 | перечитываются с сервера: вручную кнопкой «Обновить» и автоматически,
-| пока вкладка видима и пользователь авторизован. Ошибка обновления не
-| очищает экран — остаются последние успешные данные.
+| пока вкладка видима и пользователь авторизован. Во время экрана
+| экзамена автообновление приостановлено, чтобы не сбивать ответ.
 */
+async function loadWorkspace() {
+  if (!user.value) return false
 
-function isAuthError(error) {
-  return error?.status === 401
-    || error?.statusCode === 401
-    || error?.response?.status === 401
+  const results = await Promise.all([
+    loadSubjects({ silent: true }),
+    loadAttempts({ silent: true }),
+    loadAdminSubjects({ silent: true }),
+    loadAdminUsers({ silent: true }),
+    loadAdminExtras({ syncForm: true, silent: true }),
+  ])
+
+  // Статистика не влияет на «связь с сервером»: её ошибку показывает
+  // собственный блок, а не подсказка рядом с кнопкой «Обновить».
+  if (isManager.value) await loadStats()
+
+  if (results.every(Boolean)) {
+    lastSyncedAt.value = new Date()
+    syncError.value = ''
+    return true
+  }
+
+  syncError.value = 'Нет связи с сервером: показаны последние загруженные данные.'
+  return false
 }
 
 async function refreshPart(path, apply, errors) {
@@ -969,26 +2082,42 @@ async function refreshPart(path, apply, errors) {
   }
 }
 
+// Фоновое обновление списка попыток с сохранением meta (без спиннера).
+async function refreshAttempts(errors) {
+  try {
+    applyAttemptsPayload(await apiRequest(`/api/attempts${attemptQueryString()}`))
+  } catch (error) {
+    errors.push(error)
+  }
+}
+
 async function syncVisibleData() {
   if (!user.value || refreshing.value || busy.value) return
+  // Экран экзамена активен — не трогаем данные, чтобы не сбить ответ.
+  if (exam.visible || examTyping.value) return
 
   refreshing.value = true
   const errors = []
-  const isAdmin = user.value.role === 'admin'
+  const isManagerRole = isManager.value
 
   const jobs = [
     refreshPart('/api/me', (data) => { user.value = data }, errors),
     refreshPart('/api/subjects', (data) => { subjects.value = data }, errors),
-    refreshPart('/api/attempts', (data) => { attempts.value = data }, errors),
+    refreshAttempts(errors),
   ]
 
-  if (isAdmin) {
+  if (isManagerRole) {
     jobs.push(
       refreshPart('/api/admin/subjects', (data) => { adminSubjects.value = data }, errors),
-      refreshPart('/api/admin/users', (data) => { adminUsers.value = data }, errors),
+      loadAdminUsers({ silent: true }).then((ok) => {
+        if (!ok) errors.push(new Error('Не удалось обновить пользователей.'))
+      }),
       loadAdminExtras({ syncForm: false, silent: true }).then((ok) => {
         if (!ok) errors.push(new Error('Не удалось обновить настройки ИИ.'))
       }),
+      // Ошибку статистики показывает её собственный блок, а не подсказка
+      // о связи с сервером.
+      loadStats(),
     )
 
     if (questionsSubjectId.value) {
@@ -1010,15 +2139,6 @@ async function syncVisibleData() {
 
   try {
     await Promise.all(jobs)
-
-    if (currentAttempt.value) {
-      const ok = await selectAttempt(currentAttempt.value.id, {
-        resetDraft: false,
-        silent: true,
-      })
-
-      if (!ok) errors.push(new Error('Не удалось обновить попытку.'))
-    }
   } catch (error) {
     // Сюда попадаем только при неожиданной ошибке вне apiRequest.
     errors.push(error)
@@ -1049,13 +2169,14 @@ function startAutoRefresh() {
   stopAutoRefresh()
   autoRefreshTimer = window.setInterval(() => {
     if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+    if (exam.visible) return
     syncVisibleData()
   }, REFRESH_INTERVAL_MS)
 }
 
 function handleVisibilityChange() {
   if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
-  if (!user.value) return
+  if (!user.value || exam.visible) return
 
   const lastSync = lastSyncedAt.value ? lastSyncedAt.value.getTime() : 0
   if (Date.now() - lastSync < 5000) return
@@ -1063,7 +2184,222 @@ function handleVisibilityChange() {
   syncVisibleData()
 }
 
+/*
+|--------------------------------------------------------------------------
+| Голос: диктовка ответа и озвучивание вопроса
+|--------------------------------------------------------------------------
+| Разрешение на микрофон запрашивается только по явной кнопке, после
+| короткого объяснения. При отсутствии Web Speech API блоки скрыты.
+*/
+const voice = reactive({
+  recognitionSupported: false,
+  synthesisSupported: false,
+  listening: false,
+  speaking: false,
+  permission: 'prompt',
+  error: '',
+  interim: '',
+})
+
+let recognition = null
+
+function detectVoiceSupport() {
+  if (typeof window === 'undefined') return
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+  voice.recognitionSupported = Boolean(Recognition)
+  voice.synthesisSupported = typeof window.speechSynthesis !== 'undefined'
+    && typeof window.SpeechSynthesisUtterance !== 'undefined'
+}
+
+async function requestMicrophone() {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    voice.error = 'Браузер не поддерживает доступ к микрофону.'
+    return false
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    stream.getTracks().forEach((track) => track.stop())
+    voice.permission = 'granted'
+    voice.error = ''
+    return true
+  } catch {
+    voice.permission = 'denied'
+    voice.error = 'Микрофон недоступен: разрешение не выдано или устройство занято.'
+    return false
+  }
+}
+
+async function toggleDictation() {
+  if (voice.listening) {
+    stopDictation()
+    return
+  }
+
+  if (!voice.recognitionSupported) return
+
+  if (voice.permission !== 'granted') {
+    const granted = await requestMicrophone()
+    if (!granted) return
+  }
+
+  startDictation()
+}
+
+function appendDictation(text) {
+  const current = exam.drafts[exam.position] ?? ''
+  const separator = current && !/\s$/.test(current) ? ' ' : ''
+  exam.drafts[exam.position] = `${current}${separator}${text}`
+  examTyping.value = true
+}
+
+function startDictation() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!Recognition) return
+
+  stopDictation()
+
+  recognition = new Recognition()
+  recognition.lang = 'ru-RU'
+  recognition.interimResults = true
+  recognition.continuous = false
+  recognition.maxAlternatives = 1
+
+  recognition.onstart = () => {
+    voice.listening = true
+    voice.error = ''
+    voice.interim = ''
+  }
+
+  recognition.onresult = (event) => {
+    let finalText = ''
+    let interim = ''
+
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const result = event.results[index]
+      if (result.isFinal) finalText += result[0].transcript
+      else interim += result[0].transcript
+    }
+
+    voice.interim = interim.trim()
+    if (finalText.trim()) appendDictation(finalText.trim())
+  }
+
+  recognition.onerror = (event) => {
+    voice.listening = false
+    voice.interim = ''
+
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      voice.permission = 'denied'
+      voice.error = 'Браузеру запрещён доступ к микрофону.'
+    } else if (event.error === 'no-speech') {
+      voice.error = 'Речь не распознана — попробуйте ещё раз.'
+    } else {
+      voice.error = 'Не удалось распознать речь. Проверьте микрофон.'
+    }
+  }
+
+  recognition.onend = () => {
+    voice.listening = false
+    voice.interim = ''
+  }
+
+  try {
+    recognition.start()
+  } catch {
+    voice.error = 'Не удалось запустить диктовку.'
+  }
+}
+
+function stopDictation() {
+  if (recognition) {
+    try {
+      recognition.stop()
+    } catch {
+      // Распознавание уже остановлено.
+    }
+    recognition = null
+  }
+  voice.listening = false
+  voice.interim = ''
+}
+
+function speakQuestion() {
+  if (!voice.synthesisSupported || !examQuestion.value) return
+
+  window.speechSynthesis.cancel()
+
+  const utterance = new window.SpeechSynthesisUtterance(examQuestion.value.text)
+  utterance.lang = 'ru-RU'
+  utterance.rate = 0.95
+
+  const russianVoice = window.speechSynthesis
+    .getVoices()
+    .find((item) => /^ru/i.test(item.lang))
+  if (russianVoice) utterance.voice = russianVoice
+
+  utterance.onstart = () => { voice.speaking = true }
+  utterance.onend = () => { voice.speaking = false }
+  utterance.onerror = () => { voice.speaking = false }
+
+  window.speechSynthesis.speak(utterance)
+}
+
+function stopSpeaking() {
+  if (voice.synthesisSupported) window.speechSynthesis.cancel()
+  voice.speaking = false
+}
+
+function toggleSpeakQuestion() {
+  if (voice.speaking) stopSpeaking()
+  else speakQuestion()
+}
+
+/*
+|--------------------------------------------------------------------------
+| Утилиты отображения
+|--------------------------------------------------------------------------
+*/
+function formatDate(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ru-RU')
+}
+
+function formatPercent(value) {
+  return value === null || value === undefined ? '—' : `${Math.round(value)}%`
+}
+
+// Русские формы множественного числа: 1 символ, 2 символа, 5 символов.
+function pluralRu(count, forms) {
+  const absolute = Math.abs(Number(count) || 0) % 100
+  const last = absolute % 10
+
+  if (absolute > 10 && absolute < 20) return forms[2]
+  if (last > 1 && last < 5) return forms[1]
+  if (last === 1) return forms[0]
+  return forms[2]
+}
+
+function attemptPercent(attempt) {
+  const percent = attempt?.percent ?? attempt?.result?.percent
+  return typeof percent === 'number' ? Math.round(percent) : null
+}
+
+function attemptGrade(attempt) {
+  return attempt?.grade_code || attempt?.gradeCode || attempt?.result?.gradeCode || null
+}
+
+/*
+|--------------------------------------------------------------------------
+| Жизненный цикл
+|--------------------------------------------------------------------------
+*/
 onMounted(async () => {
+  resolveBrand()
+  detectVoiceSupport()
+  loadDirections()
+
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange)
   }
@@ -1071,7 +2407,8 @@ onMounted(async () => {
   try {
     const result = await apiRequest('/api/me')
     user.value = result.data
-    await loadDashboard()
+    await loadWorkspace()
+    await restoreExam()
     startAutoRefresh()
   } catch {
     // Неавторизованный пользователь увидит форму входа.
@@ -1080,6 +2417,9 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   stopAutoRefresh()
+  stopExamClock()
+  stopDictation()
+  stopSpeaking()
 
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', handleVisibilityChange)
@@ -1087,42 +2427,52 @@ onBeforeUnmount(() => {
 })
 </script>
 
+
 <template>
   <main class="page" :class="`theme-${activeTheme}`">
     <section class="card">
       <header class="brand-header">
         <div class="brand-lockup">
-          <div class="brand-mark" aria-hidden="true">
-            {{ activeTheme === 'ritg' ? 'Р' : 'ВТ' }}
-          </div>
+          <div class="brand-mark" aria-hidden="true">{{ brand.mark }}</div>
 
           <div class="brand-copy">
-            <p class="brand-kicker">Образовательная платформа</p>
-            <h1>{{ brandTitle }}</h1>
-            <p class="brand-subtitle">Платформа оценки знаний</p>
+            <p class="brand-kicker">{{ brand.kicker }}</p>
+            <h1>{{ brand.title }}</h1>
+            <p class="brand-subtitle">{{ brand.subtitle }}</p>
           </div>
         </div>
 
-        <nav class="theme-switch" aria-label="Выбор оформления">
-          <button
-            type="button"
-            class="theme-button"
-            :class="{ active: activeTheme === 'ritg' }"
-            :aria-pressed="activeTheme === 'ritg'"
-            @click="selectTheme('ritg')"
+        <div class="header-tools">
+          <div
+            v-if="brandSwitchEnabled"
+            class="dev-brand"
+            role="group"
+            aria-label="Dev: версия бренда"
           >
-            РИТГ
-          </button>
+            <span class="dev-brand-label">dev</span>
+            <button
+              v-for="code in BRAND_CODES"
+              :key="code"
+              type="button"
+              class="dev-brand-button"
+              :class="{ active: brandCode === code }"
+              :aria-pressed="brandCode === code"
+              @click="selectBrand(code)"
+            >
+              {{ BRAND_PRESETS[code].mark }} · {{ code }}
+            </button>
+          </div>
+
           <button
+            v-if="user"
+            class="ghost-button"
             type="button"
-            class="theme-button"
-            :class="{ active: activeTheme === 'vt' }"
-            :aria-pressed="activeTheme === 'vt'"
-            @click="selectTheme('vt')"
+            :disabled="busy"
+            @click="logout"
           >
-            Вычислительная техника
+            Выйти
           </button>
-        </nav>
+        </div>
       </header>
 
       <template v-if="user">
@@ -1140,12 +2490,15 @@ onBeforeUnmount(() => {
                 class="secondary-button"
                 type="button"
                 title="Запросить свежие данные с сервера"
-                :disabled="refreshing || busy"
+                :disabled="refreshing || busy || exam.visible"
                 @click="syncVisibleData"
               >
                 {{ refreshing ? 'Обновляем…' : 'Обновить' }}
               </button>
-              <span v-if="syncError" class="sync-hint sync-hint--error">
+              <span v-if="exam.visible" class="sync-hint">
+                Автообновление приостановлено на время {{ labels.examGenitive }}.
+              </span>
+              <span v-else-if="syncError" class="sync-hint sync-hint--error">
                 {{ syncError }}
               </span>
               <span v-else-if="lastSyncLabel" class="sync-hint">
@@ -1155,16 +2508,346 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <section v-if="user.role === 'admin'" class="admin-section">
+        <!-- Экран экзамена: серверная попытка с N вопросами. -->
+        <section
+          v-if="exam.visible"
+          id="exam-shell"
+          class="exam-shell"
+          :class="{ 'exam-shell--finished': examFinished }"
+        >
+          <header class="exam-head">
+            <div class="exam-head-copy">
+              <p class="section-kicker">{{ labels.exam }}</p>
+              <h2>{{ exam.subjectName || labels.exam }}</h2>
+              <p v-if="exam.readOnly" class="muted">
+                Режим просмотра<template v-if="exam.userName"> · {{ exam.userName }}</template><template v-if="exam.userEmail"> · {{ exam.userEmail }}</template>
+              </p>
+              <p v-else class="muted">
+                Отвечайте на вопросы в любом порядке. Ответ можно изменить, пока попытка не завершена.
+              </p>
+              <p v-if="exam.startedAt && !examFinished" class="muted exam-meta-line">
+                Начато {{ formatDate(exam.startedAt) }}<template v-if="exam.expiresAt"> · окно доступа до {{ formatDate(exam.expiresAt) }}</template>
+              </p>
+            </div>
+
+            <div class="exam-head-side">
+              <div
+                v-if="exam.hasTimer && !examFinished"
+                class="exam-timer"
+                :class="{ 'exam-timer--warning': examTimeWarning }"
+                role="timer"
+                aria-live="off"
+              >
+                <span class="exam-timer-label">
+                  {{ examTimeWarning ? 'Меньше 5 минут' : 'Осталось' }}
+                </span>
+                <strong>{{ formatClock(exam.remainingSeconds) }}</strong>
+              </div>
+              <span v-else class="status-chip" :class="statusClass(exam.status)">
+                {{ examStatusText }}
+              </span>
+
+              <button class="ghost-button" type="button" @click="closeExam">
+                Свернуть
+              </button>
+            </div>
+          </header>
+
+          <template v-if="examQuestionCount">
+            <div class="exam-progress">
+              <div class="exam-progress-top">
+                <strong>Вопрос {{ exam.position }} из {{ examQuestionCount }}</strong>
+                <span class="muted">
+                  Отвечено: {{ exam.answeredCount }} · пропущено: {{ exam.skippedCount }} · без ответа: {{ examUnansweredCount }}
+                </span>
+              </div>
+              <div
+                class="progress-track"
+                role="progressbar"
+                :aria-valuenow="examProgress"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-label="`Обработано вопросов: ${examProgress}%`"
+              >
+                <span class="progress-fill" :style="{ width: `${examProgress}%` }" />
+              </div>
+            </div>
+
+            <div class="exam-navigator" role="group" aria-label="Навигация по вопросам">
+              <button
+                v-for="question in exam.questions"
+                :key="question.position"
+                type="button"
+                class="nav-cell"
+                :class="[`is-${String(question.status).replace(/_/g, '-')}`, { 'is-current': question.position === exam.position }]"
+                :aria-current="question.position === exam.position ? 'step' : undefined"
+                :aria-label="`Вопрос ${question.position}: ${statusLabel(question.status)}`"
+                @click="goToQuestion(question.position)"
+              >
+                {{ question.position }}
+              </button>
+            </div>
+
+            <div class="exam-legend" aria-hidden="true">
+              <span class="legend-item"><span class="legend-dot legend-dot--answered" />отвечен</span>
+              <span class="legend-item"><span class="legend-dot legend-dot--skipped" />пропущен</span>
+              <span class="legend-item"><span class="legend-dot legend-dot--todo" />без ответа</span>
+              <span class="legend-item"><span class="legend-dot legend-dot--current" />текущий</span>
+            </div>
+
+            <article v-if="examQuestion" class="exam-question">
+              <div class="exam-question-head">
+                <span class="exam-question-number">{{ examQuestion.position }}</span>
+                <div class="exam-question-meta">
+                  <span class="chip">{{ examQuestion.maxScore }} {{ pluralRu(examQuestion.maxScore, ['балл', 'балла', 'баллов']) }}</span>
+                  <span class="chip chip--muted">{{ statusLabel(examQuestion.status) }}</span>
+                </div>
+                <button
+                  v-if="voice.synthesisSupported"
+                  class="icon-button"
+                  type="button"
+                  :aria-pressed="voice.speaking"
+                  @click="toggleSpeakQuestion"
+                >
+                  {{ voice.speaking ? 'Остановить чтение' : 'Прослушать вопрос' }}
+                </button>
+              </div>
+
+              <p class="exam-question-text">{{ examQuestion.text }}</p>
+
+              <p v-if="examQuestion.score !== null" class="exam-question-score">
+                Балл за вопрос: {{ examQuestion.score }} из {{ examQuestion.maxScore }}
+              </p>
+              <p v-if="examQuestion.feedback" class="exam-feedback">
+                {{ examQuestion.feedback }}
+              </p>
+
+              <template v-if="examCanAnswer">
+                <label class="exam-answer-label" for="exam-answer">Ваш ответ</label>
+                <textarea
+                  id="exam-answer"
+                  class="exam-answer"
+                  :value="examCurrentDraft"
+                  rows="6"
+                  maxlength="10000"
+                  placeholder="Сформулируйте ответ по существу вопроса…"
+                  @input="onDraftInput"
+                  @focus="examTyping = true"
+                  @blur="examTyping = false"
+                  @keydown="onDraftKeydown"
+                />
+
+                <div class="exam-answer-foot">
+                  <span class="muted">{{ examDraftLength }} {{ pluralRu(examDraftLength, ['символ', 'символа', 'символов']) }} · Ctrl+Enter — ответить</span>
+
+                  <span v-if="voice.listening" class="voice-indicator">
+                    <span class="voice-dot" aria-hidden="true" />
+                    Слушаю…<span v-if="voice.interim"> {{ voice.interim }}</span>
+                  </span>
+                  <span v-if="voice.error" class="voice-error">{{ voice.error }}</span>
+
+                  <button
+                    v-if="voice.recognitionSupported"
+                    class="secondary-button"
+                    type="button"
+                    :disabled="exam.submitting"
+                    @click="toggleDictation"
+                  >
+                    {{ voice.listening ? 'Остановить диктовку' : 'Надиктовать ответ' }}
+                  </button>
+                </div>
+
+                <p v-if="voice.recognitionSupported && voice.permission !== 'granted'" class="voice-hint">
+                  Диктовка использует распознавание речи браузера. При первом запуске браузер
+                  спросит разрешение на микрофон — запись обрабатывается на устройстве и не
+                  отправляется на сервер платформы.
+                  <button class="link-button" type="button" @click="requestMicrophone">
+                    Разрешить микрофон
+                  </button>
+                </p>
+              </template>
+            </article>
+
+            <p v-if="exam.note" class="exam-note" :class="`exam-note--${exam.noteKind}`" role="status">
+              {{ exam.note }}
+            </p>
+
+            <div v-if="examCanAnswer" class="exam-actions">
+              <button
+                class="secondary-button"
+                type="button"
+                :disabled="exam.submitting || exam.position <= 1"
+                @click="goToQuestion(exam.position - 1)"
+              >
+                Назад
+              </button>
+              <button
+                class="secondary-button"
+                type="button"
+                :disabled="exam.submitting || exam.position >= examQuestionCount"
+                @click="goToQuestion(exam.position + 1)"
+              >
+                Вперёд
+              </button>
+
+              <span class="exam-actions-spacer" />
+
+              <button
+                class="ghost-button"
+                type="button"
+                :disabled="exam.submitting"
+                @click="skipQuestion"
+              >
+                Пропустить
+              </button>
+              <button
+                type="button"
+                :disabled="exam.submitting || !examDraftLength"
+                @click="submitAnswer"
+              >
+                {{ exam.submitting ? 'Сохраняем…' : 'Ответить' }}
+              </button>
+              <button
+                class="danger-button"
+                type="button"
+                :disabled="exam.completing"
+                @click="exam.confirmOpen = true"
+              >
+                Завершить {{ labels.examAccusative }}
+              </button>
+            </div>
+
+            <!-- Подтверждение завершения: не window.confirm, чтобы не терять контекст. -->
+            <div
+              v-if="exam.confirmOpen"
+              class="exam-confirm"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="exam-confirm-title"
+            >
+              <h3 id="exam-confirm-title">Завершить {{ labels.examAccusative }}?</h3>
+              <p>
+                Отвечено {{ exam.answeredCount }} из {{ examQuestionCount }}, пропущено
+                {{ exam.skippedCount }}. Вопросы без ответа получат 0 баллов, изменить
+                ответы после завершения будет нельзя.
+              </p>
+              <div class="button-row">
+                <button
+                  class="danger-button"
+                  type="button"
+                  :disabled="exam.completing"
+                  @click="completeExam()"
+                >
+                  {{ exam.completing ? 'Отправляем…' : 'Да, завершить' }}
+                </button>
+                <button
+                  class="secondary-button"
+                  type="button"
+                  @click="exam.confirmOpen = false"
+                >
+                  Продолжить
+                </button>
+              </div>
+            </div>
+          </template>
+
+          <p v-else class="exam-empty">
+            Сервер не вернул вопросы этой попытки. Обновите данные позже или сообщите
+            преподавателю — ответы отправлять некуда.
+          </p>
+
+          <!-- Итог: только серверные цифры. -->
+          <section v-if="examFinished" class="exam-result">
+            <div class="exam-result-main">
+              <span class="exam-result-percent">{{ examPercentText }}</span>
+              <div>
+                <p class="section-kicker">Результат сервера</p>
+                <h3>{{ examGradeText ? `Оценка: ${examGradeText}` : 'Оценка не выставлена' }}</h3>
+                <p v-if="exam.earnedPoints !== null" class="muted">
+                  Баллы: {{ exam.earnedPoints }} из {{ exam.maxPoints ?? '—' }}
+                  · отвечено {{ exam.answeredCount }} · пропущено {{ exam.skippedCount }}
+                  · без ответа {{ examUnansweredCount }}
+                </p>
+                <p v-if="exam.needsReview" class="exam-review-note">
+                  Часть ответов требует дополнительной проверки преподавателем.
+                </p>
+              </div>
+            </div>
+
+            <div class="exam-review-list">
+              <article
+                v-for="question in exam.questions"
+                :key="question.position"
+                class="exam-review-item"
+              >
+                <div class="exam-review-head">
+                  <strong>Вопрос {{ question.position }}</strong>
+                  <span class="chip chip--muted">{{ statusLabel(question.status) }}</span>
+                  <span class="chip">
+                    {{ question.score ?? 0 }} / {{ question.maxScore }}
+                  </span>
+                </div>
+                <p class="exam-review-text">{{ question.text }}</p>
+                <p v-if="question.answer" class="exam-review-answer">
+                  <span class="muted">Ответ:</span> {{ question.answer }}
+                </p>
+                <p v-else class="muted">Ответ не дан.</p>
+                <p v-if="question.feedback" class="exam-feedback">{{ question.feedback }}</p>
+              </article>
+            </div>
+          </section>
+
+          <!-- Журнал диалога: вопросы, ответы, комментарии проверки. -->
+          <section class="exam-log">
+            <button
+              class="log-toggle"
+              type="button"
+              :aria-expanded="exam.logOpen"
+              @click="exam.logOpen = !exam.logOpen"
+            >
+              <span>Журнал диалога</span>
+              <span class="muted">{{ exam.messages.length }} {{ pluralRu(exam.messages.length, ['запись', 'записи', 'записей']) }} · {{ exam.logOpen ? 'свернуть' : 'показать' }}</span>
+            </button>
+
+            <div v-if="exam.logOpen" class="exam-log-body">
+              <p v-if="exam.messages.length === 0" class="muted">
+                Журнал пуст: сервер ещё не прислал сообщения попытки.
+              </p>
+              <article
+                v-for="entry in exam.messages"
+                :key="entry.id"
+                class="exam-log-item"
+                :class="`exam-log-item--${entry.role}`"
+              >
+                <strong>{{ entry.role === 'user' ? 'Ответ участника' : 'Вопрос и комментарий' }}</strong>
+                <p>{{ entry.content }}</p>
+                <small>{{ formatDate(entry.createdAt) }}</small>
+              </article>
+            </div>
+          </section>
+        </section>
+
+        <!-- Админка и преподавательский кабинет. -->
+        <section v-if="isManager" class="admin-section">
           <div class="section-heading">
-            <span class="section-number">01</span>
+            <span class="section-number">{{ sectionNo.subjects }}</span>
             <div>
               <p class="section-kicker">Рабочая область</p>
               <h2>Управление предметами</h2>
             </div>
           </div>
 
-          <form class="subject-form" @submit.prevent="saveSubject">
+          <p v-if="!isAdmin" class="role-note">
+            Вы вошли как {{ labels.staffRole.toLowerCase() }}: доступны редактирование предметов,
+            вопросов, материалов, дедлайнов и настроек ИИ. Создание и удаление предметов,
+            а также управление пользователями доступно только администратору.
+          </p>
+
+          <form
+            v-if="isAdmin || editingSubjectId"
+            class="subject-form"
+            @submit.prevent="saveSubject"
+          >
             <h3>{{ editingSubjectId ? 'Редактировать предмет' : 'Новый предмет' }}</h3>
 
             <label>
@@ -1259,6 +2942,11 @@ onBeforeUnmount(() => {
             </div>
           </form>
 
+          <p v-else class="muted">
+            Чтобы изменить предмет, выберите его в списке и нажмите «Изменить».
+            Создание новых предметов доступно администратору.
+          </p>
+
           <h3 class="subsection-title">Все предметы</h3>
 
           <p v-if="adminSubjects.length === 0" class="muted">
@@ -1339,6 +3027,7 @@ onBeforeUnmount(() => {
                 {{ subject.is_active ? 'Деактивировать' : 'Активировать' }}
               </button>
               <button
+                v-if="isAdmin"
                 class="danger-button"
                 type="button"
                 :disabled="busy"
@@ -1351,18 +3040,19 @@ onBeforeUnmount(() => {
 
           <section class="user-management">
             <div class="section-heading">
-              <span class="section-number">02</span>
+              <span class="section-number">{{ sectionNo.users }}</span>
               <div>
                 <p class="section-kicker">Доступ и роли</p>
-                <h2>Управление пользователями</h2>
+                <h2>Пользователи</h2>
               </div>
             </div>
 
-            <p v-if="adminUsers.length === 0" class="muted">
-              Пользователей пока нет.
+            <p v-if="userAccessDenied" class="role-note">
+              Сервер не отдаёт список пользователей вашей роли (403). Раздел включится,
+              когда backend разрешит просмотр преподавателю.
             </p>
 
-            <form class="subject-form" @submit.prevent="addUser">
+            <form v-if="isAdmin" class="subject-form" @submit.prevent="addUser">
               <h3>Новый пользователь</h3>
 
               <div class="field-grid">
@@ -1417,7 +3107,7 @@ onBeforeUnmount(() => {
                 <select v-model="newUserForm.direction_id">
                   <option value="">Не задано</option>
                   <option
-                    v-for="direction in adminDirections"
+                    v-for="direction in availableDirectionsForAdmin"
                     :key="direction.id"
                     :value="direction.id"
                   >
@@ -1430,6 +3120,10 @@ onBeforeUnmount(() => {
                 {{ busy ? 'Создаём…' : 'Добавить пользователя' }}
               </button>
             </form>
+
+            <p v-if="adminUsers.length === 0 && !userAccessDenied" class="muted">
+              Пользователей пока нет.
+            </p>
 
             <article
               v-for="account in adminUsers"
@@ -1445,7 +3139,7 @@ onBeforeUnmount(() => {
                 </small>
               </div>
 
-              <label class="role-field">
+              <label v-if="isAdmin" class="role-field">
                 Роль
                 <select
                   :value="account.role"
@@ -1464,22 +3158,82 @@ onBeforeUnmount(() => {
                   Нельзя изменить собственную роль.
                 </small>
               </label>
+              <p v-else class="muted">
+                Роль: {{ roleLabel(account.role) }}
+              </p>
 
-              <button
-                class="danger-button"
-                type="button"
-                :disabled="busy || account.id === user.id"
-                @click="deleteUser(account)"
+              <div
+                v-if="editingUserId === account.id"
+                class="user-edit-form"
               >
-                Удалить
-              </button>
+                <label>
+                  ФИО
+                  <input
+                    v-model.trim="userEditForm.name"
+                    type="text"
+                    maxlength="300"
+                  >
+                </label>
+
+                <label>
+                  Направление
+                  <select v-model="userEditForm.direction_id">
+                    <option value="">Не задано</option>
+                    <option
+                      v-for="direction in availableDirectionsForAdmin"
+                      :key="direction.id"
+                      :value="direction.id"
+                    >
+                      {{ direction.name }}
+                    </option>
+                  </select>
+                </label>
+
+                <div class="button-row">
+                  <button
+                    type="button"
+                    :disabled="busy"
+                    @click="saveUserEdit(account)"
+                  >
+                    {{ busy ? 'Сохраняем…' : 'Сохранить' }}
+                  </button>
+                  <button
+                    class="secondary-button"
+                    type="button"
+                    :disabled="busy"
+                    @click="cancelUserEdit"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="isAdmin" class="button-row">
+                <button
+                  v-if="editingUserId !== account.id"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="busy"
+                  @click="startUserEdit(account)"
+                >
+                  Изменить ФИО и направление
+                </button>
+                <button
+                  class="danger-button"
+                  type="button"
+                  :disabled="busy || account.id === user.id"
+                  @click="deleteUser(account)"
+                >
+                  Удалить
+                </button>
+              </div>
             </article>
           </section>
         </section>
 
-        <section v-if="user.role === 'admin'" class="admin-section">
+        <section v-if="isManager" class="admin-section">
           <div class="section-heading">
-            <span class="section-number">03</span>
+            <span class="section-number">{{ sectionNo.bank }}</span>
             <div>
               <p class="section-kicker">Общий банк</p>
               <h2>Вопросы, материалы и ИИ</h2>
@@ -1711,21 +3465,52 @@ onBeforeUnmount(() => {
                 {{ busy ? 'Сохраняем…' : 'Сохранить новую версию' }}
               </button>
             </div>
+
+            <div class="prompt-versions">
+              <div class="prompt-versions-head">
+                <h4>История версий</h4>
+                <button
+                  class="secondary-button"
+                  type="button"
+                  :disabled="promptVersionsLoading"
+                  @click="loadPromptVersions"
+                >
+                  {{ promptVersionsLoading ? 'Загружаем…' : 'Обновить' }}
+                </button>
+              </div>
+
+              <p v-if="promptVersionsLoading" class="muted">Загружаем версии…</p>
+              <p v-else-if="promptVersionsError" class="muted">{{ promptVersionsError }}</p>
+              <p v-else-if="promptVersions.length === 0" class="muted">
+                История версий пуста.
+              </p>
+              <ul v-else class="version-list">
+                <li v-for="version in promptVersions" :key="version.version">
+                  <span class="version-badge">v{{ version.version }}</span>
+                  <span class="muted">{{ formatDate(version.createdAt) }}</span>
+                  <span v-if="version.isActive" class="chip chip--accent">активна</span>
+                  <details v-if="version.body">
+                    <summary>текст версии</summary>
+                    <pre>{{ version.body }}</pre>
+                  </details>
+                </li>
+              </ul>
+            </div>
           </section>
         </section>
 
         <div class="dashboard">
           <section class="dashboard-section">
             <div class="section-heading">
-              <span class="section-number">03</span>
+              <span class="section-number">{{ sectionNo.catalog }}</span>
               <div>
                 <p class="section-kicker">Учебный каталог</p>
-                <h2>Доступные предметы</h2>
+                <h2>Доступные {{ labels.catalog.toLowerCase() }}</h2>
               </div>
             </div>
 
             <p v-if="subjects.length === 0" class="muted">
-              Активных предметов пока нет.
+              Активных {{ labels.catalog.toLowerCase() }} пока нет.
             </p>
 
             <article
@@ -1740,173 +3525,322 @@ onBeforeUnmount(() => {
                   Максимум попыток: {{ subject.max_attempts }}
                 </p>
               </div>
-              <button type="button" :disabled="busy" @click="startAttempt(subject)">
-                {{ busy ? 'Подождите…' : 'Начать попытку' }}
+              <button type="button" :disabled="busy" @click="startExam(subject)">
+                {{ busy ? 'Подождите…' : activeAttemptFor(subject.id) ? `Продолжить ${labels.examAccusative}` : labels.examAction }}
               </button>
             </article>
           </section>
 
+          <!-- Статистика: admin/teacher, компактные KPI и две таблицы. -->
+          <section v-if="isManager" class="stats-section">
+            <div class="section-heading">
+              <span class="section-number">{{ sectionNo.stats }}</span>
+              <div>
+                <p class="section-kicker">Сводка</p>
+                <h2>Статистика по {{ labels.subjectsDative }}</h2>
+              </div>
+            </div>
+
+            <div class="filter-bar">
+              <label>
+                {{ labels.subject }}
+                <select v-model="statsFilters.subject_id">
+                  <option value="">Все</option>
+                  <option
+                    v-for="subject in adminSubjects"
+                    :key="subject.id"
+                    :value="subject.id"
+                  >
+                    {{ subject.name }}
+                  </option>
+                </select>
+              </label>
+
+              <label>
+                Направление
+                <select v-model="statsFilters.direction_id">
+                  <option value="">Все</option>
+                  <option
+                    v-for="direction in directions"
+                    :key="direction.id"
+                    :value="direction.id"
+                  >
+                    {{ direction.name }}
+                  </option>
+                </select>
+              </label>
+
+              <label>
+                С даты
+                <input v-model="statsFilters.from" type="date">
+              </label>
+
+              <label>
+                По дату
+                <input v-model="statsFilters.to" type="date">
+              </label>
+
+              <div class="filter-actions">
+                <button type="button" :disabled="stats.loading" @click="loadStats({ manual: true })">
+                  {{ stats.loading ? 'Считаем…' : 'Показать' }}
+                </button>
+                <button class="secondary-button" type="button" @click="resetStatsFilters">
+                  Сбросить
+                </button>
+              </div>
+            </div>
+
+            <p v-if="stats.error" class="inline-error">{{ stats.error }}</p>
+
+            <div v-else-if="stats.loading && !stats.ready" class="stats-skeleton" aria-live="polite">
+              <span class="skeleton" />
+              <span class="skeleton" />
+              <span class="skeleton" />
+              <span class="skeleton" />
+            </div>
+
+            <template v-else-if="stats.ready">
+              <div class="kpi-grid">
+                <article class="kpi-card">
+                  <p class="kpi-label">Попыток</p>
+                  <strong class="kpi-value">{{ stats.data.totals.attempts }}</strong>
+                  <p class="kpi-hint">за выбранный период</p>
+                </article>
+                <article class="kpi-card">
+                  <p class="kpi-label">{{ labels.participants }}</p>
+                  <strong class="kpi-value">{{ stats.data.totals.students }}</strong>
+                  <p class="kpi-hint">уникальных участников</p>
+                </article>
+                <article class="kpi-card kpi-card--accent">
+                  <p class="kpi-label">Средний результат</p>
+                  <strong class="kpi-value">{{ formatPercent(stats.data.totals.averagePercent) }}</strong>
+                  <p class="kpi-hint">по завершённым попыткам</p>
+                </article>
+                <article class="kpi-card" :class="{ 'kpi-card--warning': stats.data.totals.needsReview > 0 }">
+                  <p class="kpi-label">Требуют проверки</p>
+                  <strong class="kpi-value">{{ stats.data.totals.needsReview }}</strong>
+                  <p class="kpi-hint">ответов ждут преподавателя</p>
+                </article>
+              </div>
+
+              <div class="stats-panels">
+                <article class="stats-card">
+                  <h3>Распределение оценок</h3>
+                  <ul class="grade-bars">
+                    <li v-for="row in statsGradeRows" :key="row.grade" class="grade-row">
+                      <span class="grade-row-label">{{ row.label }}</span>
+                      <span class="grade-track">
+                        <span class="grade-fill" :style="{ width: `${row.width}%` }" />
+                      </span>
+                      <span class="grade-count">{{ row.count }}</span>
+                    </li>
+                  </ul>
+                </article>
+
+                <article class="stats-card">
+                  <h3>По {{ labels.subjectsDative }}</h3>
+                  <p v-if="stats.data.subjects.length === 0" class="muted">
+                    Нет данных за выбранный период.
+                  </p>
+                  <div v-else class="table-scroll">
+                    <table class="stats-table">
+                      <thead>
+                        <tr>
+                          <th>{{ labels.subject }}</th>
+                          <th>Попыток</th>
+                          <th>{{ labels.participants }}</th>
+                          <th>Средний</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="subject in stats.data.subjects" :key="subject.id || subject.title">
+                          <td>{{ subject.title }}</td>
+                          <td>{{ subject.attempts }}</td>
+                          <td>{{ subject.students }}</td>
+                          <td>{{ formatPercent(subject.averagePercent) }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </article>
+              </div>
+
+              <article class="stats-card">
+                <h3>По {{ labels.participants.toLowerCase() }}</h3>
+                <p v-if="stats.data.students.length === 0" class="muted">
+                  Нет данных за выбранный период.
+                </p>
+                <div v-else class="table-scroll">
+                  <table class="stats-table">
+                    <thead>
+                      <tr>
+                        <th>ФИО</th>
+                        <th>Попыток</th>
+                        <th>Средний</th>
+                        <th>Лучший</th>
+                        <th>Последняя попытка</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="student in stats.data.students" :key="student.id || student.fullName">
+                        <td>{{ student.fullName }}</td>
+                        <td>{{ student.attempts }}</td>
+                        <td>{{ formatPercent(student.averagePercent) }}</td>
+                        <td>{{ formatPercent(student.bestPercent) }}</td>
+                        <td>{{ formatDate(student.lastAttemptAt) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+            </template>
+          </section>
+
           <section class="dashboard-section">
             <div class="section-heading">
-              <span class="section-number">04</span>
+              <span class="section-number">{{ sectionNo.attempts }}</span>
               <div>
                 <p class="section-kicker">История</p>
                 <h2>{{ isManager ? 'Все попытки' : 'Мои попытки' }}</h2>
               </div>
             </div>
 
-            <p v-if="attempts.length === 0" class="muted">
-              Попыток пока нет.
+            <div class="filter-bar">
+              <label>
+                {{ labels.subject }}
+                <select v-model="attemptFilters.subject_id">
+                  <option value="">Все</option>
+                  <option
+                    v-for="subject in filterSubjects"
+                    :key="subject.id"
+                    :value="subject.id"
+                  >
+                    {{ subject.name }}
+                  </option>
+                </select>
+              </label>
+
+              <label>
+                Статус
+                <select v-model="attemptFilters.status">
+                  <option value="">Все</option>
+                  <option
+                    v-for="option in attemptStatusOptions"
+                    :key="option.value"
+                    :value="option.value"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+              </label>
+
+              <label v-if="isManager">
+                {{ labels.participant }}
+                <select v-model="attemptFilters.user_id">
+                  <option value="">Все</option>
+                  <option
+                    v-for="account in filterStudents"
+                    :key="account.id"
+                    :value="account.id"
+                  >
+                    {{ account.name }}
+                  </option>
+                </select>
+              </label>
+
+              <label>
+                С даты
+                <input v-model="attemptFilters.from" type="date">
+              </label>
+
+              <label>
+                По дату
+                <input v-model="attemptFilters.to" type="date">
+              </label>
+
+              <div class="filter-actions">
+                <button type="button" :disabled="attemptsLoading" @click="loadAttempts()">
+                  {{ attemptsLoading ? 'Загружаем…' : 'Показать' }}
+                </button>
+                <button class="secondary-button" type="button" @click="resetAttemptFilters">
+                  Сбросить
+                </button>
+                <button
+                  v-if="isManager"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="attemptsExporting"
+                  @click="exportAttemptsCsv"
+                >
+                  {{ attemptsExporting ? 'Готовим CSV…' : 'Экспорт CSV' }}
+                </button>
+              </div>
+            </div>
+
+            <p v-if="attemptsError" class="inline-error">{{ attemptsError }}</p>
+
+            <p v-if="attemptsLoading && attempts.length === 0" class="muted">
+              Загружаем попытки…
+            </p>
+            <p v-else-if="attempts.length === 0" class="muted">
+              Попыток пока нет. Начните {{ labels.examAccusative }} в каталоге.
             </p>
 
             <ul v-else class="attempt-list">
               <li v-for="attempt in attempts" :key="attempt.id">
                 <button
                   type="button"
-                  class="attempt-link"
-                  :class="{ selected: currentAttempt?.id === attempt.id }"
-                  @click="selectAttempt(attempt.id)"
+                  class="attempt-card"
+                  :class="{ selected: exam.attemptId === attempt.id }"
+                  :disabled="exam.loading"
+                  @click="openAttempt(attempt)"
                 >
-                  <span>
-                    {{ attempt.subject?.name || 'Предмет' }}
-                    <template v-if="isManager && attempt.user">
-                      — {{ attempt.user.name }} ({{ attempt.user.email }})
-                    </template>
-                    — {{ attempt.status }}
+                  <span class="attempt-main">
+                    <strong>{{ attempt.subject?.name || attempt.subjectTitle || labels.subject }}</strong>
+                    <span v-if="isManager && attempt.user" class="muted">
+                      {{ attempt.user.name }} · {{ attempt.user.email }}
+                    </span>
+                    <span v-else-if="attempt.userName" class="muted">
+                      {{ attempt.userName }}
+                    </span>
+                    <small class="muted">{{ formatDate(attempt.started_at || attempt.startedAt) }}</small>
                   </span>
-                  <small>
-                    {{ formatDate(attempt.started_at) }}
-                    <template v-if="attemptPercent(attempt) !== null">
-                      · {{ attemptPercent(attempt) }}%
-                      <template v-if="attemptGrade(attempt)">
-                        ({{ attemptGrade(attempt) }})
-                      </template>
-                    </template>
-                    <template v-else-if="attempt.result">
-                      · {{ resultSummary(attempt.result) }}
-                    </template>
-                  </small>
+
+                  <span class="attempt-meta">
+                    <span class="status-chip" :class="statusClass(attempt.status)">
+                      {{ attemptStatusLabel(attempt.status) }}
+                    </span>
+                    <span v-if="attemptPercent(attempt) !== null" class="attempt-percent">
+                      {{ attemptPercent(attempt) }}%
+                    </span>
+                    <span v-if="attemptGrade(attempt)" class="grade-pill">
+                      {{ attemptGrade(attempt) }}
+                    </span>
+                    <span v-if="attempt.needs_review" class="status-chip status-chip--review">
+                      на проверке
+                    </span>
+                    <span v-if="attempt.questions_count" class="attempt-questions">
+                      {{ attempt.questions_count }} {{ pluralRu(attempt.questions_count, ['вопрос', 'вопроса', 'вопросов']) }}
+                    </span>
+                    <span class="attempt-open">
+                      {{ attempt.status === 'in_progress' && user.role === 'user' ? 'Продолжить' : 'Журнал' }}
+                    </span>
+                  </span>
                 </button>
               </li>
             </ul>
-          </section>
 
-          <section v-if="currentAttempt" class="chat-section">
-            <div class="chat-heading">
-              <div>
-                <p class="section-kicker">Текущая попытка</p>
-                <h2>{{ currentAttempt.subject?.name || 'Попытка' }}</h2>
-                <p class="muted">Статус: {{ currentAttempt.status }}</p>
-                <p v-if="isManager && currentAttempt.user" class="muted">
-                  Пользователь: {{ currentAttempt.user.name }} · {{ currentAttempt.user.email }}
-                </p>
-              </div>
-              <button
-                v-if="user.role === 'user' && currentAttempt.status === 'in_progress'"
-                class="secondary-button"
-                type="button"
-                :disabled="busy"
-                @click="completeAttempt"
-              >
-                Завершить
-              </button>
-            </div>
-
-            <section v-if="currentAttempt.result || attemptPercent(currentAttempt) !== null" class="result-panel">
-              <h3>Результат</h3>
-              <p v-if="attemptPercent(currentAttempt) !== null" class="result-score">
-                Итог: {{ attemptPercent(currentAttempt) }}%
-                <template v-if="attemptGrade(currentAttempt)">
-                  · оценка {{ attemptGrade(currentAttempt) }}
-                </template>
-              </p>
-              <p
-                v-else-if="typeof currentAttempt.result.score === 'number'"
-                class="result-score"
-              >
-                Итог: {{ Math.round(currentAttempt.result.score * 100) }}%
-              </p>
-              <p v-if="currentAttempt.needs_review || currentAttempt.result?.needs_review" class="muted">
-                Требуется дополнительная проверка преподавателем.
-              </p>
-              <p v-if="currentAttempt.result?.comment">
-                {{ currentAttempt.result.comment }}
-              </p>
-              <div v-if="currentAttempt.result?.questions?.length" class="answer-review-list">
-                <article
-                  v-for="item in currentAttempt.result.questions"
-                  :key="item.position || item.text"
-                  class="answer-review"
-                >
-                  <p><strong>Вопрос:</strong> {{ item.text }}</p>
-                  <p v-if="item.answer"><strong>Ответ:</strong> {{ item.answer }}</p>
-                  <p class="muted">
-                    Балл: {{ item.score ?? 0 }} / {{ item.maxScore ?? 0 }}
-                  </p>
-                  <p v-if="item.feedback">{{ item.feedback }}</p>
-                </article>
-              </div>
-              <details>
-                <summary>Подробности оценки</summary>
-                <pre>{{ formatResult(currentAttempt.result) }}</pre>
-              </details>
-            </section>
-
-            <div class="messages">
-              <p v-if="!currentAttempt.messages?.length" class="muted">
-                Сообщений пока нет.
-              </p>
-              <article
-                v-for="chatMessage in currentAttempt.messages"
-                :key="chatMessage.id"
-                class="chat-message"
-                :class="`chat-message--${chatMessage.role}`"
-              >
-                <strong>
-                  {{ chatMessage.role === 'user'
-                    ? (isManager ? currentAttempt.user?.name || 'Пользователь' : 'Вы')
-                    : 'Ассистент' }}
-                </strong>
-                <p>{{ chatMessage.content }}</p>
-                <small>{{ formatDate(chatMessage.created_at) }}</small>
-              </article>
-            </div>
-
-            <form
-              v-if="user.role === 'user' && currentAttempt.status === 'in_progress'"
-              class="message-form"
-              @submit.prevent="sendMessage"
-            >
-              <label for="attempt-message">Ваш ответ</label>
-              <textarea
-                id="attempt-message"
-                v-model="draftMessage"
-                rows="3"
-                maxlength="10000"
-                placeholder="Введите ответ…"
-                required
-              />
-              <button :disabled="busy || !draftMessage.trim()" type="submit">
-                {{ busy ? 'Проверяем…' : 'Отправить ответ' }}
-              </button>
-            </form>
-
-            <p
-              v-else-if="user.role === 'user' && currentAttempt.status === 'in_progress'"
-              class="muted"
-            >
-              Попытка ожидает ответа.
+            <p v-if="attempts.length" class="attempt-total muted">
+              Показано {{ attempts.length }} из {{ attemptsMeta.total }}
+              <template v-if="attemptsMeta.lastPage > 1">
+                · страница {{ attemptsMeta.currentPage }} из {{ attemptsMeta.lastPage }}
+              </template>
             </p>
-            <p v-else-if="user.role === 'user'" class="muted">
-              Попытка завершена. Отправка сообщений недоступна.
-            </p>
-            <p v-else class="muted">Просмотр попытки доступен только для чтения.</p>
           </section>
         </div>
 
-        <button class="logout-button" type="button" :disabled="busy" @click="logout">
-          {{ busy ? 'Подождите…' : 'Выйти' }}
-        </button>
+        <p v-if="message" class="message" role="status">{{ message }}</p>
+        <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
       </template>
 
       <template v-else>
@@ -1984,6 +3918,23 @@ onBeforeUnmount(() => {
               >
             </label>
 
+            <label>
+              Направление
+              <select v-model="registrationForm.direction_id">
+                <option value="">Не задано</option>
+                <option
+                  v-for="direction in directions"
+                  :key="direction.id"
+                  :value="direction.id"
+                >
+                  {{ direction.name }}
+                </option>
+              </select>
+              <small class="muted">
+                Список направлений приходит с сервера; при выборе сохраняется в профиле.
+              </small>
+            </label>
+
             <button
               v-if="!codeRequested"
               :disabled="busy"
@@ -2031,16 +3982,17 @@ onBeforeUnmount(() => {
         </section>
       </template>
 
-      <p v-if="message" class="message" role="status">{{ message }}</p>
-      <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
+      <p v-if="!user && message" class="message" role="status">{{ message }}</p>
+      <p v-if="!user && errorMessage" class="error" role="alert">{{ errorMessage }}</p>
 
       <footer class="page-footer">
-        <span>{{ brandTitle }}</span>
-        <span>Платформа оценки знаний</span>
+        <span>{{ brand.title }}</span>
+        <span>{{ brand.subtitle }}</span>
       </footer>
     </section>
   </main>
 </template>
+
 
 <style>
 * {
@@ -2072,6 +4024,7 @@ button {
   transition:
     transform 150ms ease,
     background-color 150ms ease,
+    border-color 150ms ease,
     box-shadow 150ms ease,
     opacity 150ms ease;
 }
@@ -2080,10 +4033,14 @@ button:not(:disabled):hover {
   transform: translateY(-1px);
 }
 
-button:disabled,
-select:disabled {
+button:disabled {
   opacity: 0.58;
   cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .page {
@@ -2099,6 +4056,8 @@ select:disabled {
   --accent: #64b9d2;
   --accent-soft: #e0f2f8;
   --danger: #a94750;
+  --warning: #9a6b1f;
+  --success: #216844;
   --shadow: 0 24px 70px rgb(39 91 119 / 10%);
 
   min-height: 100vh;
@@ -2150,7 +4109,7 @@ select:disabled {
 
 .card {
   position: relative;
-  width: min(100%, 1040px);
+  width: min(100%, 1080px);
   padding: 34px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -2196,6 +4155,7 @@ select:disabled {
   box-shadow: 0 7px 18px color-mix(in srgb, var(--primary) 18%, transparent);
   font-size: 20px;
   font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .theme-vt .brand-mark {
@@ -2233,27 +4193,42 @@ select:disabled {
   font-size: 13px;
 }
 
-.theme-switch {
+/* Компактный переключатель бренда: только для локальной разработки. */
+.header-tools {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
+  align-items: center;
+  gap: 10px;
+}
+
+.dev-brand {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
   background: var(--surface-soft);
 }
 
-.theme-button {
-  padding: 9px 12px;
+.dev-brand-label {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.dev-brand-button {
+  min-height: 28px;
+  padding: 5px 9px;
   border-radius: 7px;
   color: var(--muted);
   background: transparent;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
 }
 
-.theme-button.active {
+.dev-brand-button.active {
   color: #fff;
   background: var(--primary);
 }
@@ -2303,7 +4278,7 @@ select:disabled {
 }
 
 .sync-hint {
-  max-width: 230px;
+  max-width: 240px;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.35;
@@ -2342,6 +4317,7 @@ select:disabled {
   min-width: 42px;
   height: 42px;
   display: grid;
+  flex: 0 0 auto;
   place-items: center;
   border: 1px solid var(--border);
   border-radius: 11px;
@@ -2355,10 +4331,20 @@ select:disabled {
   margin-bottom: 3px;
 }
 
+.role-note {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 11px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .subject-form,
 .auth-form,
-.material-upload,
-.message-form {
+.material-upload {
   display: grid;
   gap: 14px;
 }
@@ -2380,27 +4366,6 @@ select:disabled {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 14px;
-}
-
-.answer-review-list {
-  display: grid;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.answer-review {
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-soft);
-}
-
-.answer-review p {
-  margin: 0 0 6px;
-}
-
-.answer-review p:last-child {
-  margin-bottom: 0;
 }
 
 label {
@@ -2431,6 +4396,11 @@ select:focus {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 17%, transparent);
 }
 
+select:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
 input[type="checkbox"] {
   width: 17px;
   min-height: 17px;
@@ -2447,7 +4417,10 @@ textarea {
   resize: vertical;
 }
 
-button:not(.attempt-link):not(.theme-button) {
+/* Базовые (primary) кнопки — всё, что не является специальным контролом.
+   :where() даёт нулевую специфичность, поэтому обычные классы ниже могут
+   переопределять вид без !important. */
+button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)) {
   min-height: 41px;
   padding: 10px 15px;
   border-radius: 8px;
@@ -2456,9 +4429,76 @@ button:not(.attempt-link):not(.theme-button) {
   font-weight: 700;
 }
 
-button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
+button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)):not(:disabled):hover {
   background: var(--primary-hover);
   box-shadow: 0 5px 14px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.secondary-button,
+.danger-button,
+.ghost-button,
+.icon-button,
+.link-button {
+  min-height: 41px;
+  padding: 10px 15px;
+  border-radius: 8px;
+  font-weight: 700;
+}
+
+.secondary-button {
+  color: var(--primary);
+  background: var(--surface-accent);
+}
+
+.secondary-button:not(:disabled):hover {
+  background: var(--accent-soft);
+}
+
+.danger-button {
+  color: #fff;
+  background: var(--danger);
+}
+
+.danger-button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--danger) 82%, black);
+}
+
+.ghost-button {
+  min-height: 35px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: transparent;
+  font-size: 12px;
+}
+
+.ghost-button:not(:disabled):hover {
+  border-color: var(--accent);
+  color: var(--primary);
+}
+
+.icon-button {
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--primary);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.icon-button[aria-pressed="true"] {
+  color: #fff;
+  background: var(--primary);
+}
+
+.link-button {
+  min-height: 0;
+  padding: 0;
+  color: var(--primary);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
 }
 
 .tabs {
@@ -2473,14 +4513,14 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
 
 .tabs button {
   flex: 1;
-  color: var(--muted) !important;
-  background: transparent !important;
-  box-shadow: none !important;
+  color: var(--muted);
+  background: transparent;
+  box-shadow: none;
 }
 
 .tabs button.active {
-  color: #fff !important;
-  background: var(--primary) !important;
+  color: #fff;
+  background: var(--primary);
 }
 
 .checkbox-label {
@@ -2493,19 +4533,6 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.secondary-button {
-  color: var(--primary) !important;
-  background: var(--surface-accent) !important;
-}
-
-.secondary-button:not(:disabled):hover {
-  background: var(--accent-soft) !important;
-}
-
-.danger-button {
-  background: var(--danger) !important;
 }
 
 .item {
@@ -2565,6 +4592,15 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
   overflow-wrap: anywhere;
 }
 
+.user-edit-form {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-soft);
+}
+
 .role-field {
   max-width: 340px;
 }
@@ -2596,6 +4632,816 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
   margin: 5px 0;
 }
 
+/*
+|--------------------------------------------------------------------------
+| Экран экзамена
+|--------------------------------------------------------------------------
+*/
+.exam-shell {
+  display: grid;
+  gap: 16px;
+  margin-top: 22px;
+  padding: 22px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-radius: 16px;
+  background:
+    linear-gradient(160deg, var(--surface-accent), var(--surface) 42%);
+  box-shadow: 0 18px 45px color-mix(in srgb, var(--primary) 8%, transparent);
+  scroll-margin-top: 18px;
+}
+
+.exam-shell--finished {
+  background: linear-gradient(160deg, var(--surface-soft), var(--surface) 55%);
+}
+
+.exam-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.exam-head-copy h2 {
+  margin: 0 0 6px;
+  color: var(--primary);
+  font-size: clamp(19px, 2.6vw, 24px);
+  letter-spacing: -0.03em;
+}
+
+.exam-head-copy p {
+  margin: 0;
+  max-width: 62ch;
+  line-height: 1.5;
+}
+
+.exam-head-copy .exam-meta-line {
+  margin-top: 5px;
+  font-size: 11px;
+}
+
+.exam-head-side {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+}
+
+.exam-timer {
+  display: grid;
+  min-width: 126px;
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: right;
+}
+
+.exam-timer-label {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.exam-timer strong {
+  color: var(--primary);
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.exam-timer--warning {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--border));
+  background: color-mix(in srgb, var(--danger) 6%, white);
+}
+
+.exam-timer--warning .exam-timer-label,
+.exam-timer--warning strong {
+  color: var(--danger);
+}
+
+.exam-progress {
+  display: grid;
+  gap: 7px;
+}
+
+.exam-progress-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.progress-track {
+  height: 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 10%, white);
+}
+
+.progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--primary));
+  transition: width 240ms ease;
+}
+
+.exam-navigator {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.nav-cell {
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-cell.is-answered {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  color: var(--success);
+  background: #eff8f2;
+}
+
+.nav-cell.is-skipped {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+  color: var(--warning);
+  background: #fdf6e7;
+}
+
+.nav-cell.is-current {
+  border-color: var(--primary);
+  color: #fff;
+  background: var(--primary);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 26%, transparent);
+}
+
+.exam-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+}
+
+.legend-dot--answered {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: #dff2e5;
+}
+
+.legend-dot--skipped {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: #f8eccf;
+}
+
+.legend-dot--todo {
+  background: var(--surface);
+}
+
+.legend-dot--current {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.exam-question {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+}
+
+.exam-question-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.exam-question-number {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 9px;
+  color: #fff;
+  background: var(--primary);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.exam-question-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.exam-question-head .icon-button {
+  margin-left: auto;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--primary);
+  background: var(--surface-accent);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.chip--muted {
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+
+.chip--accent {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 30%, var(--border));
+  background: #eff8f2;
+}
+
+.exam-question-text {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.exam-question-score {
+  margin: 0;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.exam-feedback {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.exam-answer-label {
+  margin-top: 4px;
+}
+
+.exam-answer {
+  min-height: 130px;
+  line-height: 1.55;
+}
+
+.exam-answer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.exam-answer-foot .secondary-button {
+  margin-left: auto;
+  min-height: 34px;
+  padding: 6px 11px;
+  font-size: 12px;
+}
+
+.voice-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: voice-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes voice-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.42;
+    transform: scale(0.75);
+  }
+}
+
+.voice-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.voice-hint {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 9px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.voice-hint .link-button {
+  margin-left: 4px;
+}
+
+.exam-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.exam-note--success {
+  border-color: color-mix(in srgb, var(--success) 30%, var(--border));
+  color: var(--success);
+  background: #f0f8f3;
+}
+
+.exam-note--warning {
+  border-color: color-mix(in srgb, var(--warning) 32%, var(--border));
+  color: var(--warning);
+  background: #fdf7ea;
+}
+
+.exam-note--error {
+  border-color: color-mix(in srgb, var(--danger) 30%, white);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 5%, white);
+}
+
+.exam-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.exam-actions-spacer {
+  flex: 1 1 auto;
+}
+
+.exam-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 4%, white);
+}
+
+.exam-confirm h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.exam-confirm p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.exam-empty {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: 11px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.exam-result {
+  display: grid;
+  gap: 15px;
+  padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.exam-result-main {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.exam-result-percent {
+  min-width: 96px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  color: #fff;
+  background: linear-gradient(140deg, var(--primary), var(--accent));
+  font-size: 32px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  text-align: center;
+}
+
+.exam-result-main h3 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.exam-result-main p {
+  margin: 4px 0;
+}
+
+.exam-review-note {
+  color: var(--warning);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.exam-review-list {
+  display: grid;
+  gap: 9px;
+}
+
+.exam-review-item {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.exam-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.exam-review-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.exam-review-answer {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.exam-log {
+  display: grid;
+  gap: 10px;
+}
+
+.log-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  color: var(--primary);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 750;
+  text-align: left;
+}
+
+.log-toggle .muted {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.exam-log-body {
+  display: grid;
+  gap: 10px;
+  max-height: 380px;
+  overflow-y: auto;
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-soft);
+}
+
+.exam-log-item {
+  max-width: 88%;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 11px 11px 11px 4px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.exam-log-item--user {
+  justify-self: end;
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 11px 11px 4px 11px;
+  background: var(--surface-accent);
+}
+
+.exam-log-item strong {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.exam-log-item p {
+  margin: 6px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.exam-log-item small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/*
+|--------------------------------------------------------------------------
+| Статистика
+|--------------------------------------------------------------------------
+*/
+.stats-section {
+  display: grid;
+  gap: 13px;
+}
+
+.filter-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  align-items: end;
+  gap: 11px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface-soft);
+}
+
+.filter-bar label {
+  font-size: 12px;
+}
+
+.filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.filter-actions button {
+  flex: 1 1 auto;
+}
+
+.inline-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, white);
+  border-radius: 9px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 5%, white);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 11px;
+}
+
+.kpi-card {
+  display: grid;
+  gap: 3px;
+  padding: 15px 16px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+}
+
+.kpi-card--accent {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: linear-gradient(150deg, var(--surface-accent), var(--surface));
+}
+
+.kpi-card--warning {
+  border-color: color-mix(in srgb, var(--warning) 35%, var(--border));
+  background: #fdf8ee;
+}
+
+.kpi-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.kpi-value {
+  color: var(--primary);
+  font-size: 27px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.kpi-card--warning .kpi-value {
+  color: var(--warning);
+}
+
+.kpi-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.stats-panels {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.85fr) minmax(280px, 1.15fr);
+  gap: 11px;
+}
+
+.stats-card {
+  display: grid;
+  gap: 11px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+}
+
+.stats-card h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.grade-bars {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grade-row {
+  display: grid;
+  grid-template-columns: minmax(108px, auto) 1fr 34px;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+}
+
+.grade-row-label {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.grade-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 9%, white);
+}
+
+.grade-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--primary));
+  transition: width 240ms ease;
+}
+
+.grade-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.stats-table th {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stats-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.stats-table tbody tr:hover {
+  background: var(--surface-soft);
+}
+
+.stats-skeleton {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 11px;
+}
+
+.skeleton {
+  display: block;
+  height: 88px;
+  border-radius: 13px;
+  background: linear-gradient(
+    100deg,
+    var(--surface-soft) 20%,
+    var(--surface-accent) 42%,
+    var(--surface-soft) 64%
+  );
+  background-size: 240% 100%;
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Попытки
+|--------------------------------------------------------------------------
+*/
 .attempt-list {
   display: grid;
   gap: 8px;
@@ -2604,133 +5450,206 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
   list-style: none;
 }
 
-.attempt-link {
-  width: 100%;
+.attempt-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 15px;
-  padding: 12px 14px;
+  width: 100%;
+  padding: 13px 15px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 11px;
   color: var(--text);
   background: var(--surface-soft);
   text-align: left;
 }
 
-.attempt-link:hover,
-.attempt-link.selected {
+.attempt-card:hover,
+.attempt-card.selected {
   border-color: var(--accent);
   background: var(--surface-accent);
 }
 
-.attempt-link span {
+.attempt-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.attempt-link small {
-  flex: 0 0 auto;
-  color: var(--muted);
+.attempt-main small {
   font-size: 11px;
 }
 
-.chat-section {
-  margin-top: 6px;
-  padding-top: 23px;
-  border-top: 1px solid var(--border);
+.attempt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex: 0 0 auto;
 }
 
-.chat-heading {
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.status-chip--in-progress {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--primary);
+  background: var(--surface-accent);
+}
+
+.status-chip--graded {
+  border-color: color-mix(in srgb, var(--success) 30%, var(--border));
+  color: var(--success);
+  background: #eff8f2;
+}
+
+.status-chip--expired,
+.status-chip--abandoned {
+  border-color: color-mix(in srgb, var(--danger) 24%, var(--border));
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 5%, white);
+}
+
+.status-chip--review {
+  border-color: color-mix(in srgb, var(--warning) 32%, var(--border));
+  color: var(--warning);
+  background: #fdf7ea;
+}
+
+.attempt-questions {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.attempt-total {
+  margin: 0;
+  font-size: 11px;
+  text-align: right;
+}
+
+.attempt-percent {
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.grade-pill {
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  color: #fff;
+  background: var(--primary);
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.attempt-open {
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/*
+|--------------------------------------------------------------------------
+| Промпты: история версий
+|--------------------------------------------------------------------------
+*/
+.prompt-versions {
+  display: grid;
+  gap: 9px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-soft);
+}
+
+.prompt-versions-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px;
 }
 
-.chat-heading h2 {
-  margin: 0 0 7px;
-  font-size: 20px;
+.prompt-versions-head h4 {
+  margin: 0;
+  font-size: 13px;
 }
 
-.chat-heading p {
-  margin: 4px 0;
+.prompt-versions-head .secondary-button {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 12px;
 }
 
-.result-panel {
-  margin: 15px 0;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
-  border-radius: 12px;
-  background: var(--surface-accent);
+.version-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.result-panel h3 {
-  margin: 0 0 9px;
-  font-size: 16px;
+.version-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
 }
 
-.result-score {
-  color: var(--primary);
-  font-size: 20px;
+.version-badge {
+  min-width: 34px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: #fff;
+  background: var(--primary);
+  font-size: 11px;
   font-weight: 800;
+  text-align: center;
 }
 
-.result-panel pre {
-  margin: 12px 0 0;
-  overflow-x: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.version-list details {
+  flex-basis: 100%;
 }
 
-.result-panel summary {
+.version-list summary {
   cursor: pointer;
   color: var(--primary);
-  font-weight: 700;
+  font-size: 12px;
 }
 
-.messages {
-  display: grid;
-  gap: 11px;
-  max-height: 420px;
-  overflow-y: auto;
-  margin: 16px 0;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+.version-list pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  overflow-x: auto;
+  border-radius: 8px;
   background: var(--surface-soft);
-}
-
-.chat-message {
-  max-width: 84%;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 11px 11px 11px 4px;
-  background: #fff;
-  overflow-wrap: anywhere;
-}
-
-.chat-message--user {
-  justify-self: end;
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-  border-radius: 11px 11px 4px 11px;
-  background: var(--surface-accent);
-}
-
-.chat-message p {
-  margin: 8px 0;
-  line-height: 1.5;
   white-space: pre-wrap;
-}
-
-.chat-message small {
-  color: var(--muted);
-}
-
-.message-form {
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .auth-panel {
@@ -2744,10 +5663,6 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
 
 .auth-form {
   margin-top: 17px;
-}
-
-.logout-button {
-  margin-top: 25px;
 }
 
 .muted {
@@ -2766,7 +5681,7 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
 
 .message {
   border-color: #b8ddc7;
-  color: #216844;
+  color: var(--success);
   background: #f0f8f3;
 }
 
@@ -2787,6 +5702,12 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
   font-size: 11px;
 }
 
+@media (max-width: 900px) {
+  .stats-panels {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 720px) {
   .page {
     padding: 20px 12px;
@@ -2803,12 +5724,9 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
     gap: 16px;
   }
 
-  .theme-switch {
+  .header-tools {
     width: 100%;
-  }
-
-  .theme-button {
-    flex: 1;
+    justify-content: space-between;
   }
 
   .welcome-block {
@@ -2827,7 +5745,7 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
   }
 
   .subject-card,
-  .attempt-link {
+  .attempt-card {
     align-items: flex-start;
     flex-direction: column;
   }
@@ -2836,17 +5754,66 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
     width: 100%;
   }
 
-  .attempt-link small {
-    white-space: normal;
+  .attempt-meta {
+    justify-content: flex-start;
   }
 
-  .chat-heading {
-    align-items: flex-start;
+  .attempt-total {
+    text-align: left;
+  }
+
+  .exam-shell {
+    padding: 17px;
+  }
+
+  .exam-head {
     flex-direction: column;
   }
 
-  .chat-message {
-    max-width: 100%;
+  .exam-head-side {
+    width: 100%;
+    grid-auto-flow: column;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .exam-timer {
+    text-align: left;
+  }
+
+  .exam-result-main {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .exam-result-percent {
+    min-width: 0;
+    padding: 8px 16px;
+    font-size: 26px;
+  }
+
+  .exam-actions > button {
+    flex: 1 1 auto;
+  }
+
+  /* На узком экране кнопки экзамена — сетка 2×3, а не «лесенка». */
+  .exam-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .exam-actions > .danger-button {
+    grid-column: 1 / -1;
+  }
+
+  .exam-actions-spacer {
+    display: none;
+  }
+
+  .exam-answer-foot .secondary-button {
+    margin-left: 0;
+    width: 100%;
   }
 
   .page-footer {
@@ -2868,16 +5835,65 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
     font-size: 18px;
   }
 
-  .theme-switch {
-    flex-direction: column;
-  }
-
   .section-heading h2 {
     font-size: 17px;
   }
 
+  .section-number {
+    min-width: 36px;
+    height: 36px;
+    font-size: 10px;
+  }
+
   .button-row > button {
     flex: 1 1 auto;
+  }
+
+  .filter-bar {
+    grid-template-columns: 1fr;
+    padding: 12px;
+  }
+
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kpi-value {
+    font-size: 23px;
+  }
+
+  .grade-row {
+    grid-template-columns: minmax(92px, auto) 1fr 28px;
+    gap: 7px;
+    font-size: 11px;
+  }
+
+  .nav-cell {
+    width: 33px;
+    min-height: 33px;
+  }
+
+  .exam-log-item {
+    max-width: 100%;
+  }
+
+  .exam-head-side {
+    grid-auto-flow: row;
+    justify-items: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+
+  button:not(:disabled):hover {
+    transform: none;
   }
 }
 </style>
