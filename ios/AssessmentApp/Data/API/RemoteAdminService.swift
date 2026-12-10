@@ -24,7 +24,8 @@ final class RemoteAdminService: AdminServiceProtocol {
         return activeModels
     }
     
-    func updateAiModelSetting(purpose: String = "grading", modelCode: String) async throws {
+    // Backend принимает только purpose ∈ {generation, evaluation}.
+    func updateAiModelSetting(purpose: String = "evaluation", modelCode: String) async throws {
         let body = UpdateAiSettingRequestDto(purpose: purpose, modelCode: modelCode)
         try await api.requestVoid(
             endpoint: "/api/mobile/ai/settings",
@@ -150,6 +151,7 @@ final class RemoteAdminService: AdminServiceProtocol {
     }
     
     func updateQuestion(
+        subjectId: UUID,
         questionId: UUID,
         text: String,
         type: QuestionType,
@@ -176,7 +178,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
         
         let response: APIEnvelope<QuestionDto> = try await api.request(
-            endpoint: "/api/mobile/admin/questions/\(questionId.uuidString.lowercased())",
+            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/questions/\(questionId.uuidString.lowercased())",
             method: .patch,
             body: body,
             requiresAuth: true
@@ -184,9 +186,9 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toDomain(number: 1)
     }
     
-    func deleteQuestion(questionId: UUID) async throws {
+    func deleteQuestion(subjectId: UUID, questionId: UUID) async throws {
         try await api.requestVoid(
-            endpoint: "/api/mobile/admin/questions/\(questionId.uuidString.lowercased())",
+            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/questions/\(questionId.uuidString.lowercased())",
             method: .delete,
             requiresAuth: true
         )
@@ -218,18 +220,18 @@ final class RemoteAdminService: AdminServiceProtocol {
     // MARK: - Результаты попыток (Преподаватель + Администратор)
     
     func fetchStudentResults(subjectId: UUID?) async throws -> [StudentAttemptRecord] {
-        var query: [URLQueryItem]? = nil
-        if let subjectId {
-            query = [URLQueryItem(name: "subject_id", value: subjectId.uuidString.lowercased())]
-        }
-        
+        // Отдельного /admin/attempts в API нет: менеджеру /attempts отдаёт все попытки,
+        // студенту — только его собственные. Фильтр по предмету применяем локально,
+        // потому что backend игнорирует query-параметр subject_id.
         let response: APIEnvelope<[AttemptDto]> = try await api.request(
-            endpoint: "/api/mobile/admin/attempts",
+            endpoint: "/api/mobile/attempts",
             method: .get,
-            queryItems: query,
             requiresAuth: true
         )
-        return response.data.map { $0.toStudentAttemptRecord() }
+        let records = response.data.map { $0.toStudentAttemptRecord() }
+
+        guard let subjectId else { return records }
+        return records.filter { $0.subjectId == subjectId }
     }
     
     // MARK: - Управление пользователями (Только Администратор)

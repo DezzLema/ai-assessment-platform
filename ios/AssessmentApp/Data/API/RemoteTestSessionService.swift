@@ -8,6 +8,15 @@ private struct AiEvaluateAnswerRequestDto: Encodable {
     let answerText: String
     let maxScore: Double
     let points: [QuestionPointDto]
+
+    enum CodingKeys: String, CodingKey {
+        case subjectId = "subject_id"
+        case questionId = "question_id"
+        case questionText = "question_text"
+        case answerText = "answer_text"
+        case maxScore = "max_score"
+        case points
+    }
 }
 
 private struct AiEvaluateAnswerResponseDto: Decodable {
@@ -35,9 +44,11 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             return refreshed
         }
         
-        // Запасной прямой запрос вопросов дисциплины
+        // Запасной прямой запрос вопросов дисциплины.
+        // В /api/mobile нет отдельного «студенческого» списка вопросов: банк приходит
+        // в /bootstrap, а прямой доступ реализован только для менеджеров.
         let response: APIEnvelope<[QuestionDto]> = try await api.request(
-            endpoint: "/api/mobile/subjects/\(subjectId.uuidString.lowercased())/questions",
+            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/questions",
             method: .get,
             requiresAuth: true
         )
@@ -132,6 +143,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             attemptId: nil,
             subjectId: subjectId,
             assessmentId: nil,
+            attemptNumber: 1,
             startedAt: Date().addingTimeInterval(-60),
             expiresAt: Date(),
             questions: answers,
@@ -143,6 +155,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         attemptId: UUID?,
         subjectId: UUID,
         assessmentId: UUID?,
+        attemptNumber: Int = 1,
         startedAt: Date,
         expiresAt: Date,
         questions: [TestQuestion],
@@ -167,9 +180,9 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
                 position: q.number,
                 text: q.text,
                 maxScore: NSDecimalNumber(decimal: q.maxScore).doubleValue,
-                userAnswer: q.userAnswer,
-                status: q.status.rawValue,
-                earnedScore: nil,
+                answer: q.userAnswer,
+                answerStatus: q.status.rawValue,
+                score: nil,
                 feedback: nil,
                 points: q.points.map { pt in
                     QuestionPointDto(
@@ -184,7 +197,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         }
         
         let messageDtos = dialogMessages.enumerated().map { idx, msg in
-            AttemptMessageDto(
+            AttemptMessageRequestDto(
                 id: msg.id.uuidString.lowercased(),
                 sequence: msg.sequence > 0 ? msg.sequence : (idx + 1),
                 role: msg.role.rawValue,
@@ -201,7 +214,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             id: finalAttemptId.uuidString.lowercased(),
             subjectId: subjectId.uuidString.lowercased(),
             assessmentId: assessmentId?.uuidString.lowercased(),
-            attemptNumber: 1,
+            attemptNumber: max(1, attemptNumber),
             status: AttemptStatus.submitted.rawValue,
             startedAt: MobileDateParser.format(startedAt),
             expiresAt: MobileDateParser.format(expiresAt),
@@ -234,8 +247,8 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
                 id: UUID(uuidString: qSnap.questionId) ?? UUID(),
                 position: qSnap.position,
                 questionText: qSnap.text,
-                userAnswer: qSnap.userAnswer,
-                earnedScore: qSnap.earnedScore ?? 0,
+                userAnswer: qSnap.answer,
+                earnedScore: qSnap.score ?? 0,
                 maxScore: qSnap.maxScore,
                 feedback: qSnap.feedback
             )

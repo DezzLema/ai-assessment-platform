@@ -105,8 +105,8 @@ final class AuthViewModel: ObservableObject {
             errorMessage = "Введите электронную почту"
             return
         }
-        guard password.count >= 6 else {
-            errorMessage = "Пароль должен содержать минимум 6 символов"
+        guard password.count >= 8 else {
+            errorMessage = "Пароль должен содержать минимум 8 символов"
             return
         }
         

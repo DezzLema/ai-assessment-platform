@@ -229,6 +229,7 @@ final class TestSessionViewModel: ObservableObject {
                 attemptId: currentAttemptId,
                 subjectId: subject.id,
                 assessmentId: subject.assessmentId,
+                attemptNumber: subject.completedAttempts + 1,
                 startedAt: attemptStartedAt,
                 expiresAt: attemptExpiresAt,
                 questions: questions,

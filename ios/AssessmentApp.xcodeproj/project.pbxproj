@@ -405,7 +405,7 @@
 		57B7BD7730B5C53F007ECAC6 /* Debug configuration for PBXNativeTarget "AssessmentApp_VT" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				API_BASE_URL = "[http://127.0.0.1:8000](http://127.0.0.1:8000)";
+				API_BASE_URL = "http://127.0.0.1:8000";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
@@ -571,7 +571,7 @@
 		57FC2D3E30B7100500DC4267 /* Debug configuration for PBXNativeTarget "AssessmentApp_RITG" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				API_BASE_URL = "http://127.0.0.1:8000](http://127.0.0.1:8000)";
+				API_BASE_URL = "http://127.0.0.1:8000";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon_RITG;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;

@@ -1,14 +1,6 @@
 import SwiftUI
 import SwiftData
 
-private struct PublicDirectionsResponseDto: Decodable {
-    struct Item: Decodable {
-        let id: String
-        let name: String
-    }
-    let data: [Item]
-}
-
 struct AuthView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var authViewModel: AuthViewModel
@@ -19,8 +11,17 @@ struct AuthView: View {
     @State private var password = ""
     @State private var directions: [Direction] = []
     @State private var selectedDirectionId: UUID?
+    @State private var serverDirectionIds: Set<UUID> = []
     @State private var showLoginHint = false
     
+    /// Публичного справочника направлений в /api/mobile нет, поэтому id, полученный
+    /// из локального fallback-списка, нельзя отправлять на сервер: backend ищет
+    /// направление по external_id и вернул бы 422 «Направление не найдено».
+    private var registrationDirectionId: UUID? {
+        guard let id = selectedDirectionId, serverDirectionIds.contains(id) else { return nil }
+        return id
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -42,33 +43,19 @@ struct AuthView: View {
     }
     
     private func loadDirections() async {
-        // Сначала пробуем загрузить актуальные направления с сервера
-        if let response: PublicDirectionsResponseDto = try? await APIClient.shared.request(
-            endpoint: "/api/directions",
-            method: .get,
-            requiresAuth: false
-        ) {
-            let mapped = response.data.enumerated().compactMap { idx, item -> Direction? in
-                guard let uuid = UUID(uuidString: item.id) else { return nil }
-                return Direction(id: uuid, code: nil, title: item.name, description: nil, sortOrder: idx, isActive: true)
-            }
-            if !mapped.isEmpty {
-                directions = mapped
-                if selectedDirectionId == nil {
-                    selectedDirectionId = mapped.first?.id
-                }
-                return
-            }
-        }
-        
-        // Fallback: кэш SwiftData или локальный список бренда
+        // Направления приходят в /api/mobile/bootstrap, то есть после входа.
+        // До первой авторизации показываем кэш прошлой сессии либо справочник бренда
+        // (без отправки его id на сервер — см. registrationDirectionId).
         let descriptor = FetchDescriptor<CachedDirectionEntity>(sortBy: [SortDescriptor(\.sortOrder)])
         if let cached = try? LocalDatabaseManager.shared.context.fetch(descriptor), !cached.isEmpty {
-            directions = cached.map { $0.toDomain() }
+            let mapped = cached.map { $0.toDomain() }
+            directions = mapped
+            serverDirectionIds = Set(mapped.map { $0.id })
         } else {
             directions = OrganizationBrand.current.availableDirections.enumerated().map { idx, title in
                 Direction(id: UUID(), code: nil, title: title, description: nil, sortOrder: idx, isActive: true)
             }
+            serverDirectionIds = []
         }
         if selectedDirectionId == nil {
             selectedDirectionId = directions.first?.id
@@ -184,7 +171,7 @@ struct AuthView: View {
                             fullName: fullName,
                             email: email,
                             password: password,
-                            directionId: selectedDirectionId
+                            directionId: registrationDirectionId
                         )
                     } else {
                         await authViewModel.login(email: email, password: password)
@@ -295,7 +282,7 @@ struct AuthView: View {
                     Text("Пароль")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    SecureField("Введите пароль (минимум 6 символов)", text: $password)
+                    SecureField("Введите пароль (минимум 8 символов)", text: $password)
                         .textContentType(isRegisterMode ? .newPassword : .password)
                         .padding(14)
                         .brandCardStyle()
@@ -316,7 +303,7 @@ struct AuthView: View {
                             fullName: fullName,
                             email: email,
                             password: password,
-                            directionId: selectedDirectionId
+                            directionId: registrationDirectionId
                         )
                     } else {
                         await authViewModel.login(email: email, password: password)

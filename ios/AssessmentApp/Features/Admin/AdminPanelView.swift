@@ -399,7 +399,7 @@ private struct AddUserSheet: View {
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField("Временный пароль (минимум 6 символов)", text: $password)
+                SecureField("Временный пароль (минимум 8 символов)", text: $password)
                 
                 Picker("Роль", selection: $role) {
                     ForEach(UserRole.allCases) { r in
@@ -441,7 +441,7 @@ private struct AddUserSheet: View {
                             dismiss()
                         }
                     }
-                    .disabled(fullName.isEmpty || email.isEmpty || password.count < 6)
+                    .disabled(fullName.isEmpty || email.isEmpty || password.count < 8)
                 }
             }
         }

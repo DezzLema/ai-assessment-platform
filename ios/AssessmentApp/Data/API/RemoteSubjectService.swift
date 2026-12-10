@@ -42,10 +42,11 @@ final class RemoteSubjectService: SubjectServiceProtocol {
             )
             let userAttempts = attemptsResponse?.data ?? []
             
-            let defaultModel = bootstrap.ai?.settings?.first(where: { $0.purpose == "grading" })?.modelCode
+            // Backend хранит назначения как generation / evaluation (не "grading").
+            let defaultModel = bootstrap.ai?.settings?.first(where: { $0.purpose == "evaluation" })?.modelCode
                 ?? bootstrap.ai?.models?.first?.code
                 ?? ""
-            let defaultPrompt = bootstrap.ai?.prompts?.first(where: { $0.purpose == "grading" })?.body ?? ""
+            let defaultPrompt = bootstrap.ai?.prompts?.first(where: { $0.purpose == "evaluation" })?.body ?? ""
             
             var domainSubjects: [Subject] = []
             for dto in bootstrap.subjects ?? [] {
@@ -106,8 +107,10 @@ final class RemoteSubjectService: SubjectServiceProtocol {
     // MARK: - Материалы предмета (метаданные и скачивание файла)
     
     func fetchMaterials(for subjectId: UUID) async throws -> [StudyMaterial] {
+        // В /api/mobile материалы отдаёт только менеджерский маршрут.
+        // Для студента backend вернёт 403 — вызывающий код показывает пустой список.
         let response: APIEnvelope<[MaterialDto]> = try await api.request(
-            endpoint: "/api/mobile/subjects/\(subjectId.uuidString.lowercased())/materials",
+            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/materials",
             method: .get,
             requiresAuth: true
         )

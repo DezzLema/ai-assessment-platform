@@ -118,7 +118,7 @@ struct AdminQuestionsEditorView: View {
         for idx in offsets {
             let q = questions[idx]
             do {
-                try await adminService.deleteQuestion(questionId: q.id)
+                try await adminService.deleteQuestion(subjectId: subject.id, questionId: q.id)
                 questions.remove(at: idx)
             } catch {
                 errorMessage = error.localizedDescription
@@ -246,6 +246,7 @@ private struct QuestionFormSheet: View {
         do {
             if let existing = existingQuestion {
                 _ = try await RemoteAdminService.shared.updateQuestion(
+                    subjectId: subjectId,
                     questionId: existing.id,
                     text: text,
                     type: existing.type,

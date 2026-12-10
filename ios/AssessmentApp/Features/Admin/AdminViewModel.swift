@@ -24,7 +24,8 @@ final class AdminViewModel: ObservableObject {
         
         do {
             subjects = try await subjectService.fetchSubjects()
-            studentResults = try await adminService.fetchStudentResults(subjectId: nil)
+            // Отказ по попыткам не должен скрывать остальные разделы админки.
+            studentResults = (try? await adminService.fetchStudentResults(subjectId: nil)) ?? []
             
             if let aiConfig = try? await adminService.fetchAiConfiguration() {
                 let models = (aiConfig.models ?? [])
@@ -33,13 +34,14 @@ final class AdminViewModel: ObservableObject {
                 availableModels = models
                 aiPrompts = aiConfig.prompts ?? []
                 
-                if let gradingSetting = aiConfig.settings?.first(where: { $0.purpose == "grading" }) {
+                // Назначения в API: generation / evaluation (промпт проверки — evaluation).
+                if let gradingSetting = aiConfig.settings?.first(where: { $0.purpose == "evaluation" }) {
                     selectedGradingModelCode = gradingSetting.modelCode
                 } else if let firstModel = models.first {
                     selectedGradingModelCode = firstModel
                 }
                 
-                if let gradingPrompt = aiPrompts.first(where: { $0.purpose == "grading" }) ?? aiPrompts.first {
+                if let gradingPrompt = aiPrompts.first(where: { $0.purpose == "evaluation" }) ?? aiPrompts.first {
                     activeGradingPromptCode = gradingPrompt.code
                     activeGradingPromptBody = gradingPrompt.body ?? ""
                 }
@@ -61,7 +63,7 @@ final class AdminViewModel: ObservableObject {
             try await adminService.updateSubjectSettings(updated)
             
             if !updated.selectedModel.isEmpty {
-                try? await adminService.updateAiModelSetting(purpose: "grading", modelCode: updated.selectedModel)
+                try? await adminService.updateAiModelSetting(purpose: "evaluation", modelCode: updated.selectedModel)
             }
             if !activeGradingPromptCode.isEmpty, !updated.systemPrompt.isEmpty {
                 try? await adminService.updatePromptBody(code: activeGradingPromptCode, bodyText: updated.systemPrompt)

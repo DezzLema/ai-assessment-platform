@@ -75,6 +75,9 @@ struct APIErrorPayload: Decodable {
     let code: String?
     let message: String?
     let details: AnyCodable?
+    /// Laravel ValidationException отдаёт `{message, errors: {field: [text]}}`,
+    /// без этого поля пользователь видел только общий текст ошибки.
+    let errors: [String: AnyCodable]?
 
     var formattedDescription: String {
         var parts: [String] = []
@@ -92,6 +95,20 @@ struct APIErrorPayload: Decodable {
             }
             if !fieldErrors.isEmpty {
                 parts.append(fieldErrors.joined(separator: "\n"))
+            }
+        }
+        if let errors, !errors.isEmpty {
+            let validationErrors = errors
+                .sorted { $0.key < $1.key }
+                .compactMap { _, value -> String? in
+                    if let list = value.value as? [Any], let first = list.first {
+                        return first as? String
+                    }
+                    return value.value as? String
+                }
+                .map { "• \($0)" }
+            if !validationErrors.isEmpty {
+                parts.append(validationErrors.joined(separator: "\n"))
             }
         }
         return parts.isEmpty ? "Неизвестная ошибка сервера" : parts.joined(separator: "\n")
@@ -130,6 +147,14 @@ struct LoginRequestDto: Encodable {
     let password: String
     let deviceName: String
     let platform: String = "ios"
+
+    // Laravel-валидация /api/mobile принимает snake_case (как Android-клиент).
+    enum CodingKeys: String, CodingKey {
+        case email
+        case password
+        case deviceName = "device_name"
+        case platform
+    }
 }
 
 struct RequestVerificationCodeDto: Encodable {
@@ -147,14 +172,49 @@ struct VerifyRegistrationDto: Encodable {
     let code: String
     let fullName: String
     let password: String
+    // Backend валидирует password по правилу `confirmed`, поэтому дублируем пароль.
+    let passwordConfirmation: String
     let directionId: String?
     let deviceName: String
     let platform: String = "ios"
+
+    init(
+        email: String,
+        code: String,
+        fullName: String,
+        password: String,
+        directionId: String?,
+        deviceName: String
+    ) {
+        self.email = email
+        self.code = code
+        self.fullName = fullName
+        self.password = password
+        self.passwordConfirmation = password
+        self.directionId = directionId
+        self.deviceName = deviceName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case email
+        case code
+        case fullName = "full_name"
+        case password
+        case passwordConfirmation = "password_confirmation"
+        case directionId = "direction_id"
+        case deviceName = "device_name"
+        case platform
+    }
 }
 
 struct UpdateProfileDto: Encodable {
     let fullName: String?
     let directionId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case fullName = "full_name"
+        case directionId = "direction_id"
+    }
 }
 
 struct AuthDataDto: Decodable {
@@ -427,14 +487,44 @@ struct AttemptMessageDto: Codable {
     let createdAt: String?
 }
 
+/// Сообщение диалога в теле POST /api/mobile/attempts.
+/// Отдельный тип нужен потому, что ответы сервера приходят в camelCase,
+/// а тело запроса Laravel валидирует в snake_case.
+struct AttemptMessageRequestDto: Encodable {
+    let id: String
+    let sequence: Int
+    let role: String
+    let messageType: String
+    let questionId: String?
+    let content: String
+    let contentFormat: String
+    let metadata: [String: AnyCodable]?
+    let createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case sequence
+        case role
+        case messageType = "message_type"
+        case questionId = "question_id"
+        case content
+        case contentFormat = "content_format"
+        case metadata
+        case createdAt
+    }
+}
+
+/// Элемент снимка `result.questions`. Имена полей совпадают с тем, что читают
+/// веб-админка (answer/score/answerStatus) и Android, поэтому попытка, пройденная
+/// в iOS, отображается в вебе с ответами и баллами.
 struct AttemptQuestionSnapshotDto: Codable {
     let questionId: String
     let position: Int
     let text: String
     let maxScore: Double
-    let userAnswer: String
-    let status: String
-    let earnedScore: Double?
+    let answer: String
+    let answerStatus: String
+    let score: Double?
     let feedback: String?
     let points: [QuestionPointDto]?
 }
@@ -462,7 +552,28 @@ struct SubmitAttemptRequestDto: Encodable {
     let needsReview: Bool
     let source: String = "ios"
     let result: AttemptResultSnapshotDto
-    let messages: [AttemptMessageDto]
+    let messages: [AttemptMessageRequestDto]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case subjectId = "subject_id"
+        case assessmentId = "assessment_id"
+        case attemptNumber = "attempt_number"
+        case status
+        case startedAt = "started_at"
+        case expiresAt = "expires_at"
+        case submittedAt = "submitted_at"
+        case finishedAt = "finished_at"
+        case durationSeconds = "duration_seconds"
+        case earnedPoints = "earned_points"
+        case maxPoints = "max_points"
+        case percent
+        case gradeCode = "grade_code"
+        case needsReview = "needs_review"
+        case source
+        case result
+        case messages
+    }
 }
 
 struct AttemptDto: Decodable {
@@ -498,7 +609,7 @@ struct AttemptDto: Decodable {
         if let explicitSummary = result?.summaryFeedback, !explicitSummary.isEmpty {
             summary = explicitSummary
         } else if let qs = result?.questions, !qs.isEmpty {
-            let answered = qs.filter { $0.status == "submitted" }.count
+            let answered = qs.filter { $0.answerStatus == "submitted" }.count
             summary = "Отвечено на \(answered) из \(qs.count) вопросов. Результат: \(pct)%"
         } else {
             summary = "Балл: \(pct)%"
@@ -525,6 +636,75 @@ struct AttemptDto: Decodable {
     }
 }
 
+// MARK: - Терпимое декодирование снимка попытки
+//
+// Поле `result` пишут три клиента: iOS (ключи answer/answerStatus/score, как у Android),
+// Android и веб-версия (свой JSON). Отсутствие привычных ключей не должно ломать
+// декодирование всего списка попыток, поэтому снимок читается по возможности.
+
+extension AttemptQuestionSnapshotDto {
+    private enum SnapshotKeys: String, CodingKey {
+        case questionId
+        case position
+        case text
+        case maxScore
+        case answer
+        case answerStatus
+        case score
+        case feedback
+        case points
+    }
+
+    /// Ключи прошлых iOS-сборок, которые писали camelCase-вариант снимка.
+    private enum LegacySnapshotKeys: String, CodingKey {
+        case userAnswer
+        case status
+        case earnedScore
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: SnapshotKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacySnapshotKeys.self)
+
+        self.questionId = (try container.decodeIfPresent(String.self, forKey: .questionId)) ?? ""
+        self.position = (try container.decodeIfPresent(Int.self, forKey: .position)) ?? 0
+        self.text = (try container.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        self.maxScore = (try container.decodeIfPresent(Double.self, forKey: .maxScore)) ?? 0
+        self.answer = (try container.decodeIfPresent(String.self, forKey: .answer))
+            ?? (try legacy.decodeIfPresent(String.self, forKey: .userAnswer))
+            ?? ""
+        self.answerStatus = (try container.decodeIfPresent(String.self, forKey: .answerStatus))
+            ?? (try legacy.decodeIfPresent(String.self, forKey: .status))
+            ?? "not_answered"
+        self.score = (try container.decodeIfPresent(Double.self, forKey: .score))
+            ?? (try legacy.decodeIfPresent(Double.self, forKey: .earnedScore))
+        self.feedback = try? container.decodeIfPresent(String.self, forKey: .feedback)
+        self.points = try? container.decodeIfPresent([QuestionPointDto].self, forKey: .points)
+    }
+}
+
+extension AttemptResultSnapshotDto {
+    private enum ResultKeys: String, CodingKey {
+        case questions
+        case summaryFeedback
+    }
+
+    init(from decoder: Decoder) throws {
+        // Старые веб-попытки могут хранить в `result` произвольный JSON (в том числе
+        // массив), поэтому отсутствие объекта не считается ошибкой.
+        guard let container = try? decoder.container(keyedBy: ResultKeys.self) else {
+            self.questions = []
+            self.summaryFeedback = nil
+            return
+        }
+        self.questions = (try? container.decodeIfPresent(
+            [AttemptQuestionSnapshotDto].self,
+            forKey: .questions
+        )) ?? []
+        self.summaryFeedback = try? container.decodeIfPresent(String.self, forKey: .summaryFeedback)
+    }
+}
+
 // MARK: - Admin Requests DTO
 
 struct AdminCreateUserRequestDto: Encodable {
@@ -533,6 +713,14 @@ struct AdminCreateUserRequestDto: Encodable {
     let password: String
     let role: String
     let directionId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case fullName = "full_name"
+        case email
+        case password
+        case role
+        case directionId = "direction_id"
+    }
 }
 
 struct AdminUpdateUserRequestDto: Encodable {
@@ -540,6 +728,13 @@ struct AdminUpdateUserRequestDto: Encodable {
     let role: String?
     let status: String?
     let directionId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case fullName = "full_name"
+        case role
+        case status
+        case directionId = "direction_id"
+    }
 }
 
 struct AdminSubjectRequestDto: Encodable {
@@ -552,6 +747,18 @@ struct AdminSubjectRequestDto: Encodable {
     let questionsCount: Int?
     let maxAttempts: Int?
     let passingScore: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case description
+        case status
+        case availableFrom = "available_from"
+        case availableUntil = "available_until"
+        case durationMinutes = "duration_minutes"
+        case questionsCount = "questions_count"
+        case maxAttempts = "max_attempts"
+        case passingScore = "passing_score"
+    }
 }
 
 struct AdminQuestionRequestDto: Encodable {
@@ -560,11 +767,24 @@ struct AdminQuestionRequestDto: Encodable {
     let maxScore: Double
     let explanation: String?
     let points: [QuestionPointDto]
+
+    enum CodingKeys: String, CodingKey {
+        case text
+        case type
+        case maxScore = "max_score"
+        case explanation
+        case points
+    }
 }
 
 struct UpdateAiSettingRequestDto: Encodable {
     let purpose: String
     let modelCode: String
+
+    enum CodingKeys: String, CodingKey {
+        case purpose
+        case modelCode = "model_code"
+    }
 }
 
 struct SavePromptRequestDto: Encodable {

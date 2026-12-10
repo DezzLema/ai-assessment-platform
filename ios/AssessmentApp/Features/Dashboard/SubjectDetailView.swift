@@ -166,9 +166,10 @@ struct SubjectDetailView: View {
         .navigationTitle(themeManager.currentBrand == .vtDepartment ? "О дисциплине" : "О модуле")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            isLoadingMaterials = true
-            materials = (try? await subjectService.fetchMaterials(for: subject.id)) ?? []
-            isLoadingMaterials = false
+            await loadMaterials()
+        }
+        .refreshable {
+            await loadMaterials()
         }
         .sheet(isPresented: Binding(
             get: { downloadedFileURL != nil },
@@ -183,6 +184,12 @@ struct SubjectDetailView: View {
         }
     }
     
+    private func loadMaterials() async {
+        isLoadingMaterials = true
+        materials = (try? await subjectService.fetchMaterials(for: subject.id)) ?? []
+        isLoadingMaterials = false
+    }
+
     private func downloadAndOpen(_ material: StudyMaterial) async {
         downloadingMaterialId = material.id
         downloadError = nil

@@ -91,7 +91,12 @@ final class APIClient {
         for attempt in 1...maxAttempts {
             do {
                 let (data, response) = try await session.data(for: request)
-                return try handleResponse(data: data, response: response, decodeAs: T.self)
+                return try handleResponse(
+                    data: data,
+                    response: response,
+                    decodeAs: T.self,
+                    requiresAuth: requiresAuth
+                )
             } catch let apiError as APIError {
                 throw apiError
             } catch {
@@ -140,8 +145,12 @@ final class APIClient {
         }
         
         if httpResponse.statusCode == 401 {
-            handleUnauthorized()
-            throw APIError.unauthorized
+            // 401 на вызове без авторизации — это ответ сервера, а не истёкшая сессия.
+            if requiresAuth {
+                handleUnauthorized()
+                throw APIError.unauthorized
+            }
+            throw parseServerError(statusCode: httpResponse.statusCode, data: data)
         }
         
         guard (200...299).contains(httpResponse.statusCode) else {
@@ -255,14 +264,22 @@ final class APIClient {
         return url
     }
     
-    private func handleResponse<T: Decodable>(data: Data, response: URLResponse, decodeAs type: T.Type) throws -> T {
+    private func handleResponse<T: Decodable>(
+        data: Data,
+        response: URLResponse,
+        decodeAs type: T.Type,
+        requiresAuth: Bool = true
+    ) throws -> T {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.serverError(statusCode: 0, code: nil, message: nil)
         }
         
         if httpResponse.statusCode == 401 {
-            handleUnauthorized()
-            throw APIError.unauthorized
+            if requiresAuth {
+                handleUnauthorized()
+                throw APIError.unauthorized
+            }
+            throw parseServerError(statusCode: httpResponse.statusCode, data: data)
         }
         
         guard (200...299).contains(httpResponse.statusCode) else {

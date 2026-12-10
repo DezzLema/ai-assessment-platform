@@ -1,6 +1,11 @@
 #if DEBUG
 import Foundation
 
+// Заглушки только для SwiftUI Preview и тестов. Боевые экраны всегда получают
+// Remote*-сервисы (AssessmentAppApp → AuthViewModel, ContentView → DashboardViewModel,
+// AdminPanelView → AdminViewModel, TestSessionView → TestSessionViewModel).
+// Не подключайте Mock*-сервисы в продовые вьюмодели: данные должны идти в /api/mobile.
+
 final class MockAuthService: AuthServiceProtocol {
     private var pendingUser: UserProfile?
     
