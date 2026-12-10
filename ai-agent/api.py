@@ -15,7 +15,7 @@ if ENGINE_PATH not in sys.path:
 import config
 from llm import LLMError
 from loader import LoadError, load_text
-from pipeline import generate_question, grade_answer, skip_reason, split_chunks
+from pipeline import generate_batch, generate_question, grade_answer, skip_reason, split_chunks
 
 app = FastAPI(title="AI Assessment Agent", version="1.0.0")
 
@@ -27,6 +27,19 @@ class GenerateQuestionRequest(BaseModel):
     chunk: str = Field(min_length=1, max_length=100000)
     existing: list[str] = Field(default_factory=list, max_length=100)
     # Необязательные настройки из админки: модель и активный промпт.
+    model: str | None = Field(default=None, max_length=150)
+    prompt: str | None = Field(default=None, max_length=20000)
+    prompt_version: int | None = Field(default=None, ge=1)
+
+
+class BatchChunkRequest(BaseModel):
+    chunk: str = Field(min_length=1, max_length=100000)
+    existing: list[str] = Field(default_factory=list, max_length=100)
+    count: int = Field(default=1, ge=1, le=10)
+
+
+class BatchGenerateRequest(BaseModel):
+    items: list[BatchChunkRequest] = Field(min_length=1, max_length=50)
     model: str | None = Field(default=None, max_length=150)
     prompt: str | None = Field(default=None, max_length=20000)
     prompt_version: int | None = Field(default=None, ge=1)
@@ -180,6 +193,34 @@ def generate_question_endpoint(
             "status": "generated",
             "question": question,
             "model": used_model,
+        }
+    }
+
+
+@app.post(
+    "/questions/batch_generate",
+    dependencies=[Depends(require_internal_token)],
+)
+def batch_generate_endpoint(
+    request: BatchGenerateRequest,
+) -> dict[str, Any]:
+    """Несколько фрагментов параллельно: воркеры внутри ai-agent (config.WORKERS)."""
+    items = [
+        {
+            "chunk": item.chunk,
+            "existing": item.existing,
+            "count": item.count,
+        }
+        for item in request.items
+    ]
+
+    results = generate_batch(items, request.model, request.prompt)
+
+    return {
+        "data": {
+            "results": results,
+            "model": config.resolve_model(request.model),
+            "workers": config.WORKERS,
         }
     }
 

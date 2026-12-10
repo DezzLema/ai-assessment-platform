@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\ExamFlowException;
+use App\Models\GenerationJob;
 use App\Models\Question;
 use App\Models\Subject;
 use App\Models\User;
@@ -101,6 +102,259 @@ class QuestionGenerationService
         }
 
         return $generated;
+    }
+
+    /**
+     * Выполнить фоновую генерацию: вопросы создаются по одному, прогресс
+     * сохраняется в job, поэтому клиент может показать полосу прогресса,
+     * а экран/приложение — закрыть, не прерывая работу.
+     */
+    public function runJob(GenerationJob $job): void
+    {
+        $job->forceFill([
+            'status' => GenerationJob::STATUS_RUNNING,
+            'error' => null,
+        ])->save();
+
+        $subject = Subject::findOrFail($job->subject_id);
+
+        $chunks = $subject->materialChunks()
+            ->where('eligible', true)
+            ->orderBy('chunk_index')
+            ->pluck('text')
+            ->map(static fn ($value): string => trim((string) $value))
+            ->filter(static fn (string $value): bool => $value !== '')
+            ->values()
+            ->all();
+
+        if ($chunks === []) {
+            throw ExamFlowException::noQuestions(
+                'В материале предмета нет подходящих фрагментов для генерации вопросов.'
+            );
+        }
+
+        $quotas = $this->planQuotas($chunks, (int) $job->requested);
+
+        $items = [];
+
+        foreach ($quotas as $index => $count) {
+            if ($count > 0) {
+                $items[] = [
+                    'chunk' => $chunks[$index],
+                    'count' => $count,
+                    'existing' => [],
+                ];
+            }
+        }
+
+        if ($items === []) {
+            throw ExamFlowException::noQuestions(
+                'Не удалось подготовить вопросы по материалу предмета.'
+            );
+        }
+
+        $response = $this->aiAgent->generateBatch($items);
+        $results = $response['data']['results'] ?? null;
+
+        if (! is_array($results) || $results === []) {
+            throw ExamFlowException::aiUnavailable(
+                'ИИ-сервис не вернул результаты генерации. Попробуйте позже.'
+            );
+        }
+
+        $model = isset($response['data']['model']) && is_string($response['data']['model'])
+            ? $response['data']['model']
+            : null;
+
+        $created = 0;
+        $errors = [];
+
+        foreach ($items as $index => $item) {
+            $result = $results[$index] ?? null;
+
+            if (! is_array($result)) {
+                continue;
+            }
+
+            if (($result['error'] ?? null) !== null) {
+                $errors[] = (string) $result['error'];
+
+                continue;
+            }
+
+            foreach (($result['questions'] ?? []) as $raw) {
+                if (! is_array($raw)) {
+                    continue;
+                }
+
+                $blueprint = $this->blueprintFromBatch($raw, $item['chunk'], $model);
+
+                if ($blueprint === null) {
+                    continue;
+                }
+
+                $this->saveBlueprint($subject, $blueprint, $job->user_id);
+                $created++;
+
+                $job->forceFill(['created_count' => $created])->save();
+            }
+        }
+
+        if ($created === 0) {
+            $job->forceFill([
+                'status' => GenerationJob::STATUS_FAILED,
+                'error' => $errors[0]
+                    ?? 'Модель не вернула ни одного корректного вопроса. Попробуйте ещё раз.',
+            ])->save();
+
+            return;
+        }
+
+        $job->forceFill([
+            'status' => GenerationJob::STATUS_DONE,
+            'created_count' => $created,
+        ])->save();
+    }
+
+    /**
+     * Сколько вопросов запрашивать у каждого фрагмента: как plan_quotas
+     * в ветке feature/ai-agent — по одному на фрагмент по кругу, пока не
+     * упрёмся в лимит на фрагмент (QUESTIONS_PER_CHUNK и длина фрагмента).
+     *
+     * @param  list<string>  $chunks
+     * @return array<int, int>
+     */
+    private function planQuotas(array $chunks, int $requested): array
+    {
+        $perChunk = max(1, (int) config('services.ai_agent.questions_per_chunk', 3));
+        $charsPerQuestion = max(1, (int) config('services.ai_agent.chars_per_question', 600));
+
+        $caps = [];
+
+        foreach ($chunks as $index => $text) {
+            $caps[$index] = max(1, min($perChunk, intdiv(mb_strlen($text), $charsPerQuestion)));
+        }
+
+        $quota = array_fill(0, count($chunks), 0);
+        $left = max(1, $requested);
+
+        while ($left > 0) {
+            $progress = false;
+
+            foreach ($chunks as $index => $_) {
+                if ($left <= 0) {
+                    break;
+                }
+
+                if ($quota[$index] < $caps[$index]) {
+                    $quota[$index]++;
+                    $left--;
+                    $progress = true;
+                }
+            }
+
+            if (! $progress) {
+                break;
+            }
+        }
+
+        return $quota;
+    }
+
+    /**
+     * @return array{text:string, points:list<array{position:int,text:string,quote:?string,weight:float}>,
+     *               maxScore:float, model:?string, promptCode:string}|null
+     */
+    private function blueprintFromBatch(array $question, string $chunk, ?string $model): ?array
+    {
+        $text = trim((string) ($question['question'] ?? ''));
+        $rawPoints = $question['points'] ?? null;
+
+        if ($text === '' || ! is_array($rawPoints)) {
+            return null;
+        }
+
+        $points = [];
+
+        foreach (array_values($rawPoints) as $index => $point) {
+            if (! is_array($point)) {
+                continue;
+            }
+
+            $pointText = trim((string) ($point['text'] ?? ''));
+            $quote = trim((string) ($point['quote'] ?? ''));
+
+            if ($pointText === '' || $quote === '') {
+                continue;
+            }
+
+            if (! $this->quotePresent($chunk, $quote)) {
+                continue;
+            }
+
+            $points[] = [
+                'position' => count($points) + 1,
+                'text' => $pointText,
+                'quote' => $quote,
+                'weight' => 1.0,
+            ];
+        }
+
+        if (count($points) < self::MIN_POINTS) {
+            return null;
+        }
+
+        return [
+            'text' => $text,
+            'points' => $points,
+            'maxScore' => 1.0,
+            'model' => $model,
+            'promptCode' => self::PROMPT_CODE,
+        ];
+    }
+
+    private function quotePresent(string $source, string $quote): bool
+    {
+        $normalize = static function (string $value): string {
+            $value = mb_strtolower(str_replace('ё', 'е', $value));
+            $value = preg_replace('/[«»""“”]/u', '"', $value) ?? $value;
+            $value = preg_replace('/\s+/u', ' ', $value) ?? $value;
+
+            return trim($value, " \t\n\r\0\x0B.,;:!?\"'");
+        };
+
+        $normalizedQuote = $normalize($quote);
+
+        return mb_strlen($normalizedQuote) >= 12
+            && str_contains($normalize($source), $normalizedQuote);
+    }
+
+    private function saveBlueprint(Subject $subject, array $blueprint, ?int $actorId): Question
+    {
+        $question = Question::create([
+            'subject_id' => $subject->id,
+            'text' => $blueprint['text'],
+            'type' => 'open',
+            'max_score' => $blueprint['maxScore'],
+            'explanation' => null,
+            'is_generated' => true,
+            'generation_model_code' => $blueprint['model'],
+            'prompt_code' => $blueprint['promptCode'],
+            'status' => 'active',
+            'version' => 1,
+            'created_by' => $actorId,
+        ]);
+
+        foreach ($blueprint['points'] as $point) {
+            $question->points()->create([
+                'position' => $point['position'],
+                'text' => $point['text'],
+                'quote' => $point['quote'],
+                'weight' => $point['weight'],
+            ]);
+        }
+
+        return $question->load('points');
     }
 
     /**

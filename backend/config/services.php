@@ -39,6 +39,9 @@ return [
         'base_url' => env('AI_AGENT_URL', 'http://ai-agent:8100'),
         'token' => env('AI_AGENT_TOKEN'),
         'timeout' => (int) env('AI_AGENT_TIMEOUT', 1800),
+        // Планирование генерации: те же значения, что в ai-agent/config.py.
+        'questions_per_chunk' => (int) env('AI_QUESTIONS_PER_CHUNK', 3),
+        'chars_per_question' => (int) env('AI_CHARS_PER_QUESTION', 600),
     ],
 
 ];

@@ -3,30 +3,8 @@ name: aiplat
 x-restart: &restart
   restart: unless-stopped
 
-services:
-  db:
-    <<: *restart
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-assessment}
-      POSTGRES_USER: ${POSTGRES_USER:-assessment}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env (openssl rand -hex 24)}
-    ports:
-      - "127.0.0.1:${DB_PORT:-5433}:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-assessment} -d ${POSTGRES_DB:-assessment}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  backend:
-    <<: *restart
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    environment:
+# Общее окружение backend и воркера очереди.
+x-backend-env: &backend-env
       APP_ENV: ${APP_ENV:-production}
       APP_DEBUG: ${APP_DEBUG:-false}
       APP_KEY: ${APP_KEY:-}
@@ -54,6 +32,33 @@ services:
       MOBILE_PREPARE_MATERIALS: ${MOBILE_PREPARE_MATERIALS:-true}
       MOBILE_FIRST_ADMIN_EMAIL: ${MOBILE_FIRST_ADMIN_EMAIL:-admin@ulstu.ru}
       MOBILE_FIRST_ADMIN_PASSWORD: ${MOBILE_FIRST_ADMIN_PASSWORD:-}
+      QUEUE_CONNECTION: database
+
+services:
+  db:
+    <<: *restart
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-assessment}
+      POSTGRES_USER: ${POSTGRES_USER:-assessment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env (openssl rand -hex 24)}
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-assessment} -d ${POSTGRES_DB:-assessment}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    <<: *restart
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      <<: *backend-env
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     volumes:
@@ -68,6 +73,23 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+
+  # Воркер очереди: фоновая генерация вопросов продолжается, даже если
+  # администратор закрыл экран или свернул приложение.
+  worker:
+    <<: *restart
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["php", "artisan", "queue:work", "--queue=ai,default", "--tries=1", "--timeout=1800", "--sleep=1"]
+    environment:
+      <<: *backend-env
+    volumes:
+      - backend_storage:/var/www/html/storage/app
+      - backend_logs:/var/www/html/storage/logs
+    depends_on:
+      db:
+        condition: service_healthy
 
   frontend:
     <<: *restart

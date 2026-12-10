@@ -523,28 +523,34 @@ class ExamFlowTest extends TestCase
 
         // Генерация вопросов по материалу доступна преподавателю.
         $this->mock(AiAgentClient::class, function ($mock): void {
-            $mock->shouldReceive('generateQuestion')->once()->andReturn([
+            $mock->shouldReceive('generateBatch')->once()->andReturn([
                 'data' => [
-                    'status' => 'generated',
                     'model' => 'mock',
-                    'question' => [
-                        'question' => 'Сгенерированный вопрос?',
-                        'points' => [
-                            ['text' => 'Первый ключевой пункт', 'quote' => 'цитата один'],
-                            ['text' => 'Второй ключевой пункт', 'quote' => 'цитата два'],
-                        ],
-                    ],
+                    'results' => [[
+                        'questions' => [[
+                            'question' => 'Сгенерированный вопрос?',
+                            'points' => [
+                                ['text' => 'Первый пункт ответа', 'quote' => 'Фрагмент материала'],
+                                ['text' => 'Второй пункт ответа', 'quote' => 'для вопросов'],
+                            ],
+                        ]],
+                        'skipped' => false,
+                        'error' => null,
+                    ]],
                 ],
             ]);
         });
 
+        // Генерация теперь фоновая: сервер сразу отвечает 202 и jobId.
         $this->actingAs($teacher)
             ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/questions/generate", [
                 'count' => 1,
             ])
-            ->assertCreated()
-            ->assertJsonPath('data.0.text', 'Сгенерированный вопрос?')
-            ->assertJsonCount(2, 'data.0.points');
+            ->assertStatus(202)
+            ->assertJsonPath('data.requested', 1)
+            ->assertJsonStructure([
+                'data' => ['jobId', 'status', 'requested', 'created', 'error'],
+            ]);
 
         $this->assertDatabaseHas('questions', [
             'subject_id' => $subject->id,

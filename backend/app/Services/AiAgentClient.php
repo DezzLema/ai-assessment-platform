@@ -56,6 +56,30 @@ class AiAgentClient
         return $this->responseData($response->json());
     }
 
+    /**
+     * Сгенерировать вопросы для нескольких фрагментов за один вызов:
+     * ai-agent выполняет их параллельно (config.WORKERS).
+     *
+     * @param  list<array{chunk:string, count:int, existing?:list<string>}>  $items
+     * @return array<string, mixed>
+     */
+    public function generateBatch(array $items): array
+    {
+        $this->allowLongRun();
+
+        $payload = $this->withAgentOptions(
+            ['items' => $items],
+            'generation',
+            'question_generation'
+        );
+
+        $response = $this->authenticatedRequest()
+            ->post($this->baseUrl().'/questions/batch_generate', $payload)
+            ->throw();
+
+        return $this->responseData($response->json());
+    }
+
     public function gradeAnswer(array $payload): array
     {
         $this->allowLongRun();

@@ -1,8 +1,11 @@
-"""Настройки ai-agent: облачная модель через OpenAI-совместимый API.
+"""Настройки ai-agent.
+
+Значения взяты из ветки `feature/ai-agent` (её config.py считаем актуальным
+источником настроек): модель, параметры вызовов, размеры фрагментов, число
+воркеров и язык. Отличаются только пути к БД — в основном проекте данные
+живут в PostgreSQL за backend, а не в локальном SQLite.
 
 Секретов в коде нет: ключ приходит только из окружения (`LLM_API_KEY`).
-По умолчанию используется шлюз BotHub (`https://openai.bothub.chat/v1`) и
-модель `qwen3.7-plus`, которые проект использовал в ветке `feature/ai-agent`.
 """
 
 import os
@@ -27,14 +30,12 @@ API_URL = os.getenv("LLM_API_URL", "https://openai.bothub.chat/v1")
 MODEL = os.getenv("LLM_MODEL", "qwen3.7-plus")
 API_KEY = os.getenv("LLM_API_KEY", "")
 # "schema" — JSON по схеме (response_format=json_schema), "object" — только
-# json_object (схема добавляется в системное сообщение). При отказе сервера
-# от схемы клиент сам переходит на "object" и запоминает это.
+# json_object. При отказе сервера от схемы клиент сам переходит на "object".
 API_JSON_MODE = os.getenv("LLM_JSON_MODE", "schema")
 TIMEOUT = _int("LLM_TIMEOUT", 600)
 REQUEST_ATTEMPTS = _int("LLM_REQUEST_ATTEMPTS", 4)
 
-# Параметры вызовов. max_tokens считается вместе с рассуждениями модели,
-# поэтому для генерации запас больше, чем для проверки.
+# Параметры вызовов. max_tokens считается вместе с рассуждениями модели.
 GENERATION = {
     "max_tokens": _int("LLM_MAX_TOKENS_GENERATION", 8000),
     "temperature": _float("LLM_TEMPERATURE_GENERATION", 0.6),
@@ -48,22 +49,28 @@ GRADING = {
 }
 
 # --- Обработка материалов ---------------------------------------------------
+# Пути относятся к автономному прототипу и в сервисе не используются:
+# материалы и вопросы хранит backend (PostgreSQL).
 DB_PATH = "exam.db"
 PREVIEW_PATH = "preview.txt"
 MATERIAL_PATH = "book.pdf"
 MATERIAL_ID = None
 
-N_QUESTIONS = 3
-BANK_QUESTIONS = 100
-QUESTIONS_PER_CHUNK = 3
-CHARS_PER_QUESTION = 600
+N_QUESTIONS = _int("AI_N_QUESTIONS", 3)
+BANK_QUESTIONS = _int("AI_BANK_QUESTIONS", 12)
+QUESTIONS_PER_CHUNK = _int("AI_QUESTIONS_PER_CHUNK", 3)
+CHARS_PER_QUESTION = _int("AI_CHARS_PER_QUESTION", 600)
 
-LANGUAGE = os.getenv("AI_LANGUAGE", "Russian")
+# "the same language as the material" — как в ветке feature/ai-agent.
+LANGUAGE = os.getenv("AI_LANGUAGE", "the same language as the material")
 
-CHUNK_MAX_CHARS = _int("AI_CHUNK_MAX_CHARS", 700)
+CHUNK_MAX_CHARS = _int("AI_CHUNK_MAX_CHARS", 1800)
 MIN_CHUNK_CHARS = _int("AI_MIN_CHUNK_CHARS", 250)
-MAX_ATTEMPTS = _int("AI_GENERATION_ATTEMPTS", 4)
+MAX_ATTEMPTS = _int("AI_GENERATION_ATTEMPTS", 3)
 MIN_POINTS = _int("AI_MIN_POINTS", 2)
+
+# Сколько вопросов строится одновременно (как WORKERS в ветке).
+WORKERS = _int("AI_WORKERS", 4)
 
 
 def resolve_model(model: str | None = None) -> str:

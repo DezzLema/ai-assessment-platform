@@ -141,37 +141,11 @@ def is_statement(text):
     return not (TOPIC_START.match(stripped) and not VERB_HINT.search(stripped))
 
 
-def _focus_window(text, limit):
-    """Смысловое окно для одного вопроса: целые предложения, не больше limit."""
-    text = text.strip()
-
-    if len(text) <= limit or limit <= 0:
-        return text
-
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    window = ""
-
-    for sentence in sentences:
-        candidate = (window + " " + sentence).strip()
-
-        if window and len(candidate) > limit:
-            break
-
-        window = candidate
-
-    return window or text[:limit]
-
-
 def generate_question(chunk, existing=(), model=None, prompt=None):
-    # Облачная модель надёжнее задаёт один вопрос по одному абзацу, поэтому
-    # длинный фрагмент сужаем до смыслового окна (цитаты проверяем по всему
-    # фрагменту, чтобы не отбрасывать корректные формулировки).
-    source = _focus_window(chunk, config.CHARS_PER_QUESTION)
-
     for _ in range(config.MAX_ATTEMPTS):
         try:
             raw = chat(
-                generation_messages(source, existing, prompt),
+                generation_messages(chunk, existing, prompt),
                 QUESTION_SCHEMA,
                 config.GENERATION,
                 model,
@@ -215,6 +189,65 @@ def generate_question(chunk, existing=(), model=None, prompt=None):
         }
 
     return None
+
+
+def generate_questions_for_chunk(chunk, existing=(), limit=1, model=None, prompt=None):
+    """Несколько вопросов по одному фрагменту: каждый следующий знает о предыдущих.
+
+    Возвращает (вопросы, True если во фрагменте нечего спрашивать).
+    """
+    existing = list(existing)
+    made = []
+
+    for _ in range(max(0, int(limit))):
+        question = generate_question(chunk, existing, model, prompt)
+
+        if question is False:  # модель решила, что в фрагменте нет учебного содержания
+            return made, True
+
+        if question is None:
+            continue
+
+        made.append(question)
+        existing.append(question["question"])
+
+    return made, False
+
+
+def generate_batch(items, model=None, prompt=None):
+    """Сгенерировать вопросы для набора фрагментов параллельно (config.WORKERS).
+
+    items: [{"chunk": str, "existing": [...], "count": int}, ...]
+    Возвращает список результатов в том же порядке.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    def work(item):
+        made, skipped = generate_questions_for_chunk(
+            item["chunk"],
+            item.get("existing", []),
+            item.get("count", 1),
+            model,
+            prompt,
+        )
+        return {"questions": made, "skipped": skipped, "error": None}
+
+    if not items:
+        return []
+
+    workers = max(1, min(int(config.WORKERS), len(items)))
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(work, item) for item in items]
+        results = []
+
+        for future in futures:
+            try:
+                results.append(future.result())
+            except Exception as exc:  # noqa: BLE001 — ошибку одного фрагмента не роняем весь батч
+                results.append({"questions": [], "skipped": False, "error": str(exc)})
+
+    return results
 
 
 def grade_answer(question, answer, model=None, prompt=None):

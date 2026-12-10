@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
+use App\Jobs\GenerateQuestionsJob;
+use App\Models\GenerationJob;
 use App\Models\Question;
 use App\Models\Subject;
 use App\Services\QuestionGenerationService;
@@ -328,10 +330,15 @@ class MobileSubjectController extends Controller
      * Генерация вопросов по нарезанному материалу предмета (docs/exam-flow.md §5.3).
      * Созданные вопросы сохраняются в банк и сразу доступны веб-админке.
      */
+    /**
+     * Запустить фоновую генерацию вопросов.
+     *
+     * Возвращает 202 и идентификатор задачи: клиент опрашивает
+     * GET /admin/questions/generate/{jobId} и показывает прогресс.
+     */
     public function generateQuestions(
         Request $request,
         string $externalId,
-        QuestionGenerationService $generator,
         AuditLogger $audit
     ): JsonResponse {
         $this->ensureManager($request);
@@ -341,38 +348,63 @@ class MobileSubjectController extends Controller
             ->firstOrFail();
 
         $validated = $request->validate([
-            // Одна пачка на запрос: облачная модель отвечает десятки секунд.
-            'count' => ['nullable', 'integer', 'min:1', 'max:20'],
+            'count' => ['nullable', 'integer', 'min:1', 'max:50'],
         ]);
 
         $count = (int) ($validated['count'] ?? 5);
 
-        if (function_exists('set_time_limit')) {
-            @set_time_limit(0);
-        }
+        $job = GenerationJob::create([
+            'subject_id' => $subject->id,
+            'user_id' => $request->user()?->id,
+            'requested' => $count,
+            'created_count' => 0,
+            'status' => GenerationJob::STATUS_QUEUED,
+        ]);
 
-        $questions = $generator->generateAndSave($subject, $count, $request->user());
+        GenerateQuestionsJob::dispatch($job->external_id)->onQueue('ai');
 
-        foreach ($questions as $question) {
-            $audit->log(
-                $request->user(),
-                'mobile.question.generated',
-                'question',
-                $question->external_id,
-                null,
-                [
-                    'subject' => $subject->external_id,
-                    'text' => mb_substr($question->text, 0, 120),
-                ],
-                $request
-            );
-        }
+        $audit->log(
+            $request->user(),
+            'mobile.question.generation_started',
+            'subject',
+            $subject->external_id,
+            null,
+            ['requested' => $count, 'job' => $job->external_id],
+            $request
+        );
 
         return response()->json([
-            'data' => $questions
-                ->map(fn (Question $question): array => MobilePresenter::question($question))
-                ->all(),
-        ], 201);
+            'data' => $this->presentGenerationJob($job),
+        ], 202);
+    }
+
+    /**
+     * Статус фоновой генерации: queued / running / done / failed
+     * и сколько вопросов уже создано.
+     */
+    public function generationStatus(Request $request, string $jobExternalId): JsonResponse
+    {
+        $this->ensureManager($request);
+
+        $job = GenerationJob::where('external_id', $jobExternalId)->firstOrFail();
+
+        return response()->json([
+            'data' => $this->presentGenerationJob($job),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function presentGenerationJob(GenerationJob $job): array
+    {
+        return [
+            'jobId' => $job->external_id,
+            'status' => $job->status,
+            'requested' => $job->requested,
+            'created' => $job->created_count,
+            'error' => $job->error,
+        ];
     }
 
     private function upsertQuestion(Subject $subject, array $payload): Question

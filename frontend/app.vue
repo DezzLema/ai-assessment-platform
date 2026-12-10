@@ -146,8 +146,36 @@ const adminMaterials = ref([])
 const questionsSubjectId = ref('')
 const materialsSubjectId = ref('')
 const aiGenerateCount = ref(3)
-const aiGenerating = ref(false)
 const aiGenerateNote = ref('')
+const generation = ref(null)
+const generationCollapsed = ref(false)
+let generationTimer = null
+
+const generationActive = computed(() => {
+  const status = generation.value?.status
+  return status === 'queued' || status === 'running'
+})
+
+const generationPercent = computed(() => {
+  const job = generation.value
+  if (!job || !job.requested) return 0
+  return Math.min(100, Math.round((Number(job.created || 0) / Number(job.requested)) * 100))
+})
+
+const generationLabel = computed(() => {
+  const job = generation.value
+  if (!job) return ''
+
+  const created = Number(job.created || 0)
+  const requested = Number(job.requested || 0)
+
+  if (job.status === 'queued') return 'Задача в очереди…'
+  if (job.status === 'running') return `Создано ${created} из ${requested}`
+  if (job.status === 'done') return `Готово: добавлено ${created}`
+  if (job.status === 'failed') return job.error || 'Не удалось сгенерировать вопросы'
+
+  return ''
+})
 const editingSubjectId = ref(null)
 const editingUserId = ref(null)
 const userAccessDenied = ref(false)
@@ -475,6 +503,7 @@ async function loadQuestions(subjectId, { silent = false } = {}) {
   try {
     const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/questions`)
     adminQuestions.value = result.data
+    await resumeGeneration(subjectId)
     return true
   } catch (error) {
     if (!silent) errorMessage.value = getErrorMessage(error)
@@ -482,33 +511,121 @@ async function loadQuestions(subjectId, { silent = false } = {}) {
   }
 }
 
-async function generateQuestionsWithAi() {
-  if (!questionsSubjectId.value || aiGenerating.value) return
+function generationStorageKey(subjectId) {
+  return `aiplat.generation.${subjectId}`
+}
 
-  aiGenerating.value = true
+function rememberGeneration(subjectId, jobId) {
+  try {
+    window.localStorage.setItem(generationStorageKey(subjectId), jobId)
+  } catch {
+    // localStorage может быть недоступен — не критично
+  }
+}
+
+function forgetGeneration(subjectId) {
+  try {
+    window.localStorage.removeItem(generationStorageKey(subjectId))
+  } catch {
+    // ignore
+  }
+}
+
+function storedGeneration(subjectId) {
+  try {
+    return window.localStorage.getItem(generationStorageKey(subjectId))
+  } catch {
+    return null
+  }
+}
+
+function stopGenerationPolling() {
+  if (generationTimer) {
+    clearInterval(generationTimer)
+    generationTimer = null
+  }
+}
+
+function startGenerationPolling() {
+  stopGenerationPolling()
+  generationTimer = setInterval(pollGeneration, 2000)
+  pollGeneration()
+}
+
+async function pollGeneration() {
+  const job = generation.value
+
+  if (!job?.jobId) {
+    stopGenerationPolling()
+    return
+  }
+
+  try {
+    const result = await apiRequest(`/api/mobile/admin/questions/generate/${job.jobId}`)
+    generation.value = { ...result.data, subjectId: job.subjectId }
+
+    if (generationActive.value) {
+      return
+    }
+
+    stopGenerationPolling()
+    forgetGeneration(job.subjectId)
+
+    if (result.data.status === 'done') {
+      aiGenerateNote.value = `Готово: добавлено вопросов — ${result.data.created}.`
+
+      if (questionsSubjectId.value === job.subjectId) {
+        await loadQuestions(job.subjectId, { silent: true })
+      }
+
+      await loadAdminSubjects({ silent: true })
+    } else {
+      aiGenerateNote.value = result.data.error
+        || 'Не удалось сгенерировать вопросы. Попробуйте ещё раз или добавьте вопрос вручную.'
+    }
+  } catch {
+    // Разовая сетевая ошибка: продолжаем опрос, задача всё равно идёт на сервере.
+  }
+}
+
+async function startQuestionGeneration() {
+  if (!questionsSubjectId.value || generationActive.value) return
+
+  const subjectId = questionsSubjectId.value
+  const count = Math.min(50, Math.max(1, Number(aiGenerateCount.value) || 3))
+
   aiGenerateNote.value = ''
-
-  const count = Math.min(20, Math.max(1, Number(aiGenerateCount.value) || 3))
+  generationCollapsed.value = false
 
   try {
     const result = await apiRequest(
-      `/api/mobile/admin/subjects/${questionsSubjectId.value}/questions/generate`,
+      `/api/mobile/admin/subjects/${subjectId}/questions/generate`,
       { method: 'POST', body: { count } },
     )
 
-    const created = Array.isArray(result?.data) ? result.data.length : 0
-
-    aiGenerateNote.value = created > 0
-      ? `Готово: модель добавила вопросов — ${created}.`
-      : 'Модель не вернула ни одного вопроса. Попробуйте ещё раз или добавьте вопрос вручную.'
-
-    await loadQuestions(questionsSubjectId.value, { silent: true })
-    await loadAdminSubjects({ silent: true })
+    generation.value = { ...result.data, subjectId }
+    rememberGeneration(subjectId, result.data.jobId)
+    startGenerationPolling()
   } catch (error) {
     aiGenerateNote.value = getErrorMessage(error)
-  } finally {
-    aiGenerating.value = false
   }
+}
+
+async function resumeGeneration(subjectId) {
+  const stored = storedGeneration(subjectId)
+
+  if (!stored || generationActive.value) return
+  if (generation.value?.jobId === stored) return
+
+  generation.value = {
+    jobId: stored,
+    status: 'queued',
+    requested: aiGenerateCount.value,
+    created: 0,
+    subjectId,
+  }
+
+  startGenerationPolling()
 }
 
 async function loadMaterials(subjectId, { silent = false } = {}) {
@@ -3342,15 +3459,26 @@ onBeforeUnmount(() => {
             <div class="ai-generate">
               <label>
                 Сколько вопросов сгенерировать
-                <input v-model.number="aiGenerateCount" type="number" min="1" max="20">
+                <input v-model.number="aiGenerateCount" type="number" min="1" max="50">
               </label>
-              <button type="button" :disabled="aiGenerating || busy" @click="generateQuestionsWithAi">
-                {{ aiGenerating ? 'Модель готовит вопросы…' : 'Сгенерировать вопросы ИИ' }}
+              <button type="button" :disabled="generationActive || busy" @click="startQuestionGeneration">
+                {{ generationActive ? 'Генерация идёт…' : 'Сгенерировать вопросы ИИ' }}
               </button>
-              <p v-if="aiGenerating" class="muted ai-generate__note">
-                Облачная модель формулирует вопросы по загруженному материалу предмета.
-                Обычно это занимает 30–90 секунд на вопрос.
-              </p>
+
+              <template v-if="generationActive">
+                <div v-if="!generationCollapsed" class="generation-progress">
+                  <div class="generation-progress__bar" :style="{ width: generationPercent + '%' }" />
+                </div>
+                <p v-if="!generationCollapsed" class="muted ai-generate__note">
+                  {{ generationLabel }}. Генерация идёт на сервере: экран можно свернуть или уйти со
+                  страницы — вопросы появятся в банке, когда модель закончит.
+                </p>
+                <span v-else class="generation-chip">{{ generationLabel }}</span>
+                <button type="button" class="ghost" @click="generationCollapsed = !generationCollapsed">
+                  {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
+                </button>
+              </template>
+
               <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
             </div>
 
@@ -4416,6 +4544,36 @@ button:disabled {
 .ai-generate__note {
   flex: 1 1 100%;
   margin: 0;
+}
+
+.generation-progress {
+  flex: 1 1 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.generation-progress__bar {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), var(--accent));
+  transition: width 0.4s ease;
+}
+
+.generation-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.ai-generate .ghost {
+  background: transparent;
+  border: 1px solid var(--border);
 }
 
 .subject-form {
