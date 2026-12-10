@@ -28,6 +28,13 @@ interface AiDao {
     @Query("SELECT * FROM ai_models WHERE isActive = 1 ORDER BY displayName")
     suspend fun activeModels(): List<AiModelEntity>
 
+    /**
+     * Выключает модель, которой больше нет в ответе сервера.
+     * Нужно, чтобы установки с прежней локальной моделью не показывали её в списке.
+     */
+    @Query("UPDATE ai_models SET isActive = 0, updatedAt = :at WHERE code = :code")
+    suspend fun deactivateModel(code: String, at: Long)
+
     @Query("SELECT COUNT(*) FROM ai_models")
     suspend fun countModels(): Int
 
@@ -52,7 +59,7 @@ interface AiDao {
         """
         SELECT m.code FROM ai_model_settings s
         JOIN ai_models m ON m.id = s.modelId
-        WHERE s.purpose = :purpose AND s.isActive = 1
+        WHERE s.purpose = :purpose AND s.isActive = 1 AND m.isActive = 1
         LIMIT 1
         """
     )
@@ -62,7 +69,7 @@ interface AiDao {
         """
         SELECT m.code FROM ai_model_settings s
         JOIN ai_models m ON m.id = s.modelId
-        WHERE s.purpose = :purpose AND s.isActive = 1
+        WHERE s.purpose = :purpose AND s.isActive = 1 AND m.isActive = 1
         LIMIT 1
         """
     )

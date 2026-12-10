@@ -11,41 +11,41 @@ import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.ai.AiModelInfo
 import ru.ritg.assessmentvt.data.ai.AiModelRegistry
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
-import ru.ritg.assessmentvt.data.ai.ollama.OllamaClient
-import ru.ritg.assessmentvt.data.ai.ollama.OllamaSettings
+import ru.ritg.assessmentvt.data.local.AiDao
 import ru.ritg.assessmentvt.data.local.AiPurpose
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.RemoteResult
 import javax.inject.Inject
 
 data class AiSettingsUiState(
-    val generationModelId: String = "",
-    val evaluationModelId: String = "",
+    val generationModelId: String? = null,
+    val evaluationModelId: String? = null,
     val generationModels: List<AiModelInfo> = emptyList(),
     val evaluationModels: List<AiModelInfo> = emptyList(),
-    val ollamaBaseUrl: String = OllamaSettings.DEFAULT_BASE_URL,
-    val ollamaModel: String = OllamaSettings.DEFAULT_MODEL,
-    val checking: Boolean = false,
-    val connectionStatus: String? = null,
-    val connectionOk: Boolean = false
+    val isLoading: Boolean = true,
+    val isSaving: Boolean = false,
+    /** Выбирать можно только модели, которые прислал сервер. */
+    val canEdit: Boolean = false,
+    val error: String? = null,
+    val status: String? = null
 )
 
+/**
+ * Настройки ИИ.
+ *
+ * Список моделей и выбранная модель приходят с сервера (bootstrap/`GET /api/mobile/ai`),
+ * смена модели уходит на сервер (`PATCH /api/mobile/ai/settings`). Приложение не хранит
+ * ни адреса модели, ни ключа API: модель работает в облаке, ключ живёт на сервере.
+ */
 @HiltViewModel
 class AiSettingsViewModel @Inject constructor(
     private val repository: AiSettingsRepository,
-    private val ollamaClient: OllamaClient,
     private val mobileSync: MobileSyncRepository,
-    registry: AiModelRegistry
+    private val aiDao: AiDao,
+    private val registry: AiModelRegistry
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(
-        AiSettingsUiState(
-            generationModelId = registry.defaultGenerationModelId,
-            evaluationModelId = registry.defaultEvaluationModelId,
-            generationModels = registry.generationModels,
-            evaluationModels = registry.evaluationModels
-        )
-    )
+    private val _state = MutableStateFlow(AiSettingsUiState())
     val state: StateFlow<AiSettingsUiState> = _state.asStateFlow()
 
     init {
@@ -59,90 +59,108 @@ class AiSettingsViewModel @Inject constructor(
                 _state.update { it.copy(evaluationModelId = modelId) }
             }
         }
+        load()
+    }
+
+    /** Обновляет список моделей с сервера; без сети показывает локальное зеркало. */
+    fun load() {
         viewModelScope.launch {
-            repository.ollamaSettings.collect { settings ->
+            _state.update { it.copy(isLoading = true, error = null) }
+
+            if (mobileSync.hasSession()) {
+                when (val remote = mobileSync.pullAi()) {
+                    is RemoteResult.Failure -> _state.update { it.copy(error = remote.message) }
+                    else -> Unit
+                }
+            }
+
+            refreshFromDatabase()
+            _state.update { it.copy(isLoading = false) }
+        }
+    }
+
+    private suspend fun refreshFromDatabase() {
+        val models = aiDao.activeModels().map { model ->
+            AiModelInfo(
+                id = model.code,
+                title = model.displayName.ifBlank { model.code },
+                description = describe(model.provider, model.modelKey)
+            )
+        }
+        val fromServer = models.isNotEmpty()
+        val generationId = aiDao.activeModelCode(AiPurpose.GENERATION)
+        val evaluationId = aiDao.activeModelCode(AiPurpose.EVALUATION)
+
+        _state.update { current ->
+            current.copy(
+                // Без ответа сервера показываем только подписи из реестра:
+                // выбирать модели, которых нет на сервере, нельзя.
+                generationModels = if (fromServer) models else registry.generationModels,
+                evaluationModels = if (fromServer) models else registry.evaluationModels,
+                canEdit = fromServer,
+                generationModelId = generationId ?: current.generationModelId
+                    ?: models.firstOrNull()?.id ?: registry.defaultGenerationModelId,
+                evaluationModelId = evaluationId ?: current.evaluationModelId
+                    ?: models.firstOrNull()?.id ?: registry.defaultEvaluationModelId
+            )
+        }
+    }
+
+    private fun describe(provider: String, modelKey: String): String = listOf(provider, modelKey)
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+        .ifBlank { "Модель на сервере" }
+
+    fun setGenerationModel(modelCode: String) {
+        viewModelScope.launch {
+            if (!saveOnServer(AiPurpose.GENERATION, modelCode)) return@launch
+            repository.setGenerationModel(modelCode)
+            _state.update {
+                it.copy(
+                    generationModelId = modelCode,
+                    status = "Модель генерации сохранена на сервере"
+                )
+            }
+        }
+    }
+
+    fun setEvaluationModel(modelCode: String) {
+        viewModelScope.launch {
+            if (!saveOnServer(AiPurpose.EVALUATION, modelCode)) return@launch
+            repository.setEvaluationModel(modelCode)
+            _state.update {
+                it.copy(
+                    evaluationModelId = modelCode,
+                    status = "Модель проверки сохранена на сервере"
+                )
+            }
+        }
+    }
+
+    /** Смена модели авторитетна только на сервере: локально пишем лишь после успеха. */
+    private suspend fun saveOnServer(purpose: AiPurpose, modelCode: String): Boolean {
+        _state.update { it.copy(isSaving = true, error = null, status = null) }
+        val result = mobileSync.setAiModel(purpose, modelCode)
+        return when (result) {
+            is RemoteResult.Failure -> {
+                _state.update { it.copy(isSaving = false, error = result.message) }
+                false
+            }
+
+            is RemoteResult.Skipped -> {
                 _state.update {
                     it.copy(
-                        ollamaBaseUrl = settings.baseUrl,
-                        ollamaModel = settings.model
+                        isSaving = false,
+                        error = "Нет связи с сервером. Войдите и повторите."
                     )
                 }
+                false
+            }
+
+            is RemoteResult.Success -> {
+                _state.update { it.copy(isSaving = false) }
+                true
             }
         }
     }
-
-    fun setGenerationModel(modelId: String) {
-        viewModelScope.launch {
-            when (val remote = mobileSync.setAiModel(AiPurpose.GENERATION, modelId)) {
-                is RemoteResult.Failure -> {
-                    _state.update { it.copy(connectionStatus = remote.message) }
-                    return@launch
-                }
-
-                else -> Unit
-            }
-            repository.setGenerationModel(modelId)
-        }
-    }
-
-    fun setEvaluationModel(modelId: String) {
-        viewModelScope.launch {
-            when (val remote = mobileSync.setAiModel(AiPurpose.EVALUATION, modelId)) {
-                is RemoteResult.Failure -> {
-                    _state.update { it.copy(connectionStatus = remote.message) }
-                    return@launch
-                }
-
-                else -> Unit
-            }
-            repository.setEvaluationModel(modelId)
-        }
-    }
-
-    fun setOllamaBaseUrl(url: String) {
-        _state.update { it.copy(ollamaBaseUrl = url, connectionStatus = null) }
-        viewModelScope.launch { repository.setOllamaBaseUrl(url) }
-    }
-
-    fun setOllamaModel(model: String) {
-        _state.update { it.copy(ollamaModel = model, connectionStatus = null) }
-        viewModelScope.launch { repository.setOllamaModel(model) }
-    }
-
-    fun checkConnection() {
-        val baseUrl = _state.value.ollamaBaseUrl
-        val model = _state.value.ollamaModel
-
-        viewModelScope.launch {
-            _state.update { it.copy(checking = true, connectionStatus = null) }
-            try {
-                val models = ollamaClient.listModels(baseUrl)
-                val status = when {
-                    models.isEmpty() -> "Сервер отвечает, но моделей не найдено"
-                    modelMissing(models, model) ->
-                        "Подключено, но модели «$model» нет. Доступно: " +
-                            models.take(3).joinToString(", ")
-                    else -> "Подключено, модель «$model» доступна"
-                }
-                _state.update {
-                    it.copy(
-                        checking = false,
-                        connectionStatus = status,
-                        connectionOk = models.isNotEmpty() && !modelMissing(models, model)
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        checking = false,
-                        connectionStatus = e.message ?: "Не удалось подключиться к Ollama",
-                        connectionOk = false
-                    )
-                }
-            }
-        }
-    }
-
-    private fun modelMissing(models: List<String>, model: String): Boolean =
-        models.none { name -> name == model || name == "$model:latest" || name.startsWith("$model:") }
 }

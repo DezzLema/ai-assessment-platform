@@ -15,8 +15,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import ru.ritg.assessmentvt.data.ai.AiModelRegistry
-import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
 import ru.ritg.assessmentvt.data.auth.EmailVerificationService
 import ru.ritg.assessmentvt.data.auth.LocalVerificationCodeSender
 import ru.ritg.assessmentvt.data.auth.PasswordHasher
@@ -40,11 +38,10 @@ import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.data.local.nowMillis
 import ru.ritg.assessmentvt.data.repository.AuditRepository
 import ru.ritg.assessmentvt.data.repository.AuthRepository
+import ru.ritg.assessmentvt.data.repository.ExamMessages
 import ru.ritg.assessmentvt.data.repository.ExamRepository
 import ru.ritg.assessmentvt.data.repository.FinishExamOutcome
 import ru.ritg.assessmentvt.data.repository.LoginOutcome
-import ru.ritg.assessmentvt.data.repository.MockAiEvaluator
-import ru.ritg.assessmentvt.data.repository.MockQuestionGenerator
 import ru.ritg.assessmentvt.data.repository.RegisterOutcome
 import ru.ritg.assessmentvt.data.repository.StartExamOutcome
 import ru.ritg.assessmentvt.data.repository.VerifyOutcome
@@ -83,31 +80,13 @@ class AppFlowTest {
             codeSender = LocalVerificationCodeSender()
         )
 
-        val registry = AiModelRegistry(
-            generationModels = listOf(
-                ru.ritg.assessmentvt.data.ai.AiModelInfo("mock-generator", "Заглушка", "")
-            ),
-            generators = mapOf("mock-generator" to MockQuestionGenerator()),
-            evaluationModels = listOf(
-                ru.ritg.assessmentvt.data.ai.AiModelInfo("mock-evaluator", "Заглушка", "")
-            ),
-            evaluators = mapOf("mock-evaluator" to MockAiEvaluator())
-        )
         exam = ExamRepository(
             subjectDao = db.subjectDao(),
             attemptDao = db.attemptDao(),
             evaluationDao = db.evaluationDao(),
             dialogDao = db.dialogDao(),
-            aiDao = db.aiDao(),
             userDao = db.userDao(),
-            gradeScaleDao = db.gradeScaleDao(),
-            aiSettingsRepository = AiSettingsRepository(
-                context = context,
-                aiDao = db.aiDao(),
-                defaultGenerationModelId = "mock-generator",
-                defaultEvaluationModelId = "mock-evaluator"
-            ),
-            aiModelRegistry = registry
+            gradeScaleDao = db.gradeScaleDao()
         )
     }
 
@@ -196,18 +175,23 @@ class AppFlowTest {
         assertTrue(finished is FinishExamOutcome.Success)
         val result = finished as FinishExamOutcome.Success
         assertEquals(AttemptStatus.GRADED, result.attempt.status)
-        assertEquals(50.0, result.attempt.percent!!, 0.001)
-        assertEquals(1.0, result.attempt.earnedPoints!!, 0.001)
+        // Без ответа сервера баллов нет: попытка ждёт серверной проверки.
+        assertNull(result.attempt.percent)
+        assertNull(result.attempt.earnedPoints)
+        assertNull(result.attempt.gradeCode)
         assertEquals(2.0, result.attempt.maxPoints!!, 0.001)
-        assertEquals("2", result.attempt.gradeCode)
+        assertTrue(result.attempt.needsReview)
         assertNotNull(result.attempt.gradeScaleId)
         assertEquals(2, result.results.size)
-        assertTrue(result.results[0].score > 0.0)
+        assertEquals(ExamMessages.PENDING_REVIEW, result.results[0].feedback)
+        assertEquals(ExamMessages.SKIPPED, result.results[1].feedback)
+        assertEquals(0.0, result.results[0].score, 0.001)
 
         val evaluations = db.evaluationDao().forAttempt(first.attempt.id)
         assertEquals(2, evaluations.size)
         assertTrue(evaluations.all { it.isFinal })
-        assertEquals(0, db.evaluationDao().countNeedsReview(first.attempt.id))
+        // Проверки ждёт только отвеченный вопрос; пропуск оценён системой в 0.
+        assertEquals(1, db.evaluationDao().countNeedsReview(first.attempt.id))
 
         val dialog = db.dialogDao().forAttempt(first.attempt.id)
         assertEquals(6, dialog.size)
@@ -220,7 +204,6 @@ class AppFlowTest {
         assertTrue(events.contains(ru.ritg.assessmentvt.data.local.AttemptEventType.STARTED))
         assertTrue(events.contains(ru.ritg.assessmentvt.data.local.AttemptEventType.SKIPPED))
         assertTrue(events.contains(ru.ritg.assessmentvt.data.local.AttemptEventType.SUBMITTED))
-        assertTrue(events.contains(ru.ritg.assessmentvt.data.local.AttemptEventType.GRADED))
 
         // Повторное завершение идемпотентно: лог и оценки не задваиваются.
         val again = exam.finish(first.attempt.id)
@@ -371,14 +354,14 @@ class AppFlowTest {
         }
 
         val model = AiModelEntity(
-            code = "mock-evaluator",
-            provider = "internal",
-            modelKey = "mock",
-            displayName = "Заглушка"
+            code = "server-evaluator",
+            provider = "openai-compatible",
+            modelKey = "cloud",
+            displayName = "Облачная модель"
         )
         db.aiDao().insertModel(model)
         // Повторный seed в одном тесте не должен ссылаться на несуществующий id.
-        val storedModel = db.aiDao().modelByCode("mock-evaluator") ?: model
+        val storedModel = db.aiDao().modelByCode("server-evaluator") ?: model
         db.aiDao().insertSetting(
             AiModelSettingEntity(purpose = AiPurpose.EVALUATION, modelId = storedModel.id, isActive = true)
         )

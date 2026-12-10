@@ -5,25 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import ru.ritg.assessmentvt.data.ai.AiModelRegistry
-import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
-import ru.ritg.assessmentvt.data.ai.MaterialSource
-import ru.ritg.assessmentvt.data.ai.QuestionGenerationRequest
-import ru.ritg.assessmentvt.data.ai.ollama.PromptCodes
-import ru.ritg.assessmentvt.data.local.AiDao
-import ru.ritg.assessmentvt.data.local.AiPurpose
-import ru.ritg.assessmentvt.data.local.AiRunEntity
-import ru.ritg.assessmentvt.data.local.AiRunStatus
 import ru.ritg.assessmentvt.data.local.AssessmentEntity
 import ru.ritg.assessmentvt.data.local.AssessmentStatus
 import ru.ritg.assessmentvt.data.local.AssessmentType
@@ -34,7 +20,6 @@ import ru.ritg.assessmentvt.data.local.MaterialDao
 import ru.ritg.assessmentvt.data.local.MaterialEntity
 import ru.ritg.assessmentvt.data.local.MaterialStorage
 import ru.ritg.assessmentvt.data.local.QuestionEntity
-import ru.ritg.assessmentvt.data.local.QuestionPointEntity
 import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.data.local.SubjectDao
@@ -42,7 +27,6 @@ import ru.ritg.assessmentvt.data.local.SubjectEntity
 import ru.ritg.assessmentvt.data.local.UserDao
 import ru.ritg.assessmentvt.data.local.UserRole
 import ru.ritg.assessmentvt.data.local.UserRow
-import ru.ritg.assessmentvt.data.local.newId
 import ru.ritg.assessmentvt.data.local.nowMillis
 import ru.ritg.assessmentvt.data.repository.AuditRepository
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
@@ -81,10 +65,7 @@ class AdminViewModel @Inject constructor(
     private val subjectDao: SubjectDao,
     private val materialDao: MaterialDao,
     private val gradeScaleDao: GradeScaleDao,
-    private val aiDao: AiDao,
     private val materialStorage: MaterialStorage,
-    private val aiSettingsRepository: AiSettingsRepository,
-    private val aiModelRegistry: AiModelRegistry,
     private val userAdminRepository: UserAdminRepository,
     private val auditRepository: AuditRepository,
     private val sessionManager: SessionManager,
@@ -133,14 +114,6 @@ class AdminViewModel @Inject constructor(
         }
         return user?.role
     }
-
-    val generationModelTitle: StateFlow<String> = aiSettingsRepository.generationModelId
-        .map { modelId -> aiModelRegistry.generationModelTitle(modelId) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = aiModelRegistry.generationModelTitle(aiModelRegistry.defaultGenerationModelId)
-        )
 
     fun clearMessage() {
         _message.value = null
@@ -492,127 +465,52 @@ class AdminViewModel @Inject constructor(
     }
 
     /**
-     * Генерирует вопросы по прикреплённым материалам и сохраняет их в банк
-     * вместе с ключевыми пунктами (question_points).
+     * Генерирует вопросы по материалам теста в облаке на сервере
+     * (`POST /api/mobile/admin/subjects/{id}/questions/generate`).
+     * Сервер сам читает прикреплённые материалы, пишет вопросы облачной моделью
+     * и сохраняет их в банк, поэтому приложение не извлекает текст PDF/DOCX локально.
      */
     fun generateQuestions(subjectId: String, count: Int) {
         viewModelScope.launch {
             _generationState.value = QuestionGenerationState.Loading
-            val startedAt = nowMillis()
-            var runId: String? = null
-            try {
-                val subject = subjectDao.subjectById(subjectId)
-                    ?: throw IllegalStateException("Тест не найден")
 
-                val materials = materialDao.getForSubject(subjectId)
-                if (materials.isEmpty()) {
-                    _generationState.value = QuestionGenerationState.Error(
-                        "Сначала прикрепите материалы к тесту"
-                    )
-                    return@launch
-                }
-
-                val modelCode = aiSettingsRepository.generationModelId.first()
-                val generator = aiModelRegistry.questionGenerator(modelCode)
-                val model = aiDao.modelByCode(modelCode)
-                val promptVersion = aiDao.activeVersionByCode(PromptCodes.QUESTION_GENERATION)
-                val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
-
-                runId = newId()
-                aiDao.insertRun(
-                    AiRunEntity(
-                        id = runId,
-                        purpose = AiPurpose.GENERATION,
-                        modelId = model?.id,
-                        promptVersionId = promptVersion?.id,
-                        subjectId = subjectId,
-                        requestPayload = buildJsonObject {
-                            put("count", count)
-                            put("subject", subject.title)
-                            put("materials", materials.size)
-                        }.toString(),
-                        status = AiRunStatus.PENDING,
-                        createdBy = actorId
-                    )
-                )
-
-                val generated = generator.generate(
-                    QuestionGenerationRequest(
-                        subjectTitle = subject.title,
-                        subjectDescription = subject.description.orEmpty(),
-                        materials = materials.map { material ->
-                            MaterialSource(
-                                fileName = material.originalName,
-                                mimeType = material.mimeType,
-                                filePath = materialStorage.fileFor(material).absolutePath
-                            )
-                        },
-                        count = count.coerceIn(1, MAX_GENERATED_QUESTIONS)
-                    )
-                )
-
-                generated.forEach { item ->
-                    val question = QuestionEntity(
-                        subjectId = subjectId,
-                        text = item.text,
-                        isGenerated = true,
-                        generationModelId = model?.id,
-                        promptVersionId = promptVersion?.id,
-                        createdBy = actorId
-                    )
-                    subjectDao.insertQuestion(question)
-                    val points = item.points.mapIndexed { index, point ->
-                        QuestionPointEntity(
-                            questionId = question.id,
-                            position = index + 1,
-                            text = point.text,
-                            quote = point.quote.ifBlank { null }
-                        )
-                    }
-                    if (points.isNotEmpty()) {
-                        subjectDao.insertQuestionPoints(points)
-                    }
-                    // Сгенерированные вопросы сразу попадают в общий банк веб-версии.
-                    mobileSync.saveQuestion(subjectId, question, points)
-                }
-
-                aiDao.markRun(
-                    id = runId,
-                    status = AiRunStatus.SUCCEEDED,
-                    responsePayload = buildJsonObject {
-                        put("generated", generated.size)
-                    }.toString(),
-                    latencyMs = (nowMillis() - startedAt).toInt(),
-                    errorMessage = null,
-                    now = nowMillis()
-                )
-                auditRepository.log(
-                    actorId = actorId,
-                    action = AuditRepository.ACTION_QUESTION_GENERATED,
-                    entityType = "subject",
-                    entityId = subjectId,
-                    after = auditRepository.snapshot(
-                        "generated" to generated.size,
-                        "model" to modelCode
-                    )
-                )
-
-                _generationState.value = QuestionGenerationState.Success(generated.size)
-                loadQuestionsForSubject(subjectId)
-            } catch (e: Exception) {
-                runId?.let { id ->
-                    aiDao.markRun(
-                        id = id,
-                        status = AiRunStatus.FAILED,
-                        responsePayload = null,
-                        latencyMs = (nowMillis() - startedAt).toInt(),
-                        errorMessage = e.message,
-                        now = nowMillis()
-                    )
-                }
+            val subject = subjectDao.subjectById(subjectId)
+            if (subject == null) {
+                _generationState.value = QuestionGenerationState.Error("Тест не найден")
+                return@launch
+            }
+            if (count <= 0) {
                 _generationState.value = QuestionGenerationState.Error(
-                    e.message ?: "Не удалось сгенерировать вопросы"
+                    "Укажите, сколько вопросов создать"
                 )
+                return@launch
+            }
+
+            when (val remote = mobileSync.generateQuestions(subjectId, count)) {
+                is RemoteResult.Success -> {
+                    // Банк мог измениться и на сервере: забираем актуальный список.
+                    mobileSync.pullSubjectQuestions(subjectId)
+                    loadQuestionsForSubject(subjectId)
+
+                    val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
+                    auditRepository.log(
+                        actorId = actorId,
+                        action = AuditRepository.ACTION_QUESTION_GENERATED,
+                        entityType = "subject",
+                        entityId = subjectId,
+                        after = auditRepository.snapshot(
+                            "generated" to remote.value,
+                            "model" to SERVER_GENERATION_TITLE
+                        )
+                    )
+                    _generationState.value = QuestionGenerationState.Success(remote.value)
+                }
+
+                is RemoteResult.Failure -> _generationState.value =
+                    QuestionGenerationState.Error(remote.message)
+
+                is RemoteResult.Skipped -> _generationState.value =
+                    QuestionGenerationState.Error("Нет связи с сервером. Повторите позже.")
             }
         }
     }
@@ -760,6 +658,7 @@ class AdminViewModel @Inject constructor(
     }
 
     private companion object {
-        const val MAX_GENERATED_QUESTIONS = 100
+        /** Модель работает в облаке за сервером; в приложении это только подпись. */
+        const val SERVER_GENERATION_TITLE = "Облачная модель на сервере"
     }
 }

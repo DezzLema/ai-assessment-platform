@@ -52,15 +52,12 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        OllamaConnectionCard(state = state, viewModel = viewModel)
-
-        Spacer(modifier = Modifier.height(12.dp))
-
         ModelSelectorCard(
             title = "Генерация вопросов",
             subtitle = "Создаёт вопросы по прикреплённым материалам теста",
             models = state.generationModels,
             selectedModelId = state.generationModelId,
+            enabled = state.canEdit && !state.isSaving,
             onSelect = viewModel::setGenerationModel
         )
 
@@ -71,8 +68,67 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
             subtitle = "Проверяет ответы студента после завершения теста",
             models = state.evaluationModels,
             selectedModelId = state.evaluationModelId,
+            enabled = state.canEdit && !state.isSaving,
             onSelect = viewModel::setEvaluationModel
         )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = viewModel::load,
+                enabled = !state.isLoading
+            ) {
+                Text("Обновить список")
+            }
+            if (state.isLoading || state.isSaving) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        if (state.isLoading) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Загружаем модели с сервера…",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (!state.isLoading && !state.canEdit) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Список моделей появится после входа и синхронизации с сервером.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        state.error?.let { message ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = message,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        state.status?.let { message ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = message,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -90,102 +146,13 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Модель запускается в Ollama на компьютере или сервере. " +
-                        "Вопросы строятся по тексту прикреплённых PDF, DOCX, PPTX и TXT, " +
-                        "ответы проверяются по ключевым пунктам с цитатами из материала. " +
-                        "Итоговые баллы попытки считает сервер после загрузки ответов.",
+                    text = "Модель работает в облаке за сервером: приложение отправляет " +
+                        "запрос, а генерацию вопросов и проверку ответов выполняет ai-agent " +
+                        "на сервере. API-ключ хранится только на сервере и в приложение " +
+                        "не попадает. Модели и промпты настраивает администратор в " +
+                        "веб-админке; здесь показаны модели, которые применяет сервер.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun OllamaConnectionCard(
-    state: AiSettingsUiState,
-    viewModel: AiSettingsViewModel
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(14.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Подключение к Ollama",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                if (state.checking) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "На телефоне укажите адрес компьютера в локальной сети, " +
-                    "например http://192.168.1.10:11434. Эмулятор видит ПК по 10.0.2.2.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            OutlinedTextField(
-                value = state.ollamaBaseUrl,
-                onValueChange = viewModel::setOllamaBaseUrl,
-                label = { Text("Адрес Ollama") },
-                placeholder = { Text("http://192.168.1.10:11434") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = state.ollamaModel,
-                onValueChange = viewModel::setOllamaModel,
-                label = { Text("Модель") },
-                placeholder = { Text("qwen3.5:4b") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = viewModel::checkConnection,
-                    enabled = !state.checking
-                ) {
-                    Text("Проверить подключение")
-                }
-            }
-
-            state.connectionStatus?.let { status ->
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = status,
-                    fontSize = 11.sp,
-                    color = if (state.connectionOk) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    }
                 )
             }
         }
@@ -198,7 +165,8 @@ private fun ModelSelectorCard(
     title: String,
     subtitle: String,
     models: List<AiModelInfo>,
-    selectedModelId: String,
+    selectedModelId: String?,
+    enabled: Boolean,
     onSelect: (String) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -226,13 +194,14 @@ private fun ModelSelectorCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             ExposedDropdownMenuBox(
-                expanded = expanded,
-                onExpandedChange = { expanded = it }
+                expanded = expanded && models.isNotEmpty(),
+                onExpandedChange = { expanded = enabled && models.isNotEmpty() && it }
             ) {
                 OutlinedTextField(
                     value = selected?.title ?: "Модель не выбрана",
                     onValueChange = {},
                     readOnly = true,
+                    enabled = enabled && models.isNotEmpty(),
                     label = { Text("Модель") },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                     modifier = Modifier
@@ -240,7 +209,7 @@ private fun ModelSelectorCard(
                         .fillMaxWidth()
                 )
                 ExposedDropdownMenu(
-                    expanded = expanded,
+                    expanded = expanded && models.isNotEmpty(),
                     onDismissRequest = { expanded = false }
                 ) {
                     models.forEach { model ->

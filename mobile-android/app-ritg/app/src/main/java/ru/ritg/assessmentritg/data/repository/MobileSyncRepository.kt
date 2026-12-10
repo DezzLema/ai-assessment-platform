@@ -20,6 +20,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
+import ru.ritg.assessmentritg.data.ai.AiSettingsRepository
 import ru.ritg.assessmentritg.data.local.AttemptDao
 import ru.ritg.assessmentritg.data.local.AttemptEntity
 import ru.ritg.assessmentritg.data.local.DialogLogDao
@@ -35,6 +36,7 @@ import ru.ritg.assessmentritg.data.local.SubjectEntity
 import ru.ritg.assessmentritg.data.local.UserDao
 import ru.ritg.assessmentritg.data.local.UserEntity
 import ru.ritg.assessmentritg.data.model.Grading
+import ru.ritg.assessmentritg.data.remote.AiPayloadDto
 import ru.ritg.assessmentritg.data.remote.ApiErrorDto
 import ru.ritg.assessmentritg.data.remote.AttemptQuestionDto
 import ru.ritg.assessmentritg.data.remote.BootstrapDto
@@ -133,7 +135,8 @@ class MobileSyncRepository(
     private val attemptDao: AttemptDao,
     private val materialDao: MaterialDao,
     private val dialogLogDao: DialogLogDao,
-    private val materialStorage: MaterialStorage
+    private val materialStorage: MaterialStorage,
+    private val aiSettingsRepository: AiSettingsRepository
 ) {
 
     fun hasSession(): Boolean = tokenStore.hasToken()
@@ -296,10 +299,9 @@ class MobileSyncRepository(
         bootstrap.subjects.forEach { applySubject(it) }
         dropSubjectsMissingOnServer(bootstrap.subjects)
         applyUser(bootstrap.user)
-        // Настройки ИИ (модели/промпты) НЕ синхронизируются: в app-ritg список моделей
-        // жёстко задан AiModelRegistry (mock-модели), а серверные коды им не соответствуют.
-        // TODO(ai): синхронизация ai_settings/prompt-шаблонов после перевода app-ritg на
-        // серверные модели.
+        // Модели и выбранные на сервере значения — только зеркало для экрана «ИИ»:
+        // генерация и проверка всё равно выполняются сервером.
+        bootstrap.ai?.let { applyAi(it) }
     }
 
     private suspend fun applyDirection(dto: DirectionDto) {
@@ -727,6 +729,45 @@ class MobileSyncRepository(
             created.forEach { applyQuestion(it, subject.id) }
             created.size
         }
+
+    // --- ИИ: модели и выбранная модель ---
+
+    /**
+     * Свежий список моделей и серверных настроек (`GET /api/mobile/ai`).
+     * Модель работает в облаке, поэтому список — единственный источник правды:
+     * в приложении нет ни адреса модели, ни ключа API.
+     */
+    suspend fun pullAi(): RemoteResult<Int> = authorizedCall {
+        val payload = api.ai().data
+        applyAi(payload)
+        payload.models.size
+    }
+
+    /**
+     * Смена модели под задачу. Сначала уходит на сервер
+     * (`PATCH /api/mobile/ai/settings`), и только после успеха зеркалится локально.
+     */
+    suspend fun setAiModel(purpose: String, modelCode: String): RemoteResult<Unit> =
+        authorizedCall {
+            api.updateAiSetting(
+                buildJsonObject {
+                    put("purpose", purpose)
+                    put("model_code", modelCode)
+                }
+            )
+            when (purpose) {
+                AiSettingsRepository.PURPOSE_GENERATION ->
+                    aiSettingsRepository.setGenerationModel(modelCode)
+
+                AiSettingsRepository.PURPOSE_EVALUATION ->
+                    aiSettingsRepository.setEvaluationModel(modelCode)
+            }
+            Unit
+        }
+
+    private suspend fun applyAi(payload: AiPayloadDto) {
+        aiSettingsRepository.applyServerPayload(payload)
+    }
 
     // --- Попытки ---
 

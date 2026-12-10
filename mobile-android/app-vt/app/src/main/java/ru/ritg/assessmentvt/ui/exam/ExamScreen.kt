@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import ru.ritg.assessmentvt.data.repository.ExamMessages
 import ru.ritg.assessmentvt.ui.viewmodels.ExamViewModel
 import ru.ritg.assessmentvt.utils.VoiceManager
 import ru.ritg.assessmentvt.utils.formatScore
@@ -238,7 +239,7 @@ fun ExamScreen(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                text = "Вопросы для этой дисциплины не добавлены",
+                text = ExamMessages.EMPTY_BANK,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
@@ -269,7 +270,7 @@ fun ExamScreen(
             CircularProgressIndicator(color = primaryBlue)
             Spacer(modifier = Modifier.height(20.dp))
             Text(
-                text = "ИИ проверяет ответы…",
+                text = "Сервер проверяет ответы…",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
@@ -400,7 +401,8 @@ fun ExamScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "Комментарии по вопросам — от локальной модели; итоговый балл считает сервер.",
+                    text = "Комментарии по вопросам и итоговый балл приходят с сервера: " +
+                        "ответы проверяет облачная модель.",
                     fontSize = 11.sp,
                     color = textSecondaryColor,
                     modifier = Modifier.fillMaxWidth()
@@ -579,7 +581,7 @@ fun ExamScreen(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "Ответы проверит ИИ после завершения теста",
+                    text = "Ответы проверит облачная модель на сервере после завершения теста",
                     fontSize = 11.sp,
                     color = textSecondaryColor
                 )

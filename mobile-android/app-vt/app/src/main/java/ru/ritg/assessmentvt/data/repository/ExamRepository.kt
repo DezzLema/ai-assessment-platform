@@ -1,21 +1,13 @@
 package ru.ritg.assessmentvt.data.repository
 
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import ru.ritg.assessmentvt.data.ai.AiModelRegistry
-import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
-import ru.ritg.assessmentvt.data.local.AiDao
-import ru.ritg.assessmentvt.data.local.AiPurpose
-import ru.ritg.assessmentvt.data.local.AiRunEntity
-import ru.ritg.assessmentvt.data.local.AiRunStatus
 import ru.ritg.assessmentvt.data.local.AnswerEvaluationEntity
-import ru.ritg.assessmentvt.data.local.AnswerFormat
 import ru.ritg.assessmentvt.data.local.AnswerStatus
 import ru.ritg.assessmentvt.data.local.AssessmentAssignmentEntity
 import ru.ritg.assessmentvt.data.local.AssessmentEntity
-import ru.ritg.assessmentvt.data.local.AssessmentStatus
 import ru.ritg.assessmentvt.data.local.AttemptAnswerEntity
+import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.AttemptEntity
 import ru.ritg.assessmentvt.data.local.AttemptEventEntity
 import ru.ritg.assessmentvt.data.local.AttemptEventType
@@ -25,13 +17,11 @@ import ru.ritg.assessmentvt.data.local.ContentFormat
 import ru.ritg.assessmentvt.data.local.DialogDao
 import ru.ritg.assessmentvt.data.local.DialogMessageEntity
 import ru.ritg.assessmentvt.data.local.EvaluationDao
-import ru.ritg.assessmentvt.data.local.EvaluationPointEntity
 import ru.ritg.assessmentvt.data.local.EvaluationStatus
 import ru.ritg.assessmentvt.data.local.EvaluationType
 import ru.ritg.assessmentvt.data.local.GradeScaleDao
 import ru.ritg.assessmentvt.data.local.MessageRole
 import ru.ritg.assessmentvt.data.local.MessageType
-import ru.ritg.assessmentvt.data.local.PointStatus
 import ru.ritg.assessmentvt.data.local.QuestionEntity
 import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.local.UserDao
@@ -39,11 +29,7 @@ import ru.ritg.assessmentvt.data.local.newId
 import ru.ritg.assessmentvt.data.local.nowMillis
 import ru.ritg.assessmentvt.data.model.AttemptSnapshotCodec
 import ru.ritg.assessmentvt.data.model.PointEvaluation
-import ru.ritg.assessmentvt.data.model.Question
-import ru.ritg.assessmentvt.data.model.QuestionPoint
 import ru.ritg.assessmentvt.data.model.SnapshotPoint
-import ru.ritg.assessmentvt.data.local.AttemptDao
-import kotlin.math.roundToInt
 
 /** Вопрос попытки в том виде, в котором его показывает экран теста. */
 data class ExamQuestionItem(
@@ -92,18 +78,19 @@ sealed interface FinishExamOutcome {
 /**
  * Жизненный цикл попытки по docs/database-schema.md §7:
  * старт (снимок вопросов и ответов) → черновики и пропуски → завершение →
- * оценка каждого ответа → итог попытки, оценка по шкале, лог диалога и события.
+ * загрузка снимка на сервер → итог попытки, оценка по шкале, лог диалога и события.
+ *
+ * Вопросы приходят из серверного банка (`GET /api/mobile/subjects/{id}/questions`),
+ * а проверяет ответы облачная модель на сервере. Локальной проверки нет: пока сервер
+ * не вернул балл и комментарий по вопросу, он помечается «Ожидает проверки».
  */
 class ExamRepository(
     private val subjectDao: SubjectDao,
     private val attemptDao: AttemptDao,
     private val evaluationDao: EvaluationDao,
     private val dialogDao: DialogDao,
-    private val aiDao: AiDao,
     private val userDao: UserDao,
     private val gradeScaleDao: GradeScaleDao,
-    private val aiSettingsRepository: AiSettingsRepository,
-    private val aiModelRegistry: AiModelRegistry,
     private val mobileSync: MobileSyncRepository? = null
 ) {
 
@@ -161,9 +148,9 @@ class ExamRepository(
             AttemptAccess.Decision.Allowed -> Unit
         }
 
-        val bank = questionsForAssessment(assessment)
+        val bank = questionsForAttempt(assessment)
         if (bank.isEmpty()) {
-            return StartExamOutcome.Failure("В этом тесте пока нет вопросов")
+            return StartExamOutcome.Failure(ExamMessages.EMPTY_BANK)
         }
 
         val attemptId = newId()
@@ -281,8 +268,12 @@ class ExamRepository(
     }
 
     /**
-     * Завершает попытку и оценивает ответы. Повторный вызов идемпотентен:
-     * для уже завершённой попытки возвращаются сохранённые оценки.
+     * Завершает попытку: сохраняет снимок и отправляет его на сервер, который сам
+     * проверяет ответы облачной моделью. Повторный вызов идемпотентен: для уже
+     * завершённой попытки возвращаются сохранённые оценки.
+     *
+     * Локально баллы не считаются: до ответа сервера каждый ответ помечен
+     * «Ожидает проверки», а итоговый балл появляется только из ответа сервера.
      */
     suspend fun finish(attemptId: String): FinishExamOutcome {
         val attempt = attemptDao.attemptById(attemptId)
@@ -292,7 +283,8 @@ class ExamRepository(
             if (attempt.syncedAt == null) {
                 mobileSync?.uploadAttempt(attemptId)
             }
-            return FinishExamOutcome.Success(attempt, storedOutcomes(attemptId))
+            val refreshed = attemptDao.attemptById(attemptId) ?: attempt
+            return FinishExamOutcome.Success(refreshed, storedOutcomes(attemptId))
         }
         if (attempt.status !in setOf(
                 AttemptStatus.IN_PROGRESS,
@@ -303,12 +295,11 @@ class ExamRepository(
             return FinishExamOutcome.Failure("Попытка уже завершена")
         }
 
-        // Если прошлая проверка прервалась (статус grading), чистим её следы,
+        // Если прошлая отправка прервалась (статус grading), чистим её следы,
         // чтобы диалог и оценки не задвоились.
         if (attempt.status == AttemptStatus.GRADING) {
             dialogDao.deleteForAttempt(attemptId)
             evaluationDao.deleteForAttempt(attemptId)
-            aiDao.deleteRunsForAttempt(attemptId)
         }
 
         val assessment = subjectDao.assessmentById(attempt.assessmentId)
@@ -321,83 +312,21 @@ class ExamRepository(
         attemptDao.updateAttempt(attempt.copy(status = AttemptStatus.GRADING, updatedAt = now))
 
         val answers = attemptDao.answers(attemptId).associateBy { it.attemptQuestionId }
-        val evaluatorCode = aiSettingsRepository.evaluationModelId.first()
-        val evaluator = aiModelRegistry.answerEvaluator(evaluatorCode)
-        val model = aiDao.modelByCode(evaluatorCode)
-        val promptVersion = aiDao.activeVersionByCode(PROMPT_ANSWER_EVALUATION)
-
         var sequence = 1
-        val outcomes = mutableListOf<AnswerOutcome>()
-        var needsReviewAny = false
 
         questions.sortedBy { it.position }.forEach { item ->
             val answer = answers[item.id]
-            val rawText = answer?.answerText.orEmpty()
             val skipped = answer?.status == AnswerStatus.SKIPPED
-            val text = if (skipped) "" else rawText.trim()
+            val text = if (skipped) "" else answer?.answerText.orEmpty().trim()
             val hasAnswer = text.isNotBlank()
-            val snapshots = AttemptSnapshotCodec.decode(item.pointsSnapshot)
-            val evaluatorQuestion = Question(
-                id = item.questionId ?: item.id,
-                text = item.questionTextSnapshot,
-                maxScore = item.maxScoreSnapshot.roundToInt().coerceAtLeast(1),
-                points = snapshots.map { point ->
-                    QuestionPoint(id = point.position, text = point.text, quote = point.quote)
-                }
+
+            // Пока сервер не ответил, балла нет: показываем «Ожидает проверки».
+            val grading = ServerQuestionGradingMapper.map(
+                server = null,
+                maxScore = item.maxScoreSnapshot,
+                skipped = skipped,
+                hasAnswer = hasAnswer
             )
-
-            val runId = beginRun(
-                attempt = attempt,
-                assessment = assessment,
-                modelId = model?.id,
-                promptVersionId = promptVersion?.id,
-                questionText = item.questionTextSnapshot,
-                answerText = text
-            )
-
-            val result: EvaluationResult
-            val evaluatorType: EvaluationType
-            var failed = false
-            if (!hasAnswer) {
-                result = EvaluationResult(
-                    score = 0.0,
-                    maxScore = evaluatorQuestion.maxScore,
-                    feedback = if (skipped) "Вопрос пропущен" else "Ответ не дан"
-                )
-                evaluatorType = EvaluationType.SYSTEM
-                finishRun(runId, AiRunStatus.SUCCEEDED, """{"score":0,"system":true}""", 0)
-            } else {
-                evaluatorType = EvaluationType.AI
-                val startedAt = nowMillis()
-                val evaluation = runCatching { evaluator.evaluate(evaluatorQuestion, text) }
-                result = evaluation.getOrElse { error ->
-                    failed = true
-                    EvaluationResult(
-                        score = 0.0,
-                        maxScore = evaluatorQuestion.maxScore,
-                        feedback = error.message?.let { "Не удалось проверить ответ: $it" }
-                            ?: "Не удалось проверить ответ",
-                        needsReview = true
-                    )
-                }
-                finishRun(
-                    runId = runId,
-                    status = if (failed) AiRunStatus.FAILED else AiRunStatus.SUCCEEDED,
-                    response = buildJsonObject {
-                        put("score", result.score)
-                        put("maxScore", result.maxScore)
-                        put("feedback", result.feedback)
-                        put("needsReview", result.needsReview || failed)
-                    }.toString(),
-                    latencyMs = (nowMillis() - startedAt).toInt(),
-                    error = if (failed) result.feedback else null
-                )
-            }
-
-            val maxScore = item.maxScoreSnapshot
-            val score = result.score.coerceIn(0.0, maxScore)
-            val needsReview = failed || result.needsReview
-            needsReviewAny = needsReviewAny || needsReview
 
             if (answer != null) {
                 val evaluationId = newId()
@@ -408,37 +337,23 @@ class ExamRepository(
                         attemptId = attemptId,
                         attemptAnswerId = answer.id,
                         questionId = item.questionId,
-                        evaluatorType = evaluatorType,
-                        modelId = if (evaluatorType == EvaluationType.AI) model?.id else null,
-                        promptVersionId = if (evaluatorType == EvaluationType.AI) promptVersion?.id else null,
-                        aiRunId = runId,
-                        status = if (failed) EvaluationStatus.NEEDS_REVIEW else EvaluationStatus.COMPLETED,
-                        score = score,
-                        maxScore = maxScore,
-                        feedback = result.feedback,
-                        needsReview = needsReview,
+                        evaluatorType = if (hasAnswer) EvaluationType.AI else EvaluationType.SYSTEM,
+                        status = if (grading.needsReview) {
+                            EvaluationStatus.NEEDS_REVIEW
+                        } else {
+                            EvaluationStatus.COMPLETED
+                        },
+                        score = grading.score,
+                        maxScore = grading.maxScore,
+                        feedback = grading.feedback,
+                        needsReview = grading.needsReview,
                         isFinal = true,
                         createdAt = now,
                         updatedAt = now
                     )
                 )
-                if (snapshots.isNotEmpty()) {
-                    val byPosition = result.points.associateBy { it.id }
-                    evaluationDao.insertPoints(
-                        snapshots.map { snapshot ->
-                            val verdict = byPosition[snapshot.position]
-                            EvaluationPointEntity(
-                                evaluationId = evaluationId,
-                                position = snapshot.position,
-                                pointTextSnapshot = snapshot.text,
-                                status = verdict?.let { PointStatus.fromWire(it.status) } ?: PointStatus.NONE,
-                                weight = snapshot.weight,
-                                evidence = verdict?.evidence?.takeIf { it.isNotBlank() },
-                                createdAt = now
-                            )
-                        }
-                    )
-                }
+                // Разбор по ключевым пунктам сервер пока не присылает: не выдаём
+                // «не засчитано» за вердикт модели и оставляем пункты до его ответа.
             }
 
             dialogDao.insertAll(
@@ -470,97 +385,72 @@ class ExamRepository(
                             createdAt = now
                         )
                     )
-                    if (result.feedback.isNotBlank()) {
-                        add(
-                            DialogMessageEntity(
-                                attemptId = attemptId,
-                                userId = attempt.userId,
-                                questionId = item.questionId,
-                                sequence = sequence++,
-                                role = MessageRole.ASSISTANT,
-                                messageType = MessageType.FEEDBACK,
-                                content = result.feedback,
-                                contentFormat = ContentFormat.TEXT,
-                                modelId = if (evaluatorType == EvaluationType.AI) model?.id else null,
-                                promptVersionId = if (evaluatorType == EvaluationType.AI) promptVersion?.id else null,
-                                aiRunId = runId,
-                                createdAt = now
-                            )
+                    add(
+                        DialogMessageEntity(
+                            attemptId = attemptId,
+                            userId = attempt.userId,
+                            questionId = item.questionId,
+                            sequence = sequence++,
+                            role = MessageRole.ASSISTANT,
+                            messageType = MessageType.FEEDBACK,
+                            content = grading.feedback,
+                            contentFormat = ContentFormat.TEXT,
+                            createdAt = now
                         )
-                    }
+                    )
                 }
-            )
-
-            outcomes += AnswerOutcome(
-                attemptQuestionId = item.id,
-                questionText = item.questionTextSnapshot,
-                score = score,
-                maxScore = maxScore,
-                feedback = result.feedback,
-                hasAnswer = hasAnswer,
-                points = result.points
             )
         }
 
         val maxPoints = questions.sumOf { it.maxScoreSnapshot }
-        val earnedPoints = outcomes.sumOf { it.score }
-        val percent = if (maxPoints > 0) (earnedPoints / maxPoints * 100.0) else 0.0
-        val scaleId = assessment.gradeScaleId ?: gradeScaleDao.defaultScale()?.id
-        val gradeCode = scaleId?.let { gradeScaleDao.itemForPercent(it, percent)?.gradeCode }
         val expired = attempt.expiresAt < now
         val finishedAt = now
 
-        val finished = attempt.copy(
+        // Баллы, процент и оценку ставит сервер: до его ответа их нет.
+        val submitted = attempt.copy(
             status = if (expired) AttemptStatus.EXPIRED else AttemptStatus.GRADED,
             submittedAt = attempt.submittedAt ?: now,
             finishedAt = finishedAt,
             durationSeconds = ((finishedAt - attempt.startedAt) / 1000L).toInt().coerceAtLeast(0),
-            earnedPoints = earnedPoints,
+            earnedPoints = null,
             maxPoints = maxPoints,
-            percent = percent,
-            gradeCode = gradeCode,
-            gradeScaleId = scaleId,
-            needsReview = needsReviewAny,
-            gradingModelId = model?.id,
-            gradingPromptVersionId = promptVersion?.id,
+            percent = null,
+            gradeCode = null,
+            gradeScaleId = assessment.gradeScaleId ?: gradeScaleDao.defaultScale()?.id,
+            needsReview = true,
             updatedAt = now
         )
-        attemptDao.updateAttempt(finished)
+        attemptDao.updateAttempt(submitted)
         attemptDao.insertEvent(
             AttemptEventEntity(
                 attemptId = attemptId,
                 userId = attempt.userId,
                 type = if (expired) AttemptEventType.EXPIRED else AttemptEventType.SUBMITTED,
-                payload = buildJsonObject { put("percent", percent) }.toString()
-            )
-        )
-        attemptDao.insertEvent(
-            AttemptEventEntity(
-                attemptId = attemptId,
-                userId = attempt.userId,
-                type = AttemptEventType.GRADED,
-                payload = buildJsonObject {
-                    put("earnedPoints", earnedPoints)
-                    put("maxPoints", maxPoints)
-                    put("gradeCode", gradeCode ?: "")
-                }.toString()
+                payload = buildJsonObject { put("maxPoints", maxPoints) }.toString()
             )
         )
 
-        // Результат уходит в веб-админку; при отсутствии сети попытка останется
-        // syncedAt = null и будет дослана при следующем запуске.
-        // Баллы авторитетны только после ответа сервера: он пересчитывает снимок
-        // ответов сам (docs/exam-flow.md §5.2). Пока ответа нет — «ожидает проверки».
+        // Снимок ответов уходит на сервер; при отсутствии сети попытка останется
+        // syncedAt = null и будет дослана при следующем запуске. Итоговые баллы,
+        // оценки и комментарии по вопросам приходят только от сервера.
         val upload = mobileSync?.uploadAttempt(attemptId)
-        val finalAttempt = if (upload is RemoteResult.Success) {
-            attemptDao.attemptById(attemptId) ?: finished
-        } else {
-            val flagged = finished.copy(needsReview = true, updatedAt = nowMillis())
-            attemptDao.updateAttempt(flagged)
-            flagged
+        val finalAttempt = attemptDao.attemptById(attemptId) ?: submitted
+        if (upload is RemoteResult.Success) {
+            attemptDao.insertEvent(
+                AttemptEventEntity(
+                    attemptId = attemptId,
+                    userId = attempt.userId,
+                    type = AttemptEventType.GRADED,
+                    payload = buildJsonObject {
+                        put("earnedPoints", finalAttempt.earnedPoints ?: 0.0)
+                        put("maxPoints", finalAttempt.maxPoints ?: maxPoints)
+                        put("gradeCode", finalAttempt.gradeCode ?: "")
+                    }.toString()
+                )
+            )
         }
 
-        return FinishExamOutcome.Success(finalAttempt, outcomes)
+        return FinishExamOutcome.Success(finalAttempt, storedOutcomes(attemptId))
     }
 
     suspend fun storedOutcomes(attemptId: String): List<AnswerOutcome> {
@@ -579,7 +469,7 @@ class ExamRepository(
                 questionText = item.questionTextSnapshot,
                 score = evaluation?.score ?: 0.0,
                 maxScore = item.maxScoreSnapshot,
-                feedback = evaluation?.feedback.orEmpty(),
+                feedback = evaluation?.feedback ?: ExamMessages.PENDING_REVIEW,
                 hasAnswer = !answer?.answerText.isNullOrBlank(),
                 points = points.map { point ->
                     PointEvaluation(
@@ -596,7 +486,8 @@ class ExamRepository(
         attempt: AttemptEntity,
         assessment: AssessmentEntity,
         resumed: Boolean
-    ): StartExamOutcome.Success? {        val questionRows = attemptDao.attemptQuestions(attempt.id)
+    ): StartExamOutcome.Success? {
+        val questionRows = attemptDao.attemptQuestions(attempt.id)
         if (questionRows.isEmpty()) return null
         val answers = attemptDao.answers(attempt.id)
         val subjectTitle = subjectDao.subjectById(assessment.subjectId)?.title.orEmpty()
@@ -619,6 +510,24 @@ class ExamRepository(
                 resumed = resumed
             )
         )
+    }
+
+    /**
+     * Вопросы для попытки. Основной путь — серверный банк: его наполняет
+     * администратор/преподаватель, в том числе генерацией по материалу. Локальный
+     * кэш используется только когда сервер недоступен (офлайн-режим).
+     */
+    private suspend fun questionsForAttempt(assessment: AssessmentEntity): List<QuestionEntity> {
+        val remote = mobileSync?.loadExamQuestions(assessment.subjectId)
+        val bank = when (remote) {
+            is RemoteResult.Success -> remote.value
+            else -> questionsForAssessment(assessment)
+        }
+        if (bank.isEmpty()) return emptyList()
+
+        val limit = assessment.questionsCount.coerceAtLeast(1)
+        val limited = if (bank.size > limit) bank.shuffled().take(limit) else bank
+        return if (assessment.shuffleQuestions) limited.shuffled() else limited
     }
 
     private suspend fun questionsForAssessment(assessment: AssessmentEntity): List<QuestionEntity> {
@@ -676,59 +585,4 @@ class ExamRepository(
             AttemptAccess.DenyReason.DEADLINE_PASSED -> "Срок сдачи истёк"
             AttemptAccess.DenyReason.NO_ATTEMPTS_LEFT -> "Использованы все попытки"
         }
-
-    private suspend fun beginRun(
-        attempt: AttemptEntity,
-        assessment: AssessmentEntity,
-        modelId: String?,
-        promptVersionId: String?,
-        questionText: String,
-        answerText: String
-    ): String {
-        val id = newId()
-        val now = nowMillis()
-        aiDao.insertRun(
-            AiRunEntity(
-                id = id,
-                purpose = AiPurpose.EVALUATION,
-                modelId = modelId,
-                promptVersionId = promptVersionId,
-                subjectId = assessment.subjectId,
-                assessmentId = assessment.id,
-                attemptId = attempt.id,
-                requestPayload = buildJsonObject {
-                    put("question", questionText.take(300))
-                    put("answerChars", answerText.length)
-                    put("answer", answerText.take(2000))
-                }.toString(),
-                status = AiRunStatus.PENDING,
-                createdBy = attempt.userId,
-                createdAt = now,
-                updatedAt = now
-            )
-        )
-        return id
-    }
-
-    private suspend fun finishRun(
-        runId: String,
-        status: AiRunStatus,
-        response: String,
-        latencyMs: Int,
-        error: String? = null
-    ) {
-        if (runId.isEmpty()) return
-        aiDao.markRun(
-            id = runId,
-            status = status,
-            responsePayload = response,
-            latencyMs = latencyMs,
-            errorMessage = error,
-            now = nowMillis()
-        )
-    }
-
-    private companion object {
-        const val PROMPT_ANSWER_EVALUATION = "answer_evaluation"
-    }
 }

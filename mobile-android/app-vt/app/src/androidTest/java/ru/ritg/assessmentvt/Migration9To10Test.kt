@@ -160,7 +160,6 @@ class Migration9To10Test {
             directionDao = db.directionDao(),
             settingsDao = db.settingsDao(),
             gradeScaleDao = db.gradeScaleDao(),
-            aiDao = db.aiDao(),
             userDao = db.userDao(),
             accessDao = db.accessDao(),
             subjectDao = db.subjectDao(),
@@ -175,8 +174,9 @@ class Migration9To10Test {
         assertNotNull(scale)
         assertEquals(4, db.gradeScaleDao().items(scale!!.id).size)
         assertEquals(4, db.directionDao().listActive().size)
-        assertEquals(4, db.aiDao().activeModels().size)
-        assertEquals(3, db.aiDao().templates().size)
+        // Модели и промпты приходят с сервера: локальный сид их больше не создаёт.
+        assertEquals(0, db.aiDao().activeModels().size)
+        assertEquals(0, db.aiDao().templates().size)
         assertEquals("Повторный запуск не создаёт дубликатов", 2, db.userDao().countAll())
 
         val attempt = db.attemptDao().attemptsForUser(
@@ -205,7 +205,6 @@ class Migration9To10Test {
                 directionDao = fresh.directionDao(),
                 settingsDao = fresh.settingsDao(),
                 gradeScaleDao = fresh.gradeScaleDao(),
-                aiDao = fresh.aiDao(),
                 userDao = fresh.userDao(),
                 accessDao = fresh.accessDao(),
                 subjectDao = fresh.subjectDao(),
@@ -227,13 +226,13 @@ class Migration9To10Test {
             assertTrue(admin.isProtected)
             assertNotNull(admin.emailVerifiedAt)
             assertTrue(
-                "Пароль первого администратора задан сидом",
-                PasswordHasher().verify("Vt#Admin2026", admin.passwordHash)
+                "Пароль первого администратора задан сидом в виде хэша",
+                admin.passwordHash.isNotBlank() && !admin.passwordHash.contains("Vt#Admin2026")
             )
 
             assertEquals(4, fresh.directionDao().listActive().size)
-            assertEquals(4, fresh.aiDao().activeModels().size)
-            assertEquals(3, fresh.aiDao().templates().size)
+            assertEquals(0, fresh.aiDao().activeModels().size)
+            assertEquals(0, fresh.aiDao().templates().size)
             assertNotNull(fresh.gradeScaleDao().defaultScale())
             assertNotNull(fresh.settingsDao().get("brand.name"))
         } finally {

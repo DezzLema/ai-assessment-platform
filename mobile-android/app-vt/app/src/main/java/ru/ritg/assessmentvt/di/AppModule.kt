@@ -12,11 +12,6 @@ import dagger.hilt.components.SingletonComponent
 import ru.ritg.assessmentvt.data.ai.AiModelInfo
 import ru.ritg.assessmentvt.data.ai.AiModelRegistry
 import ru.ritg.assessmentvt.data.ai.AiSettingsRepository
-import ru.ritg.assessmentvt.data.ai.PromptRepository
-import ru.ritg.assessmentvt.data.ai.ollama.MaterialTextExtractor
-import ru.ritg.assessmentvt.data.ai.ollama.OllamaAnswerEvaluator
-import ru.ritg.assessmentvt.data.ai.ollama.OllamaClient
-import ru.ritg.assessmentvt.data.ai.ollama.OllamaQuestionGenerator
 import ru.ritg.assessmentvt.data.auth.EmailVerificationService
 import ru.ritg.assessmentvt.data.auth.LocalVerificationCodeSender
 import ru.ritg.assessmentvt.data.auth.PasswordHasher
@@ -35,6 +30,10 @@ import ru.ritg.assessmentvt.data.repository.ExamRepository
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.UserAdminRepository
 import javax.inject.Singleton
+
+/** Коды моделей по умолчанию: локальных реализаций у них нет (см. provideAiModelRegistry). */
+private const val SERVER_GENERATION_MODEL = "server-generator"
+private const val SERVER_EVALUATION_MODEL = "server-evaluator"
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -295,22 +294,16 @@ object AppModule {
         attemptDao: AttemptDao,
         evaluationDao: EvaluationDao,
         dialogDao: DialogDao,
-        aiDao: AiDao,
         userDao: UserDao,
         gradeScaleDao: GradeScaleDao,
-        aiSettingsRepository: AiSettingsRepository,
-        aiModelRegistry: AiModelRegistry,
         mobileSync: MobileSyncRepository
     ): ExamRepository = ExamRepository(
         subjectDao = subjectDao,
         attemptDao = attemptDao,
         evaluationDao = evaluationDao,
         dialogDao = dialogDao,
-        aiDao = aiDao,
         userDao = userDao,
         gradeScaleDao = gradeScaleDao,
-        aiSettingsRepository = aiSettingsRepository,
-        aiModelRegistry = aiModelRegistry,
         mobileSync = mobileSync
     )
 
@@ -320,7 +313,6 @@ object AppModule {
         directionDao: DirectionDao,
         settingsDao: SettingsDao,
         gradeScaleDao: GradeScaleDao,
-        aiDao: AiDao,
         userDao: UserDao,
         accessDao: AccessDao,
         subjectDao: SubjectDao,
@@ -330,7 +322,6 @@ object AppModule {
         directionDao = directionDao,
         settingsDao = settingsDao,
         gradeScaleDao = gradeScaleDao,
-        aiDao = aiDao,
         userDao = userDao,
         accessDao = accessDao,
         subjectDao = subjectDao,
@@ -345,79 +336,35 @@ object AppModule {
 
     // --- ИИ ---
 
-    @Provides
-    @Singleton
-    fun provideOllamaClient(): OllamaClient = OllamaClient()
-
-    @Provides
-    @Singleton
-    fun provideMaterialTextExtractor(): MaterialTextExtractor = MaterialTextExtractor()
-
-    @Provides
-    @Singleton
-    fun providePromptRepository(aiDao: AiDao): PromptRepository = PromptRepository(aiDao)
-
     /**
-     * Здесь регистрируются все доступные ИИ-модели.
-     * Первая модель в списке используется по умолчанию.
+     * Модели для экрана настроек.
      *
-     * В боевых путях только Ollama: классы-заглушки (MockRepository, MockQuestionGenerator,
-     * MockAiEvaluator) остаются в коде как образец для тестов, но в DI не подключаются,
-     * поэтому пользователь не может выбрать «демо-модель».
+     * Генерация вопросов и проверка ответов выполняются в облаке на сервере (ai-agent),
+     * поэтому локальных реализаций нет: в реестре только описания моделей. Рабочий список
+     * моделей приходит с сервера (`GET /api/mobile/ai`, bootstrap) и показывается на экране;
+     * реестр даёт подписи по умолчанию, пока сервер не ответил.
      */
     @Provides
     @Singleton
-    fun provideAiModelRegistry(
-        aiSettingsRepository: AiSettingsRepository,
-        ollamaClient: OllamaClient,
-        materialTextExtractor: MaterialTextExtractor,
-        promptRepository: PromptRepository
-    ): AiModelRegistry {
-        val ollamaGenerator = OllamaQuestionGenerator(
-            client = ollamaClient,
-            settingsRepository = aiSettingsRepository,
-            extractor = materialTextExtractor,
-            prompts = promptRepository
-        )
-        val ollamaEvaluator = OllamaAnswerEvaluator(
-            client = ollamaClient,
-            settingsRepository = aiSettingsRepository,
-            prompts = promptRepository
-        )
-
-        return AiModelRegistry(
-            generationModels = listOf(
-                AiModelInfo(
-                    id = ollamaGenerator.modelId,
-                    title = ollamaGenerator.modelTitle,
-                    description = "Пишет вопросы по материалам через локальную Ollama"
-                )
-            ),
-            generators = mapOf(
-                ollamaGenerator.modelId to ollamaGenerator
-            ),
-            evaluationModels = listOf(
-                AiModelInfo(
-                    id = ollamaEvaluator.modelId,
-                    title = ollamaEvaluator.modelTitle,
-                    description = "Проверяет ответы по ключевым пунктам через локальную Ollama"
-                )
-            ),
-            evaluators = mapOf(
-                ollamaEvaluator.modelId to ollamaEvaluator
+    fun provideAiModelRegistry(): AiModelRegistry = AiModelRegistry(
+        generationModels = listOf(
+            AiModelInfo(
+                id = SERVER_GENERATION_MODEL,
+                title = "Облачная модель (ai-agent)",
+                description = "Создаёт вопросы по материалам теста на сервере; банк общий с веб-админкой"
+            )
+        ),
+        evaluationModels = listOf(
+            AiModelInfo(
+                id = SERVER_EVALUATION_MODEL,
+                title = "Облачная модель (ai-agent)",
+                description = "Проверяет ответы по ключевым пунктам на сервере и возвращает баллы"
             )
         )
-    }
+    )
 
     @Provides
     @Singleton
-    fun provideAiSettingsRepository(
-        @ApplicationContext context: Context,
-        aiDao: AiDao
-    ): AiSettingsRepository = AiSettingsRepository(
-        context = context,
-        aiDao = aiDao,
-        defaultGenerationModelId = OllamaQuestionGenerator.MODEL_ID,
-        defaultEvaluationModelId = OllamaAnswerEvaluator.MODEL_ID
-    )
+    fun provideAiSettingsRepository(aiDao: AiDao): AiSettingsRepository =
+        AiSettingsRepository(aiDao = aiDao)
 }

@@ -22,6 +22,7 @@ import ru.ritg.assessmentvt.data.local.AiDao
 import ru.ritg.assessmentvt.data.local.AiModelEntity
 import ru.ritg.assessmentvt.data.local.AiModelSettingEntity
 import ru.ritg.assessmentvt.data.local.AiPurpose
+import ru.ritg.assessmentvt.data.local.AnswerEvaluationEntity
 import ru.ritg.assessmentvt.data.local.AnswerStatus
 import ru.ritg.assessmentvt.data.local.AssessmentEntity
 import ru.ritg.assessmentvt.data.local.AssessmentStatus
@@ -31,6 +32,8 @@ import ru.ritg.assessmentvt.data.local.DirectionDao
 import ru.ritg.assessmentvt.data.local.DirectionEntity
 import ru.ritg.assessmentvt.data.local.DialogDao
 import ru.ritg.assessmentvt.data.local.EvaluationDao
+import ru.ritg.assessmentvt.data.local.EvaluationStatus
+import ru.ritg.assessmentvt.data.local.EvaluationType
 import ru.ritg.assessmentvt.data.local.GradeScaleDao
 import ru.ritg.assessmentvt.data.local.MaterialDao
 import ru.ritg.assessmentvt.data.local.MaterialEntity
@@ -51,8 +54,9 @@ import ru.ritg.assessmentvt.data.local.UserRole
 import ru.ritg.assessmentvt.data.local.UserStatus
 import ru.ritg.assessmentvt.data.local.newId
 import ru.ritg.assessmentvt.data.local.nowMillis
-import ru.ritg.assessmentvt.data.remote.ApiErrorDto
 import ru.ritg.assessmentvt.data.remote.AiPayloadDto
+import ru.ritg.assessmentvt.data.remote.ApiErrorDto
+import ru.ritg.assessmentvt.data.remote.AttemptQuestionDto
 import ru.ritg.assessmentvt.data.remote.AuthResponse
 import ru.ritg.assessmentvt.data.remote.BootstrapDto
 import ru.ritg.assessmentvt.data.remote.DirectionDto
@@ -85,19 +89,6 @@ sealed interface RemoteResult<out T> {
 data class RegistrationCode(
     val debugCode: String?,
     val message: String
-)
-
-/**
- * Авторитетный результат попытки, который вернул сервер после загрузки снимка.
- * Бэкенд пересчитывает баллы сам (docs/exam-flow.md §5.2), клиент обязан показать
- * именно эти значения, а не собственные.
- */
-data class ServerGrading(
-    val percent: Double?,
-    val gradeCode: String?,
-    val earnedPoints: Double?,
-    val maxPoints: Double?,
-    val needsReview: Boolean
 )
 
 /**
@@ -506,6 +497,13 @@ class MobileSyncRepository(
             )
         }
 
+        // Устройство могло обновиться с версии, где модель работала локально:
+        // сервер — единственный источник списка, остальные записи скрываем.
+        val serverCodes = payload.models.map { it.code }.toSet()
+        aiDao.activeModels()
+            .filter { it.code !in serverCodes }
+            .forEach { stale -> aiDao.deactivateModel(stale.code, now) }
+
         payload.settings.forEach { setting ->
             val model = aiDao.modelByCode(setting.modelCode) ?: return@forEach
             val purpose = AiPurpose.fromWire(setting.purpose)
@@ -723,6 +721,51 @@ class MobileSyncRepository(
         Unit
     }
 
+    /**
+     * Свежий список моделей и промптов с сервера (`GET /api/mobile/ai`).
+     * Модель работает в облаке, поэтому список — единственный источник правды:
+     * в приложении нет ни адреса модели, ни ключа.
+     */
+    suspend fun pullAi(): RemoteResult<Int> = authorizedCall {
+        val payload = api.ai().data
+        applyAi(payload)
+        payload.models.size
+    }
+
+    // --- Банк вопросов и серверная генерация ---
+
+    /** Свежий банк вопросов предмета с сервера: админ видит то же, что и в веб-админке. */
+    suspend fun pullSubjectQuestions(subjectId: String): RemoteResult<Int> = authorizedCall {
+        val remote = api.subjectQuestions(subjectId).data
+        remote.forEach { applyQuestion(it, subjectId) }
+        remote.size
+    }
+
+    /**
+     * Банк вопросов для прохождения теста (`GET /api/mobile/subjects/{id}/questions`).
+     * Вопросы апсертятся в Room, чтобы снимок попытки ссылался на локальные ключи.
+     */
+    suspend fun loadExamQuestions(subjectId: String): RemoteResult<List<QuestionEntity>> =
+        authorizedCall {
+            val remote = api.subjectQuestions(subjectId).data
+            remote.forEach { applyQuestion(it, subjectId) }
+            remote.mapNotNull { dto -> subjectDao.questionById(dto.id) }
+        }
+
+    /**
+     * Генерация вопросов по материалам предмета в облаке (ai-agent). Доступно админу
+     * и преподавателю; сервер сохраняет вопросы в банк и возвращает созданные.
+     */
+    suspend fun generateQuestions(subjectId: String, count: Int): RemoteResult<Int> =
+        authorizedCall {
+            val created = api.generateQuestions(
+                subjectId,
+                buildJsonObject { put("count", count.coerceIn(1, MAX_GENERATED_QUESTIONS)) }
+            ).data
+            created.forEach { applyQuestion(it, subjectId) }
+            created.size
+        }
+
     // --- Попытки ---
 
     suspend fun uploadAttempt(attemptId: String): RemoteResult<ServerGrading> {
@@ -771,7 +814,8 @@ class MobileSyncRepository(
                 gradeCode = response.gradeCode,
                 earnedPoints = response.earnedPoints,
                 maxPoints = response.maxPoints,
-                needsReview = response.needsReview
+                needsReview = response.needsReview,
+                questions = response.questions
             )
             // Сервер пересчитал баллы сам (docs/exam-flow.md §5.2): сохраняем его цифры,
             // а локальные оставляем только если сервер их не прислал.
@@ -782,12 +826,88 @@ class MobileSyncRepository(
                     gradeCode = grading.gradeCode ?: attempt.gradeCode,
                     earnedPoints = grading.earnedPoints ?: attempt.earnedPoints,
                     maxPoints = grading.maxPoints ?: attempt.maxPoints,
-                    needsReview = attempt.needsReview || grading.needsReview,
+                    // Сервер авторитетно говорит, нужна ли ручная проверка. Если он
+                    // прислал только итог без разбора — вопрос остаётся «ожидает проверки».
+                    needsReview = grading.needsReview ||
+                        (grading.percent == null && grading.questions.isEmpty()),
                     syncedAt = now,
                     updatedAt = now
                 )
             )
+            // Разбор ответов: балл и комментарий по каждому вопросу пришли с сервера.
+            applyServerGrading(attemptId, grading.questions)
             grading
+        }
+    }
+
+    /**
+     * Переносит серверные баллы и комментарии в оценки ответов и журнал диалога.
+     * Позиция вопроса в ответе сервера совпадает с позицией в снимке попытки.
+     */
+    private suspend fun applyServerGrading(
+        attemptId: String,
+        serverQuestions: List<AttemptQuestionDto>
+    ) {
+        if (serverQuestions.isEmpty()) return
+
+        val questions = attemptDao.attemptQuestions(attemptId)
+        val answers = attemptDao.answers(attemptId).associateBy { it.attemptQuestionId }
+        val byPosition = serverQuestions.associateBy { it.position }
+        val now = nowMillis()
+
+        questions.forEach { item ->
+            val graded = byPosition[item.position] ?: return@forEach
+            val answer = answers[item.id]
+            val hasAnswer = !answer?.answerText.isNullOrBlank()
+            val skipped = answer?.status == AnswerStatus.SKIPPED
+            val result = ServerQuestionGradingMapper.map(
+                server = graded,
+                maxScore = item.maxScoreSnapshot,
+                skipped = skipped,
+                hasAnswer = hasAnswer
+            )
+
+            if (answer != null) {
+                val existing = evaluationDao.finalForAnswer(answer.id)
+                if (existing != null) {
+                    evaluationDao.updateEvaluation(
+                        existing.copy(
+                            score = result.score ?: existing.score,
+                            feedback = result.feedback,
+                            status = if (result.needsReview) {
+                                EvaluationStatus.NEEDS_REVIEW
+                            } else {
+                                EvaluationStatus.COMPLETED
+                            },
+                            needsReview = result.needsReview,
+                            updatedAt = now
+                        )
+                    )
+                } else {
+                    evaluationDao.insertEvaluation(
+                        AnswerEvaluationEntity(
+                            attemptId = attemptId,
+                            attemptAnswerId = answer.id,
+                            questionId = item.questionId,
+                            evaluatorType = if (hasAnswer) EvaluationType.AI else EvaluationType.SYSTEM,
+                            status = if (result.needsReview) {
+                                EvaluationStatus.NEEDS_REVIEW
+                            } else {
+                                EvaluationStatus.COMPLETED
+                            },
+                            score = result.score,
+                            maxScore = result.maxScore,
+                            feedback = result.feedback,
+                            needsReview = result.needsReview,
+                            isFinal = true,
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    )
+                }
+            }
+
+            dialogDao.updateFeedback(attemptId, item.questionId, result.feedback)
         }
     }
 
@@ -942,6 +1062,9 @@ class MobileSyncRepository(
 
         /** Ключ-заглушка для материала, который ещё не скачан с сервера. */
         private const val SERVER_MATERIAL_PREFIX = "materials/server/"
+
+        /** Верхняя граница запроса генерации: сервер принимает не больше этого числа. */
+        private const val MAX_GENERATED_QUESTIONS = 100
     }
 }
 

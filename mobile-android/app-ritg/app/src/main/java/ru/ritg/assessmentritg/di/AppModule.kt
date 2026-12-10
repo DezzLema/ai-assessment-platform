@@ -96,8 +96,8 @@ object AppModule {
 
     /**
      * Генерация вопросов и проверка ответов в app-ritg выполняются сервером (ai-agent),
-     * поэтому локальные реализации не регистрируются: только описания моделей для
-     * экрана настроек. Заглушки Mock* остаются в коде, но в DI не подключаются.
+     * поэтому локальных реализаций нет: в реестре только описания моделей для подписей.
+     * Рабочий список моделей приходит с сервера (bootstrap/`GET /api/mobile/ai`).
      */
     @Provides
     @Singleton
@@ -109,27 +109,20 @@ object AppModule {
                 description = "Создаёт вопросы по материалам аттестации на сервере; банк общий с веб-админкой"
             )
         ),
-        generators = emptyMap(),
         evaluationModels = listOf(
             AiModelInfo(
                 id = SERVER_EVALUATION_MODEL,
                 title = "Серверная проверка (ai-agent)",
                 description = "Проверяет ответы по ключевым пунктам при загрузке попытки"
             )
-        ),
-        evaluators = emptyMap()
+        )
     )
 
     @Provides
     @Singleton
     fun provideAiSettingsRepository(
-        @ApplicationContext context: Context,
-        aiModelRegistry: AiModelRegistry
-    ): AiSettingsRepository = AiSettingsRepository(
-        context = context,
-        defaultGenerationModelId = aiModelRegistry.defaultGenerationModelId,
-        defaultEvaluationModelId = aiModelRegistry.defaultEvaluationModelId
-    )
+        @ApplicationContext context: Context
+    ): AiSettingsRepository = AiSettingsRepository(context)
 
     /**
      * v8 → v9: прогресс попытки в Room, комментарий модели в журнале диалога,
@@ -225,7 +218,8 @@ object AppModule {
         attemptDao: AttemptDao,
         materialDao: MaterialDao,
         dialogLogDao: DialogLogDao,
-        materialStorage: MaterialStorage
+        materialStorage: MaterialStorage,
+        aiSettingsRepository: AiSettingsRepository
     ): MobileSyncRepository = MobileSyncRepository(
         api = mobileApi,
         tokenStore = tokenStore,
@@ -236,6 +230,7 @@ object AppModule {
         attemptDao = attemptDao,
         materialDao = materialDao,
         dialogLogDao = dialogLogDao,
-        materialStorage = materialStorage
+        materialStorage = materialStorage,
+        aiSettingsRepository = aiSettingsRepository
     )
 }

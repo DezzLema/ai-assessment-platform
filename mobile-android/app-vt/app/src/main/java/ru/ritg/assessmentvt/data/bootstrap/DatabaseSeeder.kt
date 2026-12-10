@@ -1,16 +1,7 @@
 package ru.ritg.assessmentvt.data.bootstrap
 
-import ru.ritg.assessmentvt.data.ai.ollama.FREE_GRADING_SYSTEM_PROMPT
-import ru.ritg.assessmentvt.data.ai.ollama.GENERATION_SYSTEM_PROMPT
-import ru.ritg.assessmentvt.data.ai.ollama.GRADING_SYSTEM_PROMPT
-import ru.ritg.assessmentvt.data.ai.ollama.OllamaSettings
-import ru.ritg.assessmentvt.data.ai.ollama.PromptCodes
-import ru.ritg.assessmentvt.data.local.AiDao
-import ru.ritg.assessmentvt.data.local.AiModelEntity
-import ru.ritg.assessmentvt.data.local.AiModelSettingEntity
-import ru.ritg.assessmentvt.data.local.AiPurpose
-import ru.ritg.assessmentvt.data.local.AppSettingEntity
 import ru.ritg.assessmentvt.data.local.AccessDao
+import ru.ritg.assessmentvt.data.local.AppSettingEntity
 import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.DirectionDao
 import ru.ritg.assessmentvt.data.local.DirectionEntity
@@ -19,8 +10,6 @@ import ru.ritg.assessmentvt.data.local.GradeScaleEntity
 import ru.ritg.assessmentvt.data.local.GradeScaleItemEntity
 import ru.ritg.assessmentvt.data.local.LegalDocumentEntity
 import ru.ritg.assessmentvt.data.local.LegalDocumentType
-import ru.ritg.assessmentvt.data.local.PromptTemplateEntity
-import ru.ritg.assessmentvt.data.local.PromptVersionEntity
 import ru.ritg.assessmentvt.data.local.SettingsDao
 import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.local.UserDao
@@ -36,12 +25,14 @@ import java.util.UUID
  *
  * Все шаги идемпотентны: если данные уже есть, они не перезаписываются.
  * Поэтому сид можно безопасно вызывать и после миграции со старой версии.
+ *
+ * ИИ-модели и промпты локально не создаются: они приходят с сервера
+ * (`GET /api/mobile/ai`, bootstrap), потому что модель работает в облаке.
  */
 class DatabaseSeeder(
     private val directionDao: DirectionDao,
     private val settingsDao: SettingsDao,
     private val gradeScaleDao: GradeScaleDao,
-    private val aiDao: AiDao,
     private val userDao: UserDao,
     private val accessDao: AccessDao,
     private val subjectDao: SubjectDao,
@@ -56,8 +47,6 @@ class DatabaseSeeder(
         ensureDirections()
         ensureSettings(scale)
         ensureLegalDocuments()
-        ensureAiModels()
-        ensurePrompts()
         ensureFirstAdmin()
     }
 
@@ -165,125 +154,6 @@ class DatabaseSeeder(
                     // Публичная страница документа; на сервере заменяется на реальный адрес.
                     url = "https://ulstu.ru/",
                     effectiveAt = now,
-                    createdAt = now
-                )
-            )
-        }
-    }
-
-    private suspend fun ensureAiModels() {
-        if (aiDao.countModels() > 0) return
-        val now = nowMillis()
-        val models = listOf(
-            AiModelEntity(
-                code = "ollama-generator",
-                provider = "ollama",
-                modelKey = OllamaSettings.DEFAULT_MODEL,
-                displayName = "Ollama · генерация вопросов",
-                capabilities = """{"generation":true,"evaluation":false}""",
-                defaultParameters = """{"temperature":0.6,"numCtx":8192}""",
-                createdAt = now,
-                updatedAt = now
-            ),
-            AiModelEntity(
-                code = "mock-generator",
-                provider = "internal",
-                modelKey = "mock",
-                displayName = "Заглушка (генерация)",
-                capabilities = """{"generation":true,"evaluation":false}""",
-                createdAt = now,
-                updatedAt = now
-            ),
-            AiModelEntity(
-                code = "ollama-evaluator",
-                provider = "ollama",
-                modelKey = OllamaSettings.DEFAULT_MODEL,
-                displayName = "Ollama · проверка ответов",
-                capabilities = """{"generation":false,"evaluation":true}""",
-                defaultParameters = """{"temperature":0.2,"numCtx":8192}""",
-                createdAt = now,
-                updatedAt = now
-            ),
-            AiModelEntity(
-                code = "mock-evaluator",
-                provider = "internal",
-                modelKey = "mock",
-                displayName = "Заглушка (проверка)",
-                capabilities = """{"generation":false,"evaluation":true}""",
-                createdAt = now,
-                updatedAt = now
-            )
-        )
-        models.forEach { aiDao.insertModel(it) }
-
-        val generation = aiDao.modelByCode("ollama-generator")
-        val evaluation = aiDao.modelByCode("ollama-evaluator")
-        if (generation != null) {
-            aiDao.insertSetting(
-                AiModelSettingEntity(
-                    purpose = AiPurpose.GENERATION,
-                    modelId = generation.id,
-                    isActive = true,
-                    createdAt = now,
-                    updatedAt = now
-                )
-            )
-        }
-        if (evaluation != null) {
-            aiDao.insertSetting(
-                AiModelSettingEntity(
-                    purpose = AiPurpose.EVALUATION,
-                    modelId = evaluation.id,
-                    isActive = true,
-                    createdAt = now,
-                    updatedAt = now
-                )
-            )
-        }
-    }
-
-    private suspend fun ensurePrompts() {
-        if (aiDao.countTemplates() > 0) return
-        val now = nowMillis()
-        val templates = listOf(
-            Triple(
-                PromptCodes.QUESTION_GENERATION,
-                "Генерация вопросов",
-                GENERATION_SYSTEM_PROMPT
-            ),
-            Triple(
-                PromptCodes.ANSWER_EVALUATION,
-                "Оценка ответа по ключевым пунктам",
-                GRADING_SYSTEM_PROMPT
-            ),
-            Triple(
-                PromptCodes.ANSWER_EVALUATION_FREE,
-                "Свободная оценка ответа",
-                FREE_GRADING_SYSTEM_PROMPT
-            )
-        )
-
-        templates.forEach { (code, title, body) ->
-            val template = PromptTemplateEntity(
-                code = code,
-                purpose = if (code == PromptCodes.QUESTION_GENERATION) {
-                    AiPurpose.GENERATION
-                } else {
-                    AiPurpose.EVALUATION
-                },
-                title = title,
-                createdAt = now,
-                updatedAt = now
-            )
-            aiDao.insertTemplate(template)
-            val saved = aiDao.templateByCode(code) ?: return@forEach
-            aiDao.insertVersion(
-                PromptVersionEntity(
-                    promptTemplateId = saved.id,
-                    version = 1,
-                    body = body,
-                    variables = """["language"]""",
-                    isActive = true,
                     createdAt = now
                 )
             )

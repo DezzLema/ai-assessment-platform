@@ -1,55 +1,25 @@
 package ru.ritg.assessmentvt.data.ai
 
-import android.content.Context
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
-import ru.ritg.assessmentvt.data.ai.ollama.OllamaSettings
 import ru.ritg.assessmentvt.data.local.AiDao
 import ru.ritg.assessmentvt.data.local.AiModelSettingEntity
 import ru.ritg.assessmentvt.data.local.AiPurpose
 import ru.ritg.assessmentvt.data.local.nowMillis
 
-private val Context.aiSettingsDataStore by preferencesDataStore(name = "ai_settings")
-
 /**
- * Выбранная модель и параметры подключения.
+ * Выбранная модель под каждую задачу.
  *
- * Сама выбранная модель хранится в БД (`ai_model_settings`), как требует схема;
- * в DataStore остаются только параметры соединения с Ollama (адрес и имя модели),
- * то есть конфигурация клиента, а не доменные данные.
+ * Приложение не хранит параметров подключения к модели: ни адреса, ни ключа.
+ * Модель работает в облаке за сервером (ai-agent), а ключ API есть только на сервере.
+ * Здесь остаётся лишь зеркало серверной настройки: выбранная модель помечается
+ * активной в `ai_model_settings`, чтобы экран настроек и офлайн-кэш показывали то же,
+ * что и веб-админка. Сама смена модели уходит на сервер (`PATCH /api/mobile/ai/settings`).
  */
-class AiSettingsRepository(
-    private val context: Context,
-    private val aiDao: AiDao,
-    private val defaultGenerationModelId: String,
-    private val defaultEvaluationModelId: String
-) {
-    companion object {
-        val OLLAMA_BASE_URL = stringPreferencesKey("ollama_base_url")
-        val OLLAMA_MODEL = stringPreferencesKey("ollama_model")
-    }
+class AiSettingsRepository(private val aiDao: AiDao) {
 
-    val generationModelId: Flow<String> = aiDao.observeActiveModelCode(AiPurpose.GENERATION)
-        .map { code -> code ?: defaultGenerationModelId }
+    val generationModelId: Flow<String?> = aiDao.observeActiveModelCode(AiPurpose.GENERATION)
 
-    val evaluationModelId: Flow<String> = aiDao.observeActiveModelCode(AiPurpose.EVALUATION)
-        .map { code -> code ?: defaultEvaluationModelId }
-
-    private val ollamaBaseUrl: Flow<String> = context.aiSettingsDataStore.data.map { preferences ->
-        preferences[OLLAMA_BASE_URL] ?: OllamaSettings.DEFAULT_BASE_URL
-    }
-
-    private val ollamaModel: Flow<String> = context.aiSettingsDataStore.data.map { preferences ->
-        preferences[OLLAMA_MODEL] ?: OllamaSettings.DEFAULT_MODEL
-    }
-
-    val ollamaSettings: Flow<OllamaSettings> = combine(ollamaBaseUrl, ollamaModel) { url, model ->
-        OllamaSettings(baseUrl = url, model = model)
-    }
+    val evaluationModelId: Flow<String?> = aiDao.observeActiveModelCode(AiPurpose.EVALUATION)
 
     suspend fun setGenerationModel(modelCode: String) {
         selectModel(AiPurpose.GENERATION, modelCode)
@@ -61,6 +31,7 @@ class AiSettingsRepository(
 
     /** Выбор модели на задачу: прежняя активная настройка выключается. */
     private suspend fun selectModel(purpose: AiPurpose, modelCode: String) {
+        // Модель появляется в локальной таблице после bootstrap/`/api/mobile/ai`.
         val model = aiDao.modelByCode(modelCode) ?: return
         val now = nowMillis()
         aiDao.deactivateSettings(purpose, now)
@@ -73,17 +44,5 @@ class AiSettingsRepository(
                 updatedAt = now
             )
         )
-    }
-
-    suspend fun setOllamaBaseUrl(url: String) {
-        context.aiSettingsDataStore.edit { preferences ->
-            preferences[OLLAMA_BASE_URL] = url
-        }
-    }
-
-    suspend fun setOllamaModel(model: String) {
-        context.aiSettingsDataStore.edit { preferences ->
-            preferences[OLLAMA_MODEL] = model
-        }
     }
 }

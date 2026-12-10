@@ -154,6 +154,19 @@ data class AttemptMessageDto(
     val createdAt: String? = null
 )
 
+/** Вопрос внутри попытки: серверный балл и комментарий модели по этому ответу. */
+@Serializable
+data class AttemptQuestionDto(
+    val position: Int = 0,
+    val id: String? = null,
+    val text: String = "",
+    val maxScore: Double = 1.0,
+    val status: String = "not_answered",
+    val answer: String? = null,
+    val score: Double? = null,
+    val feedback: String? = null
+)
+
 @Serializable
 data class AttemptDto(
     val id: String,
@@ -176,6 +189,8 @@ data class AttemptDto(
     val needsReview: Boolean = false,
     val source: String = "android",
     val result: kotlinx.serialization.json.JsonObject? = null,
+    /** Сервер пересчитал ответы и вернул балл/комментарий по каждому вопросу. */
+    val questions: List<AttemptQuestionDto> = emptyList(),
     val messages: List<AttemptMessageDto> = emptyList()
 )
 

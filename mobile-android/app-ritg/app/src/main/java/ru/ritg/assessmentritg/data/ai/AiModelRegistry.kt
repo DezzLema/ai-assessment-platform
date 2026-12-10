@@ -1,20 +1,16 @@
 package ru.ritg.assessmentritg.data.ai
 
-import ru.ritg.assessmentritg.data.repository.AnswerEvaluator
-
 /**
- * Список моделей ИИ для экрана настроек.
+ * Список моделей ИИ для подписей на экране настроек.
  *
- * В app-ritg генерация вопросов и проверка ответов выполняются сервером (ai-agent),
- * поэтому здесь регистрируются только описания («серверная модель»), а локальных
- * реализаций нет. Классы-заглушки (Mock*) остаются в коде как образец, но в DI не
- * подключаются и в интерфейсе не появляются.
+ * В app-ritg генерация вопросов и проверка ответов выполняются сервером (ai-agent)
+ * облачной моделью, поэтому здесь регистрируются только описания моделей, а локальных
+ * реализаций нет. Рабочий список моделей приходит с сервера (bootstrap/`/api/mobile/ai`)
+ * и показывается на экране; реестр задаёт подписи, пока сервер не ответил.
  */
 class AiModelRegistry(
     val generationModels: List<AiModelInfo>,
-    private val generators: Map<String, QuestionGenerator> = emptyMap(),
-    val evaluationModels: List<AiModelInfo>,
-    private val evaluators: Map<String, AnswerEvaluator> = emptyMap()
+    val evaluationModels: List<AiModelInfo>
 ) {
     val defaultGenerationModelId: String = generationModels.first().id
     val defaultEvaluationModelId: String = evaluationModels.first().id
@@ -24,15 +20,9 @@ class AiModelRegistry(
         require(evaluationModels.isNotEmpty()) { "Нужна хотя бы одна модель проверки" }
     }
 
-    fun questionGenerator(id: String): QuestionGenerator =
-        generators[id] ?: generators.getValue(defaultGenerationModelId)
-
-    fun answerEvaluator(id: String): AnswerEvaluator =
-        evaluators[id] ?: evaluators.getValue(defaultEvaluationModelId)
-
-    fun generationModelTitle(id: String): String =
+    fun generationModelTitle(id: String?): String =
         generationModels.firstOrNull { it.id == id }?.title ?: generationModels.first().title
 
-    fun evaluationModelTitle(id: String): String =
+    fun evaluationModelTitle(id: String?): String =
         evaluationModels.firstOrNull { it.id == id }?.title ?: evaluationModels.first().title
 }

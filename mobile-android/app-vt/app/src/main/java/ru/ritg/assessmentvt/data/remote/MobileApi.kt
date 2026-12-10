@@ -46,6 +46,13 @@ interface MobileApi {
     @GET("api/mobile/bootstrap")
     suspend fun bootstrap(): BootstrapResponse
 
+    /**
+     * Банк вопросов предмета для прохождения теста (`GET /api/mobile/subjects/{id}/questions`).
+     * Вопросы приходят с сервера: локальная генерация в приложении не выполняется.
+     */
+    @GET("api/mobile/subjects/{id}/questions")
+    suspend fun subjectQuestions(@Path("id") subjectId: String): QuestionsResponse
+
     /** Материалы предмета, доступные студенту (только опубликованный активный предмет). */
     @GET("api/mobile/subjects/{id}/materials")
     suspend fun subjectMaterials(@Path("id") subjectId: String): MaterialsResponse
@@ -88,6 +95,16 @@ interface MobileApi {
         @Path("id") subjectId: String,
         @Body body: JsonObject
     ): QuestionResponse
+
+    /**
+     * Генерация вопросов по материалам предмета в облаке на сервере (ai-agent).
+     * Доступно администратору и преподавателю; созданные вопросы сразу попадают в банк.
+     */
+    @POST("api/mobile/admin/subjects/{id}/questions/generate")
+    suspend fun generateQuestions(
+        @Path("id") subjectId: String,
+        @Body body: JsonObject
+    ): QuestionsResponse
 
     @PATCH("api/mobile/admin/subjects/{id}/questions/{questionId}")
     suspend fun updateQuestion(

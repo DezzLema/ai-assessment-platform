@@ -273,4 +273,110 @@ class MobileApiTest {
         assertEquals("Комментарий", messages[2].content)
         assertEquals("/api/mobile/attempts/a-1/messages", server.takeRequest().path)
     }
+
+    @Test
+    fun `exam question bank comes from the server`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": [
+                    {
+                      "id": "q-1",
+                      "subjectId": "s-1",
+                      "text": "Что такое регрессионное тестирование?",
+                      "maxScore": 2.0,
+                      "points": [
+                        {"position": 1, "text": "Проверка после изменений", "weight": 1.0}
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+
+        val questions = api.subjectQuestions("s-1").data
+
+        assertEquals(1, questions.size)
+        assertEquals("q-1", questions.single().id)
+        assertEquals("Что такое регрессионное тестирование?", questions.single().text)
+        assertEquals(2.0, questions.single().maxScore, 0.001)
+        assertEquals("Проверка после изменений", questions.single().points.single().text)
+        assertEquals("/api/mobile/subjects/s-1/questions", server.takeRequest().path)
+    }
+
+    @Test
+    fun `question generation posts count and parses created bank`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": [
+                    {
+                      "id": "q-9",
+                      "subjectId": "s-1",
+                      "text": "Зачем нужно модульное тестирование?",
+                      "maxScore": 1.0,
+                      "isGenerated": true,
+                      "points": [
+                        {"position": 1, "text": "Ловит ошибки в модулях", "weight": 1.0}
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+
+        val created = api.generateQuestions(
+            "s-1",
+            buildJsonObject { put("count", 5) }
+        ).data
+
+        val request = server.takeRequest()
+        assertEquals("/api/mobile/admin/subjects/s-1/questions/generate", request.path)
+        assertEquals("POST", request.method)
+        assertTrue(request.body.readUtf8().contains("\"count\":5"))
+        assertEquals("q-9", created.single().id)
+        assertEquals(true, created.single().isGenerated)
+        assertEquals("Ловит ошибки в модулях", created.single().points.single().text)
+    }
+
+    @Test
+    fun `attempt upload parses per-question server feedback`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": {
+                    "id": "a-1",
+                    "status": "graded",
+                    "percent": 50.0,
+                    "gradeCode": "3",
+                    "needsReview": false,
+                    "questions": [
+                      {
+                        "position": 1,
+                        "text": "Что такое регрессионное тестирование?",
+                        "maxScore": 2.0,
+                        "status": "graded",
+                        "score": 1.0,
+                        "feedback": "Не хватает примера."
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val data = api.uploadAttempt(buildJsonObject { put("id", "a-1") }).data
+
+        assertEquals(50.0, data.percent!!, 0.001)
+        assertEquals(1, data.questions.size)
+        assertEquals(1, data.questions.single().position)
+        assertEquals(1.0, data.questions.single().score!!, 0.001)
+        assertEquals("Не хватает примера.", data.questions.single().feedback)
+    }
 }

@@ -27,6 +27,18 @@ interface DialogDao {
     @Query("SELECT COUNT(*) FROM dialog_messages WHERE attemptId = :attemptId")
     suspend fun countForAttempt(attemptId: String): Int
 
+    /**
+     * Обновляет комментарий модели по вопросу: сначала пишется «Ожидает проверки»,
+     * а после ответа сервера — его балл и комментарий.
+     */
+    @Query(
+        """
+        UPDATE dialog_messages SET content = :content
+        WHERE attemptId = :attemptId AND questionId = :questionId AND messageType = 'feedback'
+        """
+    )
+    suspend fun updateFeedback(attemptId: String, questionId: String?, content: String)
+
     /** Удаляет лог попытки — нужен при повторной проверке после сбоя. */
     @Query("DELETE FROM dialog_messages WHERE attemptId = :attemptId")
     suspend fun deleteForAttempt(attemptId: String)

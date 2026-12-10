@@ -28,7 +28,6 @@ fun GenerateQuestionsDialog(
     onClose: () -> Unit
 ) {
     val state by viewModel.generationState.collectAsState()
-    val modelTitle by viewModel.generationModelTitle.collectAsState()
     var count by remember(subject.subjectId) {
         mutableStateOf((subject.questionsCount.takeIf { it > 0 } ?: 10).toString())
     }
@@ -40,14 +39,8 @@ fun GenerateQuestionsDialog(
         text = {
             Column {
                 Text(
-                    text = "Модель: $modelTitle",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Вопросы создаются по прикреплённым материалам предмета " +
-                        "и сохраняются в банк вместе с ключевыми пунктами.",
+                    text = "Вопросы создаёт облачная модель на сервере по прикреплённым " +
+                        "материалам предмета. Готовые вопросы сохраняются в общий банк.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
