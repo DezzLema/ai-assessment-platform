@@ -144,7 +144,7 @@ Android (оба приложения) и iOS — все клиенты рабо�
 
 - `GET /api/attempts` — как раньше (плоский список для экрана «Все попытки»),
   добавить фильтры `subject_id`, `status`, `user_id`, `from`, `to`, `per_page`.
-- `GET /api/attempts/export?format=csv` — выгрузка результатов (admin/teacher).
+- `GET /api/attempts/export` — выгрузка результатов в CSV с учётом фильтров (admin/teacher).
 - `PATCH /api/admin/users/{user}` — ФИО и направление (admin).
 - `POST /api/me/password` — смена своего пароля (`current_password`,
   `password`, `password_confirmation`), отзывает остальные токены.
