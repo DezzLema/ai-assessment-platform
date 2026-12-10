@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.AssessmentAppRitg" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ritg_paper</item>
+        <item name="android:statusBarColor">@color/ritg_paper</item>
+        <item name="android:navigationBarColor">@color/ritg_paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/ritg_blue</item>
+    </style>
+</resources>

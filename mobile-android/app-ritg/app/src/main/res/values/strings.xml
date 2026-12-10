@@ -1,0 +1,10 @@
+<resources>
+
+    <string name="app_name">РИТГ · Аттестация</string>
+
+    <string name="brand_short">РИТГ</string>
+    <string name="brand_portal">Корпоративный портал</string>
+    <string name="brand_tagline">Аттестация сотрудников</string>
+
+    <string name="mic_permission_rationale">Микрофон нужен для голосового ввода ответа и озвучивания вопросов.</string>
+</resources>
