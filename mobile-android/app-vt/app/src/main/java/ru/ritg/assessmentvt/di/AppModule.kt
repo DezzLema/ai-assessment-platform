@@ -21,6 +21,7 @@ import ru.ritg.assessmentvt.data.bootstrap.DatabaseSeeder
 import ru.ritg.assessmentvt.data.local.*
 import ru.ritg.assessmentvt.data.local.migration.MIGRATION_9_10
 import ru.ritg.assessmentvt.data.local.migration.MIGRATION_10_11
+import ru.ritg.assessmentvt.data.remote.GenerationJobStore
 import ru.ritg.assessmentvt.data.remote.MobileApi
 import ru.ritg.assessmentvt.data.remote.MobileApiFactory
 import ru.ritg.assessmentvt.data.remote.TokenStore
@@ -197,6 +198,11 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideGenerationJobStore(@ApplicationContext context: Context): GenerationJobStore =
+        GenerationJobStore(context)
+
+    @Provides
+    @Singleton
     fun provideMobileApi(tokenStore: TokenStore): MobileApi =
         MobileApiFactory(tokenStore).create()
 
@@ -232,7 +238,8 @@ object AppModule {
         evaluationDao: EvaluationDao,
         aiDao: AiDao,
         gradeScaleDao: GradeScaleDao,
-        materialStorage: MaterialStorage
+        materialStorage: MaterialStorage,
+        generationJobStore: GenerationJobStore
     ): MobileSyncRepository = MobileSyncRepository(
         api = mobileApi,
         tokenStore = tokenStore,
@@ -246,7 +253,8 @@ object AppModule {
         evaluationDao = evaluationDao,
         aiDao = aiDao,
         gradeScaleDao = gradeScaleDao,
-        materialStorage = materialStorage
+        materialStorage = materialStorage,
+        generationJobStore = generationJobStore
     )
 
     // --- Репозитории ---

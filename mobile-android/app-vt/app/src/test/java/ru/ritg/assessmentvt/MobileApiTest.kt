@@ -307,40 +307,65 @@ class MobileApiTest {
     }
 
     @Test
-    fun `question generation posts count and parses created bank`() = runBlocking {
+    fun `question generation start returns job id and posts count`() = runBlocking {
         server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
+            MockResponse().setResponseCode(202).setBody(
                 """
                 {
-                  "data": [
-                    {
-                      "id": "q-9",
-                      "subjectId": "s-1",
-                      "text": "Зачем нужно модульное тестирование?",
-                      "maxScore": 1.0,
-                      "isGenerated": true,
-                      "points": [
-                        {"position": 1, "text": "Ловит ошибки в модулях", "weight": 1.0}
-                      ]
-                    }
-                  ]
+                  "data": {
+                    "jobId": "job-1",
+                    "status": "queued",
+                    "requested": 3,
+                    "created": 0,
+                    "error": null
+                  }
                 }
                 """.trimIndent()
             )
         )
 
-        val created = api.generateQuestions(
+        val job = api.startQuestionGeneration(
             "s-1",
-            buildJsonObject { put("count", 5) }
+            buildJsonObject { put("count", 3) }
         ).data
 
         val request = server.takeRequest()
         assertEquals("/api/mobile/admin/subjects/s-1/questions/generate", request.path)
         assertEquals("POST", request.method)
-        assertTrue(request.body.readUtf8().contains("\"count\":5"))
-        assertEquals("q-9", created.single().id)
-        assertEquals(true, created.single().isGenerated)
-        assertEquals("Ловит ошибки в модулях", created.single().points.single().text)
+        assertTrue(request.body.readUtf8().contains("\"count\":3"))
+        assertEquals("job-1", job.jobId)
+        assertEquals("queued", job.status)
+        assertEquals(3, job.requested)
+        assertEquals(0, job.created)
+        assertEquals(null, job.error)
+    }
+
+    @Test
+    fun `generation status reports created of requested`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": {
+                    "jobId": "job-1",
+                    "status": "running",
+                    "requested": 3,
+                    "created": 1,
+                    "error": null
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val job = api.generationStatus("job-1").data
+
+        val request = server.takeRequest()
+        assertEquals("/api/mobile/admin/questions/generate/job-1", request.path)
+        assertEquals("GET", request.method)
+        assertEquals("running", job.status)
+        assertEquals(1, job.created)
+        assertEquals(3, job.requested)
     }
 
     @Test

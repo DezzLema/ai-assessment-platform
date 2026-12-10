@@ -46,13 +46,15 @@ class MobileApiFactory(
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
             /*
-             * Генерация вопросов в облаке занимает десятки секунд на один вопрос,
-             * поэтому для этого запроса поднимаем таймаут чтения: иначе клиент
-             * обрывает соединение раньше, чем модель ответит.
+             * Генерация вопросов в облаке занимает десятки секунд на один вопрос.
+             * Пути старта (`POST .../questions/generate`) и опроса статуса
+             * (`GET .../questions/generate/{jobId}`) получают повышенный таймаут чтения,
+             * чтобы клиент не обрывал соединение раньше, чем ответит сервер.
              */
             .addInterceptor { chain ->
                 val request = chain.request()
-                if (request.url.encodedPath.endsWith("/questions/generate")) {
+                val path = request.url.encodedPath
+                if (path.contains("/questions/generate")) {
                     chain.withReadTimeout(600, TimeUnit.SECONDS).proceed(request)
                 } else {
                     chain.proceed(request)

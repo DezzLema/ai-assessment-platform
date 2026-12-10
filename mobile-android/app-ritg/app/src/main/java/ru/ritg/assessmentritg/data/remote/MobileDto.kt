@@ -225,6 +225,22 @@ data class QuestionResponse(val data: QuestionDto)
 @Serializable
 data class QuestionsResponse(val data: List<QuestionDto> = emptyList())
 
+/**
+ * Задание фоновой генерации вопросов: `jobId` приходит из ответа 202 на старт,
+ * дальше по нему опрашивается прогресс (`status`, `requested`, `created`, `error`).
+ */
+@Serializable
+data class GenerationJobDto(
+    val jobId: String,
+    val status: String = "queued",
+    val requested: Int = 0,
+    val created: Int = 0,
+    val error: String? = null
+)
+
+@Serializable
+data class GenerationJobResponse(val data: GenerationJobDto)
+
 @Serializable
 data class MaterialResponse(val data: MaterialDto)
 

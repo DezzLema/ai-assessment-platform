@@ -65,6 +65,9 @@ fun AdminPanelScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshFromServer()
+                // Генерация на сервере продолжается и в фоне: возобновляем опрос задания,
+                // если процесс успел пересоздать ViewModel.
+                viewModel.restoreGenerationJobs()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -459,6 +462,7 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
     var showGenerationDialog by remember { mutableStateOf(false) }
 
     val questions by viewModel.questions.collectAsState()
+    val generationStates by viewModel.generationStates.collectAsState()
 
     val examQuestionsCount = selectedSubject?.let { subject ->
         if (subject.questionsCount in 1..questions.size) subject.questionsCount else questions.size
@@ -467,7 +471,8 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
     LaunchedEffect(selectedSubject) {
         selectedSubject?.let { subject ->
             viewModel.loadQuestionsForSubject(subject.subjectId)
-            viewModel.clearGenerationState()
+            // Задание могло остаться с прошлого визита: восстанавливаем опрос и баннер.
+            viewModel.resumeGeneration(subject.subjectId)
         }
     }
 
@@ -509,13 +514,26 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
                 }
                 OutlinedButton(
                     onClick = {
-                        viewModel.clearGenerationState()
+                        // Диалог лишь показывает состояние: активное задание не сбрасываем.
                         showGenerationDialog = true
                     },
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Сгенерировать ИИ", fontSize = 12.sp)
                 }
+            }
+
+            // Баннер виден и при закрытом диалоге: генерация продолжается на сервере.
+            val generationJob = selectedSubject?.let { generationStates[it.subjectId] }
+            if (generationJob != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                GenerationBanner(
+                    job = generationJob,
+                    onOpen = { showGenerationDialog = true },
+                    onDismiss = {
+                        selectedSubject?.let { viewModel.dismissGeneration(it.subjectId) }
+                    }
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))

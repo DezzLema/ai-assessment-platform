@@ -45,6 +45,8 @@ import ru.ritg.assessmentritg.data.remote.MobileApi
 import ru.ritg.assessmentritg.data.remote.MobileJson
 import ru.ritg.assessmentritg.data.remote.QuestionDto
 import ru.ritg.assessmentritg.data.remote.SubjectDto
+import ru.ritg.assessmentritg.data.model.GenerationJob
+import ru.ritg.assessmentritg.data.remote.GenerationJobStore
 import ru.ritg.assessmentritg.data.remote.TokenStore
 import ru.ritg.assessmentritg.data.remote.UserDto
 import java.io.IOException
@@ -136,7 +138,8 @@ class MobileSyncRepository(
     private val materialDao: MaterialDao,
     private val dialogLogDao: DialogLogDao,
     private val materialStorage: MaterialStorage,
-    private val aiSettingsRepository: AiSettingsRepository
+    private val aiSettingsRepository: AiSettingsRepository,
+    private val generationJobStore: GenerationJobStore
 ) {
 
     fun hasSession(): Boolean = tokenStore.hasToken()
@@ -221,6 +224,8 @@ class MobileSyncRepository(
     suspend fun logout() {
         runCatching { api.logout() }
         tokenStore.clear()
+        // Задания генерации привязаны к сессии: после выхода опрос возобновлять нечем.
+        generationJobStore.clearAll()
     }
 
     /**
@@ -716,19 +721,42 @@ class MobileSyncRepository(
         }
 
     /**
-     * Генерация вопросов по материалам на сервере (ai-agent). Доступно админу и
-     * преподавателю; сервер сохраняет вопросы в банк и возвращает созданные.
+     * Запуск генерации вопросов по материалам на сервере (ai-agent).
+     *
+     * Сервер отвечает 202 и `jobId` сразу, а вопросы создаёт в фоне. Задание
+     * запоминается за аттестацией, чтобы опрос продолжился после закрытия диалога
+     * или перезапуска приложения. Доступно админу и преподавателю.
      */
-    suspend fun generateQuestions(subject: SubjectEntity, count: Int): RemoteResult<Int> =
-        authorizedCall {
-            val externalId = requireExternalId(subject.externalId, subject.title)
-            val created = api.generateQuestions(
+    suspend fun startQuestionGeneration(
+        subject: SubjectEntity,
+        count: Int
+    ): RemoteResult<GenerationJob> = authorizedCall {
+        val externalId = requireExternalId(subject.externalId, subject.title)
+        val job = GenerationJob.from(
+            api.startQuestionGeneration(
                 externalId,
                 buildJsonObject { put("count", count.coerceIn(1, MAX_GENERATED_QUESTIONS)) }
             ).data
-            created.forEach { applyQuestion(it, subject.id) }
-            created.size
-        }
+        )
+        generationJobStore.save(subject.id.toString(), job.jobId)
+        job
+    }
+
+    /** Прогресс задания; на `done` вопросы уже лежат в банке на сервере. */
+    suspend fun questionGenerationStatus(jobId: String): RemoteResult<GenerationJob> =
+        authorizedCall { GenerationJob.from(api.generationStatus(jobId).data) }
+
+    /** Сохранённое задание аттестации (переживает перезапуск процесса). */
+    fun storedGenerationJob(subjectId: Int): String? =
+        generationJobStore.jobId(subjectId.toString())
+
+    /** Аттестации, для которых сохранено незавершённое задание. */
+    fun storedGenerationSubjects(): List<Int> = generationJobStore.subjectIds()
+        .mapNotNull { it.toIntOrNull() }
+
+    /** Задание завершено или отменено — больше его не опрашиваем. */
+    fun forgetGenerationJob(subjectId: Int) =
+        generationJobStore.clear(subjectId.toString())
 
     // --- ИИ: модели и выбранная модель ---
 

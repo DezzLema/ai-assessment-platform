@@ -97,14 +97,19 @@ interface MobileApi {
     ): QuestionResponse
 
     /**
-     * Генерация вопросов по материалам предмета на сервере (ai-agent).
-     * Доступно администратору и преподавателю; созданные вопросы сохраняются в банк.
+     * Запуск генерации вопросов по материалам предмета на сервере (ai-agent).
+     * Сервер отвечает 202 и `jobId`: вопросы создаются в фоне, запрос не ждёт модель.
+     * Доступно администратору и преподавателю.
      */
     @POST("api/mobile/admin/subjects/{id}/questions/generate")
-    suspend fun generateQuestions(
+    suspend fun startQuestionGeneration(
         @Path("id") subjectId: String,
         @Body body: JsonObject
-    ): QuestionsResponse
+    ): GenerationJobResponse
+
+    /** Прогресс фоновой генерации; опрашивается каждые ~2 с до `done`/`failed`. */
+    @GET("api/mobile/admin/questions/generate/{jobId}")
+    suspend fun generationStatus(@Path("jobId") jobId: String): GenerationJobResponse
 
     @PATCH("api/mobile/admin/subjects/{id}/questions/{questionId}")
     suspend fun updateQuestion(

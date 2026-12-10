@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +30,7 @@ import ru.ritg.assessmentvt.data.local.UserDao
 import ru.ritg.assessmentvt.data.local.UserRole
 import ru.ritg.assessmentvt.data.local.UserRow
 import ru.ritg.assessmentvt.data.local.nowMillis
+import ru.ritg.assessmentvt.data.model.GenerationJob
 import ru.ritg.assessmentvt.data.repository.AuditRepository
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.RemoteResult
@@ -36,6 +39,7 @@ import ru.ritg.assessmentvt.data.repository.UserChangeResult
 import ru.ritg.assessmentvt.utils.parseDate
 import ru.ritg.assessmentvt.utils.deadlineEndOfDay
 import javax.inject.Inject
+import kotlin.coroutines.coroutineContext
 
 data class MaterialsUiState(
     val subjectId: String? = null,
@@ -44,13 +48,6 @@ data class MaterialsUiState(
     val materials: List<MaterialEntity> = emptyList(),
     val error: String? = null
 )
-
-sealed interface QuestionGenerationState {
-    data object Idle : QuestionGenerationState
-    data object Loading : QuestionGenerationState
-    data class Success(val count: Int) : QuestionGenerationState
-    data class Error(val message: String) : QuestionGenerationState
-}
 
 /**
  * Панель администратора/преподавателя.
@@ -87,8 +84,18 @@ class AdminViewModel @Inject constructor(
     private val _materialsState = MutableStateFlow(MaterialsUiState())
     val materialsState: StateFlow<MaterialsUiState> = _materialsState.asStateFlow()
 
-    private val _generationState = MutableStateFlow<QuestionGenerationState>(QuestionGenerationState.Idle)
-    val generationState: StateFlow<QuestionGenerationState> = _generationState.asStateFlow()
+    /**
+     * Фоновая генерация по предметам: `subjectId -> задание`.
+     *
+     * Опрос статуса живёт в [viewModelScope], а не в диалоге, поэтому закрытие диалога
+     * или уход в фон не останавливают прогресс. Задание сохраняется в SharedPreferences,
+     * поэтому после перезапуска процесса опрос восстанавливается с того же `jobId`.
+     */
+    private val _generationStates = MutableStateFlow<Map<String, GenerationJob>>(emptyMap())
+    val generationStates: StateFlow<Map<String, GenerationJob>> = _generationStates.asStateFlow()
+
+    /** Активные циклы опроса по предметам: второй цикл на предмет не запускается. */
+    private val generationPollers = mutableMapOf<String, Job>()
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
@@ -102,6 +109,8 @@ class AdminViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { _currentRole.value = resolveCurrentRole() }
+        // Генерация могла идти, пока приложение было закрыто: вспоминаем сохранённые задания.
+        restoreGenerationJobs()
     }
 
     private suspend fun resolveCurrentRole(): UserRole? {
@@ -460,35 +469,155 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    fun clearGenerationState() {
-        _generationState.value = QuestionGenerationState.Idle
-    }
+    // --- Фоновая генерация вопросов ---
 
     /**
-     * Генерирует вопросы по материалам теста в облаке на сервере
-     * (`POST /api/mobile/admin/subjects/{id}/questions/generate`).
-     * Сервер сам читает прикреплённые материалы, пишет вопросы облачной моделью
-     * и сохраняет их в банк, поэтому приложение не извлекает текст PDF/DOCX локально.
+     * Запускает генерацию на сервере (`POST .../questions/generate`, HTTP 202).
+     *
+     * Запрос больше не ждёт модель: сервер сразу возвращает `jobId`, а прогресс
+     * приходит отдельными опросами. Пока задание активно, повторный запуск по тому же
+     * предмету игнорируется, чтобы не создавать дубли.
      */
     fun generateQuestions(subjectId: String, count: Int) {
         viewModelScope.launch {
-            _generationState.value = QuestionGenerationState.Loading
+            if (_generationStates.value[subjectId]?.isActive == true) return@launch
 
             val subject = subjectDao.subjectById(subjectId)
             if (subject == null) {
-                _generationState.value = QuestionGenerationState.Error("Тест не найден")
+                _message.value = "Тест не найден"
                 return@launch
             }
             if (count <= 0) {
-                _generationState.value = QuestionGenerationState.Error(
-                    "Укажите, сколько вопросов создать"
-                )
+                _message.value = "Укажите, сколько вопросов создать"
                 return@launch
             }
 
-            when (val remote = mobileSync.generateQuestions(subjectId, count)) {
+            // Оптимистичное состояние: прогресс-бар появляется сразу после нажатия.
+            publishGeneration(
+                subjectId,
+                GenerationJob(
+                    jobId = "",
+                    status = GenerationJob.STATUS_QUEUED,
+                    requested = count,
+                    created = 0
+                )
+            )
+
+            when (val remote = mobileSync.startQuestionGeneration(subjectId, count)) {
                 is RemoteResult.Success -> {
-                    // Банк мог измениться и на сервере: забираем актуальный список.
+                    val job = remote.value
+                    publishGeneration(subjectId, job)
+
+                    val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
+                    auditRepository.log(
+                        actorId = actorId,
+                        action = AuditRepository.ACTION_QUESTION_GENERATED,
+                        entityType = "subject",
+                        entityId = subjectId,
+                        after = auditRepository.snapshot(
+                            "requested" to count,
+                            "jobId" to job.jobId,
+                            "model" to SERVER_GENERATION_TITLE
+                        )
+                    )
+                    startGenerationPolling(subjectId, job, immediate = false)
+                }
+
+                is RemoteResult.Failure -> {
+                    clearGeneration(subjectId)
+                    _message.value = remote.message
+                }
+
+                // Нет токена: задание не создать. Это не ожидание модели, а отсутствие входа.
+                is RemoteResult.Skipped -> {
+                    clearGeneration(subjectId)
+                    _message.value = "Требуется вход в систему"
+                }
+            }
+        }
+    }
+
+    /**
+     * Возобновляет опрос сохранённого задания предмета: вызывается при открытии вкладки
+     * «Вопросы», выборе предмета и возвращении приложения на экран.
+     */
+    fun resumeGeneration(subjectId: String) {
+        val jobId = mobileSync.storedGenerationJob(subjectId) ?: return
+        val current = _generationStates.value[subjectId]
+        if (current?.jobId == jobId && current.isActive && generationPollers[subjectId]?.isActive == true) {
+            return
+        }
+        val restored = GenerationJob.restored(jobId)
+        publishGeneration(subjectId, restored)
+        startGenerationPolling(subjectId, restored, immediate = true)
+    }
+
+    /** Восстанавливает опрос всех сохранённых заданий (после перезапуска процесса). */
+    fun restoreGenerationJobs() {
+        if (!mobileSync.hasSession()) return
+        mobileSync.storedGenerationSubjects().forEach { subjectId ->
+            resumeGeneration(subjectId)
+        }
+    }
+
+    /** Скрывает из UI завершённое или упавшее задание (кнопка «Скрыть» у баннера). */
+    fun dismissGeneration(subjectId: String) {
+        val job = _generationStates.value[subjectId] ?: return
+        // Активное задание не сбрасываем: генерация на сервере ещё идёт.
+        if (job.isActive) return
+        generationPollers.remove(subjectId)?.cancel()
+        clearGeneration(subjectId)
+    }
+
+    /**
+     * Цикл опроса статуса в [viewModelScope]: `delay(2 c)` между запросами.
+     *
+     * Останавливается на `done`/`failed`. На `done` подтягивает свежий банк вопросов
+     * (сервер уже сохранил их) и снимает задание с хранения; на `failed` показывает
+     * серверный текст ошибки. При временной недоступности сети опрос продолжается,
+     * а `jobId` остаётся в хранилище, чтобы вернуться к заданию позже.
+     */
+    private fun startGenerationPolling(
+        subjectId: String,
+        initial: GenerationJob,
+        immediate: Boolean
+    ) {
+        generationPollers.remove(subjectId)?.cancel()
+        generationPollers[subjectId] = viewModelScope.launch {
+            var job = initial
+            var polls = 0
+            var failures = 0
+            var delayBeforePoll = !immediate
+
+            while (job.isActive && polls < MAX_GENERATION_POLLS) {
+                if (delayBeforePoll) delay(GENERATION_POLL_INTERVAL_MS)
+                delayBeforePoll = true
+
+                val status = mobileSync.questionGenerationStatus(job.jobId)
+                polls++
+                val next = (status as? RemoteResult.Success)?.value
+                if (next == null) {
+                    failures++
+                    if (failures >= MAX_GENERATION_POLL_FAILURES) break
+                    continue
+                }
+                failures = 0
+                job = next
+                publishGeneration(subjectId, job)
+            }
+
+            when {
+                job.isFailed -> {
+                    mobileSync.forgetGenerationJob(subjectId)
+                    publishGeneration(subjectId, job)
+                    _message.value = job.error ?: "Не удалось сгенерировать вопросы"
+                }
+
+                job.isDone -> {
+                    mobileSync.forgetGenerationJob(subjectId)
+                    publishGeneration(subjectId, job)
+
+                    // Вопросы уже в банке на сервере — забираем актуальный список.
                     mobileSync.pullSubjectQuestions(subjectId)
                     loadQuestionsForSubject(subjectId)
 
@@ -499,20 +628,31 @@ class AdminViewModel @Inject constructor(
                         entityType = "subject",
                         entityId = subjectId,
                         after = auditRepository.snapshot(
-                            "generated" to remote.value,
+                            "generated" to job.created,
+                            "requested" to job.requested,
+                            "jobId" to job.jobId,
                             "model" to SERVER_GENERATION_TITLE
                         )
                     )
-                    _generationState.value = QuestionGenerationState.Success(remote.value)
+                    _message.value = "Готово: добавлено ${job.created} из ${job.requested}"
                 }
 
-                is RemoteResult.Failure -> _generationState.value =
-                    QuestionGenerationState.Error(remote.message)
-
-                is RemoteResult.Skipped -> _generationState.value =
-                    QuestionGenerationState.Error("Нет связи с сервером. Повторите позже.")
+                // Лимит опроса или обрыв связи: задание остаётся в хранилище,
+                // опрос возобновится при возврате на вкладку.
+                else -> Unit
             }
+
+            val self = coroutineContext[Job]
+            if (generationPollers[subjectId] === self) generationPollers.remove(subjectId)
         }
+    }
+
+    private fun publishGeneration(subjectId: String, job: GenerationJob) {
+        _generationStates.update { states -> states + (subjectId to job) }
+    }
+
+    private fun clearGeneration(subjectId: String) {
+        _generationStates.update { states -> states - subjectId }
     }
 
     // --- Материалы предмета ---
@@ -660,5 +800,14 @@ class AdminViewModel @Inject constructor(
     private companion object {
         /** Модель работает в облаке за сервером; в приложении это только подпись. */
         const val SERVER_GENERATION_TITLE = "Облачная модель на сервере"
+
+        /** Интервал опроса статуса генерации: сервер обновляет счётчик по мере работы. */
+        const val GENERATION_POLL_INTERVAL_MS = 2_000L
+
+        /** Ограничение на длительный опрос (~20 минут), дальше — по возвращении на вкладку. */
+        const val MAX_GENERATION_POLLS = 600
+
+        /** Сколько подряд неудачных опросов терпим, прежде чем остановиться. */
+        const val MAX_GENERATION_POLL_FAILURES = 5
     }
 }

@@ -105,6 +105,8 @@ fun AdminPanelScreen(
     OnResume {
         viewModel.loadUsers()
         viewModel.loadSubjects()
+        // Генерация на сервере продолжается и в фоне: возобновляем опрос задания.
+        viewModel.restoreGenerationJobs()
     }
 
     Scaffold(
@@ -744,6 +746,7 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
     var showGenerationDialog by remember { mutableStateOf(false) }
 
     val questions by viewModel.questions.collectAsState()
+    val generationStates by viewModel.generationStates.collectAsState()
 
     val examQuestionsCount = selectedSubject?.let { subject ->
         if (subject.questionsCount in 1..questions.size) subject.questionsCount else questions.size
@@ -752,7 +755,8 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
     LaunchedEffect(selectedSubject) {
         selectedSubject?.let { subject ->
             viewModel.loadQuestionsForSubject(subject.id)
-            viewModel.clearGenerationState()
+            // Задание могло остаться с прошлого визита: восстанавливаем опрос и баннер.
+            viewModel.resumeGeneration(subject.id)
         }
     }
 
@@ -816,7 +820,7 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                 }
                 OutlinedButton(
                     onClick = {
-                        viewModel.clearGenerationState()
+                        // Диалог лишь показывает состояние: активное задание не сбрасываем.
                         showGenerationDialog = true
                     },
                     modifier = Modifier.weight(1f),
@@ -831,6 +835,17 @@ fun QuestionsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
+            }
+
+            // Баннер виден и при закрытом диалоге: генерация продолжается на сервере.
+            val generationJob = selectedSubject?.let { generationStates[it.id] }
+            if (generationJob != null) {
+                Spacer(Modifier.height(10.dp))
+                GenerationBanner(
+                    job = generationJob,
+                    onOpen = { showGenerationDialog = true },
+                    onDismiss = { selectedSubject?.let { viewModel.dismissGeneration(it.id) } }
+                )
             }
 
             Spacer(Modifier.height(14.dp))

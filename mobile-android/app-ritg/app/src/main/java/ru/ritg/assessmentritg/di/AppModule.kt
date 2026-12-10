@@ -13,6 +13,7 @@ import ru.ritg.assessmentritg.data.ai.AiModelInfo
 import ru.ritg.assessmentritg.data.ai.AiModelRegistry
 import ru.ritg.assessmentritg.data.ai.AiSettingsRepository
 import ru.ritg.assessmentritg.data.local.*
+import ru.ritg.assessmentritg.data.remote.GenerationJobStore
 import ru.ritg.assessmentritg.data.remote.MobileApi
 import ru.ritg.assessmentritg.data.remote.MobileApiFactory
 import ru.ritg.assessmentritg.data.remote.TokenStore
@@ -203,6 +204,11 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideGenerationJobStore(@ApplicationContext context: Context): GenerationJobStore =
+        GenerationJobStore(context)
+
+    @Provides
+    @Singleton
     fun provideMobileApi(tokenStore: TokenStore): MobileApi =
         MobileApiFactory(tokenStore).create()
 
@@ -219,7 +225,8 @@ object AppModule {
         materialDao: MaterialDao,
         dialogLogDao: DialogLogDao,
         materialStorage: MaterialStorage,
-        aiSettingsRepository: AiSettingsRepository
+        aiSettingsRepository: AiSettingsRepository,
+        generationJobStore: GenerationJobStore
     ): MobileSyncRepository = MobileSyncRepository(
         api = mobileApi,
         tokenStore = tokenStore,
@@ -231,6 +238,7 @@ object AppModule {
         materialDao = materialDao,
         dialogLogDao = dialogLogDao,
         materialStorage = materialStorage,
-        aiSettingsRepository = aiSettingsRepository
+        aiSettingsRepository = aiSettingsRepository,
+        generationJobStore = generationJobStore
     )
 }

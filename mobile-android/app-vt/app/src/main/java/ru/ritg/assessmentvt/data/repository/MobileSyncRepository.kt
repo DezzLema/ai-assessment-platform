@@ -54,12 +54,14 @@ import ru.ritg.assessmentvt.data.local.UserRole
 import ru.ritg.assessmentvt.data.local.UserStatus
 import ru.ritg.assessmentvt.data.local.newId
 import ru.ritg.assessmentvt.data.local.nowMillis
+import ru.ritg.assessmentvt.data.model.GenerationJob
 import ru.ritg.assessmentvt.data.remote.AiPayloadDto
 import ru.ritg.assessmentvt.data.remote.ApiErrorDto
 import ru.ritg.assessmentvt.data.remote.AttemptQuestionDto
 import ru.ritg.assessmentvt.data.remote.AuthResponse
 import ru.ritg.assessmentvt.data.remote.BootstrapDto
 import ru.ritg.assessmentvt.data.remote.DirectionDto
+import ru.ritg.assessmentvt.data.remote.GenerationJobStore
 import ru.ritg.assessmentvt.data.remote.MobileApi
 import ru.ritg.assessmentvt.data.remote.MobileJson
 import ru.ritg.assessmentvt.data.remote.PromptDto
@@ -113,7 +115,8 @@ class MobileSyncRepository(
     private val evaluationDao: EvaluationDao,
     private val aiDao: AiDao,
     private val gradeScaleDao: GradeScaleDao,
-    private val materialStorage: MaterialStorage
+    private val materialStorage: MaterialStorage,
+    private val generationJobStore: GenerationJobStore
 ) {
 
     fun hasSession(): Boolean = tokenStore.hasToken()
@@ -187,6 +190,8 @@ class MobileSyncRepository(
     suspend fun logout() {
         runCatching { api.logout() }
         tokenStore.clear()
+        // Задания генерации привязаны к сессии: после выхода опрос возобновлять нечем.
+        generationJobStore.clearAll()
     }
 
     /**
@@ -753,18 +758,38 @@ class MobileSyncRepository(
         }
 
     /**
-     * Генерация вопросов по материалам предмета в облаке (ai-agent). Доступно админу
-     * и преподавателю; сервер сохраняет вопросы в банк и возвращает созданные.
+     * Запуск генерации вопросов по материалам предмета в облаке (ai-agent).
+     *
+     * Сервер отвечает 202 и `jobId` сразу, а вопросы создаёт в фоне. Задание
+     * запоминается за предметом, чтобы опрос продолжился после закрытия диалога
+     * или перезапуска приложения. Доступно админу и преподавателю.
      */
-    suspend fun generateQuestions(subjectId: String, count: Int): RemoteResult<Int> =
-        authorizedCall {
-            val created = api.generateQuestions(
+    suspend fun startQuestionGeneration(
+        subjectId: String,
+        count: Int
+    ): RemoteResult<GenerationJob> = authorizedCall {
+        val job = GenerationJob.from(
+            api.startQuestionGeneration(
                 subjectId,
                 buildJsonObject { put("count", count.coerceIn(1, MAX_GENERATED_QUESTIONS)) }
             ).data
-            created.forEach { applyQuestion(it, subjectId) }
-            created.size
-        }
+        )
+        generationJobStore.save(subjectId, job.jobId)
+        job
+    }
+
+    /** Прогресс задания; на `done` вопросы уже лежат в банке на сервере. */
+    suspend fun questionGenerationStatus(jobId: String): RemoteResult<GenerationJob> =
+        authorizedCall { GenerationJob.from(api.generationStatus(jobId).data) }
+
+    /** Сохранённое задание предмета (переживает перезапуск процесса). */
+    fun storedGenerationJob(subjectId: String): String? = generationJobStore.jobId(subjectId)
+
+    /** Предметы, для которых сохранено незавершённое задание. */
+    fun storedGenerationSubjects(): List<String> = generationJobStore.subjectIds()
+
+    /** Задание завершено или отменено — больше его не опрашиваем. */
+    fun forgetGenerationJob(subjectId: String) = generationJobStore.clear(subjectId)
 
     // --- Попытки ---
 
