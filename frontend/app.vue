@@ -34,9 +34,23 @@ const message = ref('')
 const errorMessage = ref('')
 const codeRequested = ref(false)
 const editingSubjectId = ref(null)
+const refreshing = ref(false)
+const lastSyncedAt = ref(null)
+const syncError = ref('')
 
 const materialFiles = reactive({})
 const materialInputKeys = reactive({})
+const bankMaterialFiles = reactive({})
+const bankMaterialInputKeys = reactive({})
+
+// Интервал фонового обновления: данные пишут ещё и Android/iOS,
+// поэтому вкладка админки сама подтягивает изменения с сервера.
+const REFRESH_INTERVAL_MS = 25000
+let autoRefreshTimer = null
+
+const lastSyncLabel = computed(() =>
+  lastSyncedAt.value ? lastSyncedAt.value.toLocaleTimeString('ru-RU') : '',
+)
 
 const isManager = computed(() =>
   ['admin', 'staff'].includes(user.value?.role),
@@ -167,13 +181,16 @@ async function loadDashboard() {
   }
 
   await loadAdminExtras()
+
+  lastSyncedAt.value = new Date()
+  syncError.value = ''
 }
 
-async function loadAdminExtras() {
+async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
   if (user.value?.role !== 'admin') {
     adminAi.value = { models: [], settings: [], prompts: [] }
     adminDirections.value = []
-    return
+    return true
   }
 
   try {
@@ -185,16 +202,23 @@ async function loadAdminExtras() {
     adminAi.value = ai.data
     adminDirections.value = directions.data
 
-    const generation = ai.data.settings?.find((item) => item.purpose === 'generation')
-    const evaluation = ai.data.settings?.find((item) => item.purpose === 'evaluation')
+    if (syncForm) {
+      const generation = ai.data.settings?.find((item) => item.purpose === 'generation')
+      const evaluation = ai.data.settings?.find((item) => item.purpose === 'evaluation')
 
-    aiForm.generationModelCode = generation?.modelCode || ''
-    aiForm.evaluationModelCode = evaluation?.modelCode || ''
+      aiForm.generationModelCode = generation?.modelCode || ''
+      aiForm.evaluationModelCode = evaluation?.modelCode || ''
 
-    const template = ai.data.prompts?.find((item) => item.code === aiForm.promptCode)
-    aiForm.promptBody = template?.body || ''
+      const template = ai.data.prompts?.find((item) => item.code === aiForm.promptCode)
+      aiForm.promptBody = template?.body || ''
+    }
+
+    return true
   } catch (error) {
-    errorMessage.value = getErrorMessage(error)
+    // Фоновое обновление не должно затирать экран и не спамит алертом:
+    // последние успешные данные остаются, показывается тихая подсказка.
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
   }
 }
 
@@ -217,18 +241,20 @@ function fromDateTimeLocal(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
-async function loadQuestions(subjectId) {
+async function loadQuestions(subjectId, { silent = false } = {}) {
   questionsSubjectId.value = subjectId
   if (!subjectId) {
     adminQuestions.value = []
-    return
+    return true
   }
 
   try {
     const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/questions`)
     adminQuestions.value = result.data
+    return true
   } catch (error) {
-    errorMessage.value = getErrorMessage(error)
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
   }
 }
 
@@ -290,11 +316,11 @@ async function deleteQuestion(question) {
   }
 }
 
-async function loadMaterials(subjectId) {
+async function loadMaterials(subjectId, { silent = false } = {}) {
   materialsSubjectId.value = subjectId
   if (!subjectId) {
     adminMaterials.value = []
-    return
+    return true
   }
 
   try {
@@ -302,8 +328,10 @@ async function loadMaterials(subjectId) {
       `/api/mobile/admin/subjects/${subjectId}/materials`,
     )
     adminMaterials.value = result.data
+    return true
   } catch (error) {
-    errorMessage.value = getErrorMessage(error)
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
   }
 }
 
@@ -324,6 +352,74 @@ async function downloadMaterial(material) {
     URL.revokeObjectURL(url)
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
+  }
+}
+
+function selectBankMaterial(event) {
+  bankMaterialFiles[materialsSubjectId.value] = event.target.files?.[0] || null
+}
+
+// Загрузка в общий банк материалов — та же таблица `materials`,
+// которую читает и пишет Android-приложение.
+async function uploadBankMaterial() {
+  const subjectId = materialsSubjectId.value
+  const file = bankMaterialFiles[subjectId]
+
+  if (!file || busy.value) {
+    if (!file) errorMessage.value = 'Выберите файл учебного материала.'
+    return
+  }
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    const result = await apiRequest(
+      `/api/mobile/admin/subjects/${subjectId}/materials`,
+      { method: 'POST', body: formData },
+    )
+
+    bankMaterialFiles[subjectId] = null
+    bankMaterialInputKeys[subjectId] = (bankMaterialInputKeys[subjectId] || 0) + 1
+    await loadMaterials(subjectId)
+
+    const status = result.data?.status
+    message.value = status === 'ready'
+      ? 'Материал загружен и обработан. Он доступен в Android-приложении.'
+      : 'Материал загружен в общий банк. Он доступен в Android-приложении.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteMaterial(material) {
+  if (busy.value) return
+
+  const confirmed = window.confirm(
+    `Удалить материал «${material.originalName}» из общего банка?`,
+  )
+  if (!confirmed) return
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    await apiRequest(`/api/mobile/admin/materials/${material.id}`, {
+      method: 'DELETE',
+    })
+    await loadMaterials(materialsSubjectId.value)
+    message.value = 'Материал удалён из общего банка.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
   }
 }
 
@@ -442,15 +538,17 @@ async function savePrompt() {
   }
 }
 
-async function selectAttempt(attemptId) {
-  errorMessage.value = ''
+async function selectAttempt(attemptId, { resetDraft = true, silent = false } = {}) {
+  if (!silent) errorMessage.value = ''
 
   try {
     const result = await apiRequest(`/api/attempts/${attemptId}`)
     currentAttempt.value = result.data
-    draftMessage.value = ''
+    if (resetDraft) draftMessage.value = ''
+    return true
   } catch (error) {
-    errorMessage.value = getErrorMessage(error)
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
   }
 }
 
@@ -734,6 +832,7 @@ async function login() {
 
     user.value = result.data
     await loadDashboard()
+    startAutoRefresh()
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -774,6 +873,7 @@ async function verifyRegistration() {
 
     user.value = result.data
     await loadDashboard()
+    startAutoRefresh()
     message.value = result.message
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
@@ -789,12 +889,15 @@ async function logout() {
   try {
     await apiRequest('/api/logout', { method: 'POST' })
 
+    stopAutoRefresh()
     user.value = null
     subjects.value = []
     attempts.value = []
     adminSubjects.value = []
     adminUsers.value = []
     currentAttempt.value = null
+    lastSyncedAt.value = null
+    syncError.value = ''
     message.value = 'Вы вышли из системы.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
@@ -841,13 +944,145 @@ function formatResult(result) {
   return JSON.stringify(result, null, 2)
 }
 
+/*
+|--------------------------------------------------------------------------
+| Синхронизация с сервером
+|--------------------------------------------------------------------------
+| Одни и те же таблицы пишут веб-админка, Android и iOS. Поэтому списки
+| перечитываются с сервера: вручную кнопкой «Обновить» и автоматически,
+| пока вкладка видима и пользователь авторизован. Ошибка обновления не
+| очищает экран — остаются последние успешные данные.
+*/
+
+function isAuthError(error) {
+  return error?.status === 401
+    || error?.statusCode === 401
+    || error?.response?.status === 401
+}
+
+async function refreshPart(path, apply, errors) {
+  try {
+    const result = await apiRequest(path)
+    apply(result.data)
+  } catch (error) {
+    errors.push(error)
+  }
+}
+
+async function syncVisibleData() {
+  if (!user.value || refreshing.value || busy.value) return
+
+  refreshing.value = true
+  const errors = []
+  const isAdmin = user.value.role === 'admin'
+
+  const jobs = [
+    refreshPart('/api/me', (data) => { user.value = data }, errors),
+    refreshPart('/api/subjects', (data) => { subjects.value = data }, errors),
+    refreshPart('/api/attempts', (data) => { attempts.value = data }, errors),
+  ]
+
+  if (isAdmin) {
+    jobs.push(
+      refreshPart('/api/admin/subjects', (data) => { adminSubjects.value = data }, errors),
+      refreshPart('/api/admin/users', (data) => { adminUsers.value = data }, errors),
+      loadAdminExtras({ syncForm: false, silent: true }).then((ok) => {
+        if (!ok) errors.push(new Error('Не удалось обновить настройки ИИ.'))
+      }),
+    )
+
+    if (questionsSubjectId.value) {
+      jobs.push(
+        loadQuestions(questionsSubjectId.value, { silent: true }).then((ok) => {
+          if (!ok) errors.push(new Error('Не удалось обновить вопросы.'))
+        }),
+      )
+    }
+
+    if (materialsSubjectId.value) {
+      jobs.push(
+        loadMaterials(materialsSubjectId.value, { silent: true }).then((ok) => {
+          if (!ok) errors.push(new Error('Не удалось обновить материалы.'))
+        }),
+      )
+    }
+  }
+
+  try {
+    await Promise.all(jobs)
+
+    if (currentAttempt.value) {
+      const ok = await selectAttempt(currentAttempt.value.id, {
+        resetDraft: false,
+        silent: true,
+      })
+
+      if (!ok) errors.push(new Error('Не удалось обновить попытку.'))
+    }
+  } catch (error) {
+    // Сюда попадаем только при неожиданной ошибке вне apiRequest.
+    errors.push(error)
+  } finally {
+    refreshing.value = false
+  }
+
+  if (errors.length > 0) {
+    syncError.value = errors.some(isAuthError)
+      ? 'Сессия истекла: данные больше не обновляются. Войдите снова.'
+      : 'Нет связи с сервером: показаны последние загруженные данные.'
+  } else {
+    syncError.value = ''
+    lastSyncedAt.value = new Date()
+  }
+}
+
+function stopAutoRefresh() {
+  if (autoRefreshTimer !== null) {
+    clearInterval(autoRefreshTimer)
+    autoRefreshTimer = null
+  }
+}
+
+function startAutoRefresh() {
+  if (typeof window === 'undefined') return
+
+  stopAutoRefresh()
+  autoRefreshTimer = window.setInterval(() => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+    syncVisibleData()
+  }, REFRESH_INTERVAL_MS)
+}
+
+function handleVisibilityChange() {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+  if (!user.value) return
+
+  const lastSync = lastSyncedAt.value ? lastSyncedAt.value.getTime() : 0
+  if (Date.now() - lastSync < 5000) return
+
+  syncVisibleData()
+}
+
 onMounted(async () => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
+
   try {
     const result = await apiRequest('/api/me')
     user.value = result.data
     await loadDashboard()
+    startAutoRefresh()
   } catch {
     // Неавторизованный пользователь увидит форму входа.
+  }
+})
+
+onBeforeUnmount(() => {
+  stopAutoRefresh()
+
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
   }
 })
 </script>
@@ -897,7 +1132,27 @@ onMounted(async () => {
             <h2>Здравствуйте, {{ user.name }}!</h2>
             <p>Вы вошли как <strong>{{ roleLabel(user.role) }}</strong>.</p>
           </div>
-          <p class="user-email">{{ user.email }}</p>
+
+          <div class="welcome-side">
+            <p class="user-email">{{ user.email }}</p>
+            <div class="sync-tools">
+              <button
+                class="secondary-button"
+                type="button"
+                title="Запросить свежие данные с сервера"
+                :disabled="refreshing || busy"
+                @click="syncVisibleData"
+              >
+                {{ refreshing ? 'Обновляем…' : 'Обновить' }}
+              </button>
+              <span v-if="syncError" class="sync-hint sync-hint--error">
+                {{ syncError }}
+              </span>
+              <span v-else-if="lastSyncLabel" class="sync-hint">
+                Обновлено в {{ lastSyncLabel }}
+              </span>
+            </div>
+          </div>
         </div>
 
         <section v-if="user.role === 'admin'" class="admin-section">
@@ -1044,7 +1299,7 @@ onMounted(async () => {
 
             <form class="material-upload" @submit.prevent="uploadMaterial(subject)">
               <label>
-                Учебный материал
+                Учебный материал для генерации вопросов
                 <input
                   :key="materialInputKeys[subject.id] || 0"
                   type="file"
@@ -1053,7 +1308,8 @@ onMounted(async () => {
                   @change="selectMaterial(subject, $event)"
                 >
                 <small class="muted">
-                  Поддерживаются PDF, TXT, MD, DOC и DOCX. Максимальный размер — 50 МБ.
+                  PDF, TXT, MD, DOC и DOCX, до 50 МБ. Сервер режет файл на фрагменты
+                  для ИИ; в общий банк материалов он не попадает.
                 </small>
               </label>
               <button
@@ -1305,7 +1561,7 @@ onMounted(async () => {
               <div>
                 <p>{{ question.text }}</p>
                 <p class="muted">
-                  Максимум: {{ question.max_score }}
+                  Максимум: {{ question.maxScore }}
                   · Пунктов: {{ question.points?.length || 0 }}
                   · Статус: {{ question.status }}
                 </p>
@@ -1323,8 +1579,35 @@ onMounted(async () => {
 
           <div v-if="materialsSubjectId" class="item">
             <h3>Материалы выбранного предмета</h3>
+            <p class="muted">
+              Общий банк материалов: те же файлы видит и Android-приложение.
+            </p>
+
+            <form class="material-upload" @submit.prevent="uploadBankMaterial">
+              <label>
+                Добавить файл в общий банк
+                <input
+                  :key="`bank-${bankMaterialInputKeys[materialsSubjectId] || 0}`"
+                  type="file"
+                  accept=".pdf,.txt,.md,.doc,.docx,.ppt,.pptx"
+                  :disabled="busy"
+                  @change="selectBankMaterial($event)"
+                >
+                <small class="muted">
+                  PDF, TXT, MD, DOC, DOCX, PPT, PPTX. Максимальный размер — 50 МБ.
+                </small>
+              </label>
+              <button
+                class="secondary-button"
+                type="submit"
+                :disabled="busy || !bankMaterialFiles[materialsSubjectId]"
+              >
+                {{ busy ? 'Загружаем…' : 'Загрузить в банк' }}
+              </button>
+            </form>
+
             <p v-if="adminMaterials.length === 0" class="muted">
-              Материалов, загруженных с Android, пока нет.
+              В общем банке материалов пока пусто.
             </p>
             <article
               v-for="material in adminMaterials"
@@ -1339,13 +1622,23 @@ onMounted(async () => {
                   · {{ material.status }}
                 </p>
               </div>
-              <button
-                class="secondary-button"
-                type="button"
-                @click="downloadMaterial(material)"
-              >
-                Скачать
-              </button>
+              <div class="button-row">
+                <button
+                  class="secondary-button"
+                  type="button"
+                  @click="downloadMaterial(material)"
+                >
+                  Скачать
+                </button>
+                <button
+                  class="danger-button"
+                  type="button"
+                  :disabled="busy"
+                  @click="deleteMaterial(material)"
+                >
+                  Удалить
+                </button>
+              </div>
             </article>
           </div>
 
@@ -1993,6 +2286,33 @@ select:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Ручное и автоматическое обновление данных с сервера. */
+.welcome-side {
+  display: grid;
+  justify-items: end;
+  gap: 9px;
+  text-align: right;
+}
+
+.sync-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sync-hint {
+  max-width: 230px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.sync-hint--error {
+  color: var(--danger);
+}
+
 .admin-section,
 .dashboard {
   display: grid;
@@ -2494,6 +2814,16 @@ button:not(.attempt-link):not(.theme-button):not(:disabled):hover {
   .welcome-block {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .welcome-side {
+    justify-items: start;
+    width: 100%;
+    text-align: left;
+  }
+
+  .sync-tools {
+    justify-content: flex-start;
   }
 
   .subject-card,
