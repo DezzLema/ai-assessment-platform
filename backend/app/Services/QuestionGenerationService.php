@@ -135,6 +135,18 @@ class QuestionGenerationService
 
         $quotas = $this->planQuotas($chunks, (int) $job->requested);
 
+        // Уже существующие вопросы банка: модель просят не повторяться.
+        $existing = Question::query()
+            ->where('subject_id', $subject->id)
+            ->whereNull('deleted_at')
+            ->orderByDesc('id')
+            ->limit(40)
+            ->pluck('text')
+            ->map(static fn ($value): string => (string) $value)
+            ->filter()
+            ->values()
+            ->all();
+
         $items = [];
 
         foreach ($quotas as $index => $count) {
@@ -142,7 +154,7 @@ class QuestionGenerationService
                 $items[] = [
                     'chunk' => $chunks[$index],
                     'count' => $count,
-                    'existing' => [],
+                    'existing' => $existing,
                 ];
             }
         }
@@ -167,6 +179,7 @@ class QuestionGenerationService
             : null;
 
         $created = 0;
+        $duplicates = 0;
         $errors = [];
 
         foreach ($items as $index => $item) {
@@ -193,7 +206,12 @@ class QuestionGenerationService
                     continue;
                 }
 
-                $this->saveBlueprint($subject, $blueprint, $job->user_id);
+                if ($this->saveBlueprint($subject, $blueprint, $job->user_id) === null) {
+                    $duplicates++;
+
+                    continue; // такой вопрос уже есть в банке
+                }
+
                 $created++;
 
                 $job->forceFill(['created_count' => $created])->save();
@@ -202,9 +220,12 @@ class QuestionGenerationService
 
         if ($created === 0) {
             $job->forceFill([
-                'status' => GenerationJob::STATUS_FAILED,
-                'error' => $errors[0]
-                    ?? 'Модель не вернула ни одного корректного вопроса. Попробуйте ещё раз.',
+                'status' => $duplicates > 0
+                    ? GenerationJob::STATUS_DONE
+                    : GenerationJob::STATUS_FAILED,
+                'error' => $duplicates > 0
+                    ? 'Модель предложила только вопросы, которые уже есть в банке.'
+                    : ($errors[0] ?? 'Модель не вернула ни одного корректного вопроса. Попробуйте ещё раз.'),
             ])->save();
 
             return;
@@ -329,8 +350,18 @@ class QuestionGenerationService
             && str_contains($normalize($source), $normalizedQuote);
     }
 
-    private function saveBlueprint(Subject $subject, array $blueprint, ?int $actorId): Question
+    private function saveBlueprint(Subject $subject, array $blueprint, ?int $actorId): ?Question
     {
+        $duplicate = Question::query()
+            ->where('subject_id', $subject->id)
+            ->whereNull('deleted_at')
+            ->whereRaw('lower(text) = ?', [mb_strtolower($blueprint['text'])])
+            ->exists();
+
+        if ($duplicate) {
+            return null;
+        }
+
         $question = Question::create([
             'subject_id' => $subject->id,
             'text' => $blueprint['text'],

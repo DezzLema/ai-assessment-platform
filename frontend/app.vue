@@ -572,7 +572,11 @@ async function pollGeneration() {
     forgetGeneration(job.subjectId)
 
     if (result.data.status === 'done') {
-      aiGenerateNote.value = `Готово: добавлено вопросов — ${result.data.created}.`
+      const createdCount = Number(result.data.created || 0)
+
+      aiGenerateNote.value = createdCount > 0
+        ? `Готово: добавлено вопросов — ${createdCount}.`
+        : (result.data.error || 'Новых вопросов не появилось.')
 
       if (questionsSubjectId.value === job.subjectId) {
         await loadQuestions(job.subjectId, { silent: true })
