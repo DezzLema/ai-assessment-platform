@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class AssessmentAttemptTest extends TestCase
@@ -99,6 +100,22 @@ class AssessmentAttemptTest extends TestCase
         $subject = Subject::create([
             'name' => 'Активный предмет',
             'is_active' => true,
+            'status' => 'published',
+            'questions_count' => 1,
+            'shuffle_questions' => false,
+        ]);
+
+        $question = $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => 'Что такое первичный ключ?',
+            'status' => 'active',
+            'max_score' => 1,
+        ]);
+
+        $question->points()->create([
+            'position' => 1,
+            'text' => 'Уникально идентифицирует строку таблицы',
+            'weight' => 1,
         ]);
 
         $response = $this->actingAs($user)
@@ -106,15 +123,18 @@ class AssessmentAttemptTest extends TestCase
 
         $response
             ->assertCreated()
-            ->assertJsonPath('data.user_id', $user->id)
-            ->assertJsonPath('data.subject_id', $subject->id)
-            ->assertJsonPath('data.status', 'in_progress');
+            ->assertJsonPath('data.subjectId', $subject->external_id)
+            ->assertJsonPath('data.userId', $user->external_id)
+            ->assertJsonPath('data.status', 'in_progress')
+            ->assertJsonPath('data.questionsCount', 1)
+            ->assertJsonPath('data.questions.0.text', 'Что такое первичный ключ?');
 
         $this->assertDatabaseHas('assessment_attempts', [
             'user_id' => $user->id,
             'subject_id' => $subject->id,
             'status' => 'in_progress',
         ]);
+        $this->assertDatabaseCount('attempt_questions', 1);
     }
 
     public function test_user_sees_only_their_own_attempts(): void
@@ -202,7 +222,7 @@ class AssessmentAttemptTest extends TestCase
         $this->actingAs($staff)
             ->getJson("/api/attempts/{$attempt->id}")
             ->assertOk()
-            ->assertJsonPath('data.id', $attempt->id)
+            ->assertJsonPath('data.id', $attempt->external_id)
             ->assertJsonPath('data.result.score', 80)
             ->assertJsonPath('data.user.email', $owner->email);
     }
@@ -226,7 +246,7 @@ class AssessmentAttemptTest extends TestCase
         $this->actingAs($user)
             ->getJson("/api/attempts/{$attempt->id}")
             ->assertOk()
-            ->assertJsonPath('data.id', $attempt->id)
+            ->assertJsonPath('data.id', $attempt->external_id)
             ->assertJsonPath('data.messages.0.content', 'Мой ответ');
     }
 
@@ -294,7 +314,7 @@ class AssessmentAttemptTest extends TestCase
         $this->actingAs($user)
             ->postJson("/api/attempts/{$attempt->id}/complete")
             ->assertOk()
-            ->assertJsonPath('data.status', 'completed');
+            ->assertJsonPath('data.status', 'graded');
 
         $this->assertNotNull($attempt->fresh()->completed_at);
 

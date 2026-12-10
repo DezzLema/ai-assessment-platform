@@ -4,11 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\AiModel;
 use App\Models\AiModelSetting;
+use App\Models\AssessmentAttempt;
 use App\Models\Direction;
 use App\Models\Material;
 use App\Models\PromptTemplate;
+use App\Models\Question;
 use App\Models\Subject;
 use App\Models\User;
+use App\Services\AiAgentClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
@@ -185,6 +188,21 @@ class MobileIntegrationTest extends TestCase
         $subject = $this->createSubject($admin);
         $attemptId = (string) Str::uuid();
 
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('gradeAnswer')
+                ->once()
+                ->andReturn([
+                    'data' => [
+                        'score' => 0.8,
+                        'points' => [],
+                        'comment' => 'Ответ зачтён частично.',
+                        'outside_material' => false,
+                        'needs_review' => false,
+                        'reasons' => [],
+                    ],
+                ]);
+        });
+
         $this->actingAs($student)
             ->postJson('/api/mobile/attempts', [
                 'id' => $attemptId,
@@ -227,6 +245,7 @@ class MobileIntegrationTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.id', $attemptId)
             ->assertJsonPath('data.percent', 80)
+            ->assertJsonPath('data.gradeCode', '4')
             ->assertJsonCount(2, 'data.messages');
 
         $this->actingAs($admin)
@@ -560,6 +579,279 @@ class MobileIntegrationTest extends TestCase
             ->getJson("/api/mobile/attempts?subject_id={$other->external_id}")
             ->assertOk()
             ->assertJsonCount(0, 'data');
+    }
+
+    public function test_mobile_server_exam_flow_uses_server_questions_and_scores(): void
+    {
+        $admin = $this->createUser('admin');
+        $student = $this->createUser('student');
+        $subject = $this->createSubject($admin);
+
+        $this->createBankQuestion($subject, 'Что такое нормализация?', [
+            'Устраняет избыточность данных',
+            'Приводит схему к нормальным формам',
+        ], 2.0);
+
+        $token = $this->loginToken($student);
+
+        $start = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/mobile/attempts/start', [
+                'subject_id' => $subject->external_id,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'in_progress')
+            ->assertJsonPath('data.questionsCount', 1)
+            ->assertJsonPath('data.questions.0.position', 1);
+
+        $attemptId = $start->json('data.id');
+        $this->assertNotEmpty($start->json('data.messages.0.content'));
+
+        // Пропуск и возврат работают так же, как в веб-API.
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->patchJson("/api/mobile/attempts/{$attemptId}/questions/1", ['skip' => true])
+            ->assertOk()
+            ->assertJsonPath('data.question.status', 'skipped')
+            ->assertJsonPath('data.skippedCount', 1);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->patchJson("/api/mobile/attempts/{$attemptId}/questions/1", [
+                'answer' => 'Устраняет избыточность данных и приводит схему к нормальным формам.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.question.score', 2)
+            ->assertJsonPath('data.skippedCount', 0)
+            ->assertJsonPath('data.answeredCount', 1);
+
+        $show = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/attempts/{$attemptId}")
+            ->assertOk()
+            ->assertJsonPath('data.answeredCount', 1)
+            ->assertJsonPath('data.questions.0.status', 'answered');
+
+        $this->assertGreaterThan(0, (int) $show->json('data.remainingSeconds'));
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/attempts/{$attemptId}/messages")
+            ->assertOk()
+            ->assertJsonPath('data.0.role', 'assistant');
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson("/api/mobile/attempts/{$attemptId}/complete")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'graded')
+            ->assertJsonPath('data.earnedPoints', 2)
+            ->assertJsonPath('data.percent', 100)
+            ->assertJsonPath('data.gradeCode', '5');
+
+        $this->assertDatabaseHas('assessment_attempts', [
+            'external_id' => $attemptId,
+            'status' => 'graded',
+            'percent' => 100,
+        ]);
+    }
+
+    public function test_mobile_snapshot_regrade_ignores_client_scores(): void
+    {
+        $admin = $this->createUser('admin');
+        $student = $this->createUser('student');
+        $subject = $this->createSubject($admin);
+        $token = $this->loginToken($student);
+        $attemptId = (string) Str::uuid();
+
+        $payload = [
+            'id' => $attemptId,
+            'subject_id' => $subject->external_id,
+            'status' => 'graded',
+            'started_at' => now()->subMinutes(20)->toIso8601ZuluString(),
+            'expires_at' => now()->addMinutes(10)->toIso8601ZuluString(),
+            'finished_at' => now()->toIso8601ZuluString(),
+            // Клиентские цифры заведомо ложные — сервер обязан их игнорировать.
+            'earned_points' => 999,
+            'max_points' => 1,
+            'percent' => 100,
+            'grade_code' => '5',
+            'questions' => [[
+                'position' => 1,
+                'text' => 'Назовите свойство ключа.',
+                'max_score' => 1,
+                'points' => [[
+                    'text' => 'Уникально идентифицирует строку таблицы',
+                    'weight' => 1,
+                ]],
+                'answer' => 'совершенно другой ответ',
+            ]],
+        ];
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/mobile/attempts', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.id', $attemptId)
+            ->assertJsonPath('data.percent', 0)
+            ->assertJsonPath('data.earnedPoints', 0)
+            ->assertJsonPath('data.maxPoints', 1)
+            ->assertJsonPath('data.gradeCode', '2');
+
+        $attempt = User::query()->whereKey($student->id)->firstOrFail()
+            ->assessmentAttempts()
+            ->where('external_id', $attemptId)
+            ->firstOrFail();
+
+        $this->assertDatabaseHas('attempt_questions', [
+            'assessment_attempt_id' => $attempt->id,
+            'source' => 'client',
+            'status' => 'answered',
+            'score' => 0,
+        ]);
+
+        // Идемпотентность: повторная отправка не создаёт дублей и не меняет цифры.
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/mobile/attempts', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.percent', 0);
+
+        $this->assertDatabaseCount('attempt_questions', 1);
+    }
+
+    public function test_mobile_attempts_can_be_filtered_by_user(): void
+    {
+        $admin = $this->createUser('admin');
+        $first = $this->createUser('student');
+        $second = $this->createUser('student');
+        $subject = $this->createSubject($admin);
+
+        $firstAttempt = $this->createStoredAttempt($first, $subject);
+        $this->createStoredAttempt($second, $subject);
+
+        $this->actingAs($admin)
+            ->getJson("/api/mobile/attempts?user_id={$first->external_id}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $firstAttempt->external_id);
+
+        // Студент не может подсмотреть чужие попытки через фильтр.
+        $this->actingAs($first)
+            ->getJson("/api/mobile/attempts?user_id={$second->external_id}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $firstAttempt->external_id);
+    }
+
+    public function test_attempt_delete_rules_follow_roles(): void
+    {
+        $admin = $this->createUser('admin');
+        $teacher = $this->createUser('teacher');
+        $student = $this->createUser('student');
+        $subject = $this->createSubject($admin);
+
+        $graded = $this->createStoredAttempt($student, $subject, 'graded');
+
+        $this->actingAs($teacher)
+            ->deleteJson("/api/mobile/attempts/{$graded->external_id}")
+            ->assertForbidden();
+
+        $this->actingAs($student)
+            ->deleteJson("/api/mobile/attempts/{$graded->external_id}")
+            ->assertUnprocessable();
+
+        $this->actingAs($admin)
+            ->deleteJson("/api/mobile/attempts/{$graded->external_id}")
+            ->assertOk();
+
+        $inProgress = $this->createStoredAttempt($student, $subject, 'in_progress');
+
+        $this->actingAs($student)
+            ->deleteJson("/api/mobile/attempts/{$inProgress->external_id}")
+            ->assertOk();
+
+        $this->assertDatabaseCount('assessment_attempts', 0);
+    }
+
+    public function test_web_and_mobile_attempt_payload_shapes_match(): void
+    {
+        $admin = $this->createUser('admin');
+        $student = $this->createUser('student');
+        $subject = $this->createSubject($admin);
+        $this->createBankQuestion($subject, 'Вопрос для сверки форм', ['Ключевой пункт'], 1.0);
+
+        $attemptId = $this->actingAs($student)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertCreated()
+            ->json('data.id');
+
+        $web = $this->actingAs($student)
+            ->getJson("/api/attempts/{$attemptId}")
+            ->assertOk()
+            ->json('data');
+
+        $mobile = $this->actingAs($student)
+            ->getJson("/api/mobile/attempts/{$attemptId}")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame(array_keys($web), array_keys($mobile));
+        $this->assertSame(array_keys($web['questions'][0]), array_keys($mobile['questions'][0]));
+        $this->assertSame($web['id'], $mobile['id']);
+    }
+
+    public function test_student_cannot_generate_questions(): void
+    {
+        $admin = $this->createUser('admin');
+        $student = $this->createUser('student');
+        $subject = $this->createSubject($admin);
+
+        $this->actingAs($student)
+            ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/questions/generate", [
+                'count' => 2,
+            ])
+            ->assertForbidden();
+    }
+
+    private function loginToken(User $user): string
+    {
+        return $this->postJson('/api/mobile/auth/login', [
+            'email' => $user->email,
+            'password' => 'secret-password',
+            'device_name' => 'Pixel',
+        ])->json('data.token');
+    }
+
+    private function createBankQuestion(
+        Subject $subject,
+        string $text,
+        array $points,
+        float $maxScore = 1.0
+    ): Question {
+        $question = $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => $text,
+            'status' => 'active',
+            'max_score' => $maxScore,
+        ]);
+
+        foreach (array_values($points) as $index => $point) {
+            $question->points()->create([
+                'position' => $index + 1,
+                'text' => $point,
+                'weight' => 1,
+            ]);
+        }
+
+        return $question;
+    }
+
+    private function createStoredAttempt(
+        User $user,
+        Subject $subject,
+        string $status = 'graded'
+    ): AssessmentAttempt {
+        return $user->assessmentAttempts()->create([
+            'subject_id' => $subject->id,
+            'status' => $status,
+            'started_at' => now()->subMinutes(10),
+            'completed_at' => $status === 'graded' ? now() : null,
+            'percent' => $status === 'graded' ? 60 : null,
+            'grade_code' => $status === 'graded' ? '3' : null,
+        ]);
     }
 
     private function createUser(string $mobileRole): User

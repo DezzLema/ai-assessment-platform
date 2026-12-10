@@ -42,6 +42,74 @@ class AiConfigService
         ];
     }
 
+    /**
+     * Активная модель для назначения (`generation` / `evaluation`).
+     */
+    public function activeModel(string $purpose): ?AiModel
+    {
+        $setting = AiModelSetting::query()
+            ->where('purpose', $purpose)
+            ->where('is_active', true)
+            ->latest('id')
+            ->first();
+
+        if ($setting === null) {
+            return null;
+        }
+
+        return AiModel::query()
+            ->where('code', $setting->model_code)
+            ->where('is_active', true)
+            ->first();
+    }
+
+    /**
+     * Активная версия промпта по коду шаблона.
+     */
+    public function activePrompt(string $code): ?PromptVersion
+    {
+        $template = PromptTemplate::query()
+            ->where('code', $code)
+            ->where('is_active', true)
+            ->first();
+
+        return $template?->activeVersion();
+    }
+
+    /**
+     * Параметры вызова ai-agent: выбранная модель и активный промпт.
+     *
+     * Ключи попадают в тело запроса `/questions/generate` и `/answers/grade`.
+     * Если ничего не настроено, возвращается пустой массив — ИИ-сервис
+     * использует значения по умолчанию из окружения.
+     *
+     * @return array{model?: string, prompt?: string, prompt_version?: int}
+     */
+    public function agentOptions(string $purpose, ?string $promptCode = null): array
+    {
+        $options = [];
+
+        $model = $this->activeModel($purpose);
+
+        if ($model !== null && $model->model_key !== '') {
+            $options['model'] = (string) $model->model_key;
+        }
+
+        $code = $promptCode ?? ($purpose === 'generation' ? 'question_generation' : 'answer_evaluation');
+        $prompt = $this->activePrompt($code);
+
+        if ($prompt === null && $promptCode !== null) {
+            $prompt = $this->activePrompt($purpose === 'generation' ? 'question_generation' : 'answer_evaluation');
+        }
+
+        if ($prompt !== null && trim((string) $prompt->body) !== '') {
+            $options['prompt'] = (string) $prompt->body;
+            $options['prompt_version'] = (int) $prompt->version;
+        }
+
+        return $options;
+    }
+
     public function setModel(string $purpose, string $modelCode, ?User $actor = null): AiModelSetting
     {
         if (! in_array($purpose, ['generation', 'evaluation'], true)) {

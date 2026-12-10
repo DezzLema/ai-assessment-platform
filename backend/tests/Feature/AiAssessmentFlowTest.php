@@ -6,19 +6,36 @@ use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\AiAgentClient;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
+/**
+ * Связка с ai-agent: генерация вопросов по материалу и оценка ответов
+ * без ключевых пунктов (docs/exam-flow.md §3).
+ */
 class AiAssessmentFlowTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_attempt_start_generates_and_stores_question_from_material(): void
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->withoutMiddleware(ThrottleRequests::class);
+        $this->withoutMiddleware(ValidateCsrfToken::class);
+        $this->withHeader('Origin', 'http://localhost:3000');
+    }
+
+    public function test_start_generates_and_snapshots_question_from_material(): void
     {
         $user = User::factory()->create();
-        $subject = Subject::create([
+        $subject = $this->createSubject([
             'name' => 'Биология',
-            'is_active' => true,
+            'questions_count' => 1,
         ]);
 
         MaterialChunk::create([
@@ -28,70 +45,66 @@ class AiAssessmentFlowTest extends TestCase
             'eligible' => true,
         ]);
 
-        $question = [
-            'question' => 'Что происходит при фотосинтезе?',
-            'points' => [
-                [
-                    'id' => 1,
-                    'text' => 'Растения преобразуют энергию света.',
-                    'quote' => 'Растения преобразуют энергию света.',
-                ],
-                [
-                    'id' => 2,
-                    'text' => 'Процесс происходит в хлоропластах.',
-                    'quote' => 'Процесс происходит в хлоропластах.',
-                ],
-            ],
-        ];
-
-        $this->mock(AiAgentClient::class, function ($mock) use ($question): void {
+        $this->mock(AiAgentClient::class, function ($mock): void {
             $mock->shouldReceive('generateQuestion')
                 ->once()
-                ->with([
-                    'chunk' => 'Учебный фрагмент о фотосинтезе.',
-                    'existing' => [],
-                ])
+                ->withArgs(fn (array $payload): bool => $payload['chunk'] === 'Учебный фрагмент о фотосинтезе.'
+                    && $payload['existing'] === [])
                 ->andReturn([
                     'data' => [
                         'status' => 'generated',
-                        'question' => $question,
+                        'model' => 'mock',
+                        'question' => [
+                            'question' => 'Что происходит при фотосинтезе?',
+                            'points' => [
+                                [
+                                    'id' => 1,
+                                    'text' => 'Растения преобразуют энергию света.',
+                                    'quote' => 'Растения преобразуют энергию света.',
+                                ],
+                                [
+                                    'id' => 2,
+                                    'text' => 'Процесс происходит в хлоропластах.',
+                                    'quote' => 'Процесс происходит в хлоропластах.',
+                                ],
+                            ],
+                        ],
                     ],
                 ]);
         });
 
         $response = $this->actingAs($user)
-            ->postJson("/api/subjects/{$subject->id}/attempts");
-
-        $response
+            ->postJson("/api/subjects/{$subject->id}/attempts")
             ->assertCreated()
             ->assertJsonPath('data.status', 'in_progress')
+            ->assertJsonPath('data.questionsCount', 1)
+            ->assertJsonPath('data.questions.0.text', 'Что происходит при фотосинтезе?')
+            ->assertJsonPath('data.questions.0.source', 'generated')
             ->assertJsonPath('data.messages.0.role', 'assistant')
-            ->assertJsonPath(
-                'data.messages.0.content',
-                'Что происходит при фотосинтезе?'
-            )
-            ->assertJsonPath(
-                'data.messages.0.metadata.question.question',
-                'Что происходит при фотосинтезе?'
-            );
+            ->assertJsonPath('data.messages.0.content', 'Что происходит при фотосинтезе?');
 
-        $attemptId = $response->json('data.id');
+        $attemptExternalId = $response->json('data.id');
 
         $this->assertDatabaseHas('assessment_attempts', [
-            'id' => $attemptId,
+            'external_id' => $attemptExternalId,
             'user_id' => $user->id,
             'subject_id' => $subject->id,
             'status' => 'in_progress',
         ]);
+
+        $this->assertDatabaseHas('attempt_questions', [
+            'text' => 'Что происходит при фотосинтезе?',
+            'source' => 'generated',
+        ]);
+
+        // Генерированный вопрос не обязан попадать в банк.
+        $this->assertDatabaseCount('questions', 0);
     }
 
-    public function test_attempt_start_fails_if_no_eligible_material_chunk_exists(): void
+    public function test_start_fails_if_no_eligible_material_chunk_exists(): void
     {
         $user = User::factory()->create();
-        $subject = Subject::create([
-            'name' => 'Предмет без подходящего материала',
-            'is_active' => true,
-        ]);
+        $subject = $this->createSubject(['name' => 'Предмет без материала']);
 
         MaterialChunk::create([
             'subject_id' => $subject->id,
@@ -101,127 +114,177 @@ class AiAssessmentFlowTest extends TestCase
             'skip_reason' => 'слишком короткий',
         ]);
 
-        $response = $this->actingAs($user)
-            ->postJson("/api/subjects/{$subject->id}/attempts");
-
-        $response->assertUnprocessable();
+        $this->actingAs($user)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'no_questions');
 
         $this->assertDatabaseCount('assessment_attempts', 0);
     }
 
-    public function test_answer_is_graded_and_saved_to_attempt_result(): void
+    public function test_start_returns_ai_unavailable_when_service_is_down(): void
     {
         $user = User::factory()->create();
-        $subject = Subject::create([
-            'name' => 'Биология',
-            'is_active' => true,
-        ]);
+        $subject = $this->createSubject(['name' => 'Предмет с материалом']);
 
-        $attempt = $user->assessmentAttempts()->create([
+        MaterialChunk::create([
             'subject_id' => $subject->id,
-            'status' => 'in_progress',
-            'started_at' => now(),
+            'chunk_index' => 0,
+            'text' => 'Достаточно длинный учебный фрагмент для генерации вопроса.',
+            'eligible' => true,
         ]);
 
-        $question = [
-            'question' => 'Что происходит при фотосинтезе?',
-            'points' => [
-                [
-                    'id' => 1,
-                    'text' => 'Растения преобразуют энергию света.',
-                    'quote' => 'Растения преобразуют энергию света.',
-                ],
-                [
-                    'id' => 2,
-                    'text' => 'Процесс происходит в хлоропластах.',
-                    'quote' => 'Процесс происходит в хлоропластах.',
-                ],
-            ],
-        ];
-
-        $attempt->messages()->create([
-            'role' => 'assistant',
-            'content' => $question['question'],
-            'metadata' => [
-                'question' => $question,
-            ],
-        ]);
-
-        $grade = [
-            'score' => 1.0,
-            'points' => [
-                ['id' => 1, 'status' => 'full', 'evidence' => 'энергию света'],
-                ['id' => 2, 'status' => 'full', 'evidence' => 'в хлоропластах'],
-            ],
-            'comment' => 'Ответ верный.',
-            'outside_material' => false,
-            'needs_review' => false,
-            'reasons' => [],
-        ];
-
-        $this->mock(AiAgentClient::class, function ($mock) use ($question, $grade): void {
-            $mock->shouldReceive('gradeAnswer')
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('generateQuestion')
                 ->once()
-                ->with([
-                    'question' => $question,
-                    'answer' => 'Растения преобразуют энергию света в хлоропластах.',
-                ])
-                ->andReturn([
-                    'data' => $grade,
-                ]);
+                ->andThrow(new ConnectionException('ИИ-сервис недоступен'));
         });
 
         $this->actingAs($user)
-            ->postJson("/api/attempts/{$attempt->id}/messages", [
-                'content' => 'Растения преобразуют энергию света в хлоропластах.',
-            ])
-            ->assertCreated()
-            ->assertJsonPath('data.role', 'user')
-            ->assertJsonPath('assistant_message.role', 'assistant')
-            ->assertJsonPath('assistant_message.content', 'Ответ верный.')
-            ->assertJsonPath('result.score', 1);
-
-        $attempt->refresh();
-
-        $this->assertSame('completed', $attempt->status);
-        $this->assertNotNull($attempt->completed_at);
-        $this->assertSame(1.0, (float) $attempt->result['score']);
-        $this->assertCount(3, $attempt->messages);
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertStatus(503)
+            ->assertJsonPath('code', 'ai_unavailable');
     }
 
-    public function test_user_cannot_submit_a_second_answer_to_ai_question(): void
+    public function test_answer_without_points_is_graded_by_ai(): void
     {
         $user = User::factory()->create();
-        $subject = Subject::create(['name' => 'Биология']);
+        $subject = $this->createSubject(['name' => 'Свободный ответ']);
 
-        $attempt = $user->assessmentAttempts()->create([
-            'subject_id' => $subject->id,
-            'status' => 'in_progress',
-            'started_at' => now(),
+        $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => 'Опишите процесс своими словами.',
+            'status' => 'active',
+            'max_score' => 2,
         ]);
 
-        $attempt->messages()->create([
-            'role' => 'assistant',
-            'content' => 'Что происходит?',
-            'metadata' => [
-                'question' => [
-                    'question' => 'Что происходит?',
-                    'points' => [],
-                ],
-            ],
-        ]);
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('gradeAnswer')
+                ->once()
+                ->andReturn([
+                    'data' => [
+                        'score' => 0.5,
+                        'points' => [],
+                        'comment' => 'Ответ раскрыт наполовину.',
+                        'outside_material' => false,
+                        'needs_review' => false,
+                        'reasons' => [],
+                    ],
+                ]);
+        });
 
-        $attempt->messages()->create([
-            'role' => 'user',
-            'content' => 'Первый ответ.',
-        ]);
+        $attemptId = $this->actingAs($user)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertCreated()
+            ->json('data.id');
 
         $this->actingAs($user)
-            ->postJson("/api/attempts/{$attempt->id}/messages", [
-                'content' => 'Второй ответ.',
+            ->patchJson("/api/attempts/{$attemptId}/questions/1", [
+                'answer' => 'Своими словами, но не полностью.',
             ])
-            ->assertUnprocessable();
+            ->assertOk()
+            ->assertJsonPath('data.question.score', 1)
+            ->assertJsonPath('data.question.feedback', 'Ответ раскрыт наполовину.')
+            ->assertJsonPath('data.needsReview', false);
+    }
 
-        $this->assertCount(2, $attempt->fresh()->messages);
+    public function test_ai_failure_marks_answer_for_review_instead_of_failing_request(): void
+    {
+        $user = User::factory()->create();
+        $subject = $this->createSubject(['name' => 'Проверка вручную']);
+
+        $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => 'Вопрос без пунктов.',
+            'status' => 'active',
+            'max_score' => 1,
+        ]);
+
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('gradeAnswer')
+                ->once()
+                ->andThrow(new ConnectionException('ИИ-сервис недоступен'));
+        });
+
+        $attemptId = $this->actingAs($user)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->actingAs($user)
+            ->patchJson("/api/attempts/{$attemptId}/questions/1", [
+                'answer' => 'Ответ, который некому проверить.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.question.score', null)
+            ->assertJsonPath('data.question.needsReview', true)
+            ->assertJsonPath('data.needsReview', true);
+
+        $this->assertStringContainsString(
+            'на проверку',
+            (string) $this->actingAs($user)
+                ->getJson("/api/attempts/{$attemptId}")
+                ->json('data.questions.0.feedback')
+        );
+    }
+
+    public function test_repeated_answer_overwrites_previous_score(): void
+    {
+        $user = User::factory()->create();
+        $subject = $this->createSubject(['name' => 'Повторный ответ']);
+
+        $question = $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => 'Назовите два свойства.',
+            'status' => 'active',
+            'max_score' => 2,
+        ]);
+
+        foreach (['Первое свойство системы', 'Второе свойство системы'] as $index => $point) {
+            $question->points()->create([
+                'position' => $index + 1,
+                'text' => $point,
+                'weight' => 1,
+            ]);
+        }
+
+        $attemptId = $this->actingAs($user)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->actingAs($user)
+            ->patchJson("/api/attempts/{$attemptId}/questions/1", [
+                'answer' => 'Первое свойство системы.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.question.score', 1);
+
+        $this->actingAs($user)
+            ->patchJson("/api/attempts/{$attemptId}/questions/1", [
+                'answer' => 'Первое свойство системы и второе свойство системы.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.question.score', 2)
+            ->assertJsonPath('data.answeredCount', 1);
+
+        $this->assertDatabaseCount('attempt_questions', 1);
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    private function createSubject(array $overrides = []): Subject
+    {
+        return Subject::create(array_merge([
+            'name' => 'Тестовый предмет',
+            'is_active' => true,
+            'status' => 'published',
+            'questions_count' => 1,
+            'duration_minutes' => 30,
+            'shuffle_questions' => false,
+            'passing_score' => 60,
+            'published_at' => now(),
+        ], $overrides))->refresh();
     }
 }

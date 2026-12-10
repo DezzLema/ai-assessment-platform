@@ -7,6 +7,65 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Экзаменационное ядро (backend)
+
+Backend — Laravel 12 API для веб-админки, Android и iOS. Попытка — это набор
+вопросов (`attempt_questions`), а не один вопрос; контракт зафиксирован в
+[`docs/exam-flow.md`](../docs/exam-flow.md).
+
+- Вопросы выбирает сервер: активный банк предмета (`status=active`, не удалён),
+  перемешивание при `shuffle_questions`, количество — `questions_count`
+  (по умолчанию 10); если банк пуст, вопросы генерируются через `ai-agent` по
+  `material_chunks`.
+- Сроки и лимиты проверяет сервер: `available_from` / `available_until`,
+  `duration_minutes` (`expires_at = min(start + duration, available_until)`),
+  `max_attempts`. Активная попытка возвращается вместо новой, просроченная
+  закрывается как `expired`.
+- Баллы считает `App\Services\AttemptScoringService`: по ключевым пунктам —
+  детерминированно (вес зачтённых пунктов / общий вес × `max_score`), без
+  пунктов — через `ai-agent /answers/grade`; недоступность ИИ оставляет балл
+  `null` и `needs_review`. Итог: `earned_points`, `max_points`, `percent`,
+  `grade_code` (порог «3» — `passing_score`, «4» — 75%, «5» — 90%).
+- `App\Services\AttemptService` — старт, ответ/пропуск, завершение, лог
+  диалога в `attempt_messages`.
+- `App\Support\AttemptPresenter` отдаёт одинаковый payload веб- и
+  мобильному API: вопросы, счётчики, `remainingSeconds`, `messages`.
+
+Ключевые маршруты: `POST /api/subjects/{subject}/attempts`,
+`PATCH /api/attempts/{attempt}/questions/{position}`,
+`POST /api/attempts/{attempt}/complete`, `GET /api/admin/stats`,
+`GET /api/attempts/export`, `POST /api/me/password`; мобильные —
+`POST /api/mobile/attempts/start`, `PATCH /api/mobile/attempts/{id}/questions/{position}`,
+`POST /api/mobile/attempts/{id}/complete`, `GET /api/mobile/attempts/{id}/messages`,
+`POST /api/mobile/admin/subjects/{id}/questions/generate`.
+Офлайн-снимок `POST /api/mobile/attempts` сохранён, но сервер перепроверяет
+каждый ответ и игнорирует клиентские `percent`/`grade_code`.
+
+Первый администратор создаётся сидом: пароль берётся из
+`MOBILE_FIRST_ADMIN_PASSWORD`, иначе генерируется случайный и один раз
+выводится в консоль (смените его после входа).
+
+### Очистка удалённых аккаунтов
+
+```bash
+php artisan accounts:purge
+```
+
+Команда удаляет аккаунты, у которых истёк `purge_after` (30 дней после удаления
+из приложения) и нет истории попыток; аккаунты с попытками анонимизируются
+(ФИО, почта, пароль, направление). Запускается ежедневно из
+`routes/console.php`.
+
+### Проверки
+
+```bash
+php artisan test
+php artisan route:list --path=api
+```
+
+Обязательные наборы: `ExamFlowTest`, `MobileIntegrationTest`,
+`AccountLifecycleTest`, `AiAgentConfigTest`.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
 use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Subject;
-use App\Models\User;
 use App\Services\AiAgentClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,9 +19,11 @@ use UnexpectedValueException;
 
 class SubjectController extends Controller
 {
+    use EnsuresRoles;
+
     public function index(Request $request): JsonResponse
     {
-        $this->ensureAdmin($request);
+        $this->ensureManager($request);
 
         return response()->json([
             'data' => Subject::query()
@@ -66,7 +68,7 @@ class SubjectController extends Controller
 
     public function update(Request $request, Subject $subject): JsonResponse
     {
-        $this->ensureAdmin($request);
+        $this->ensureManager($request);
 
         $validated = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:255'],
@@ -107,7 +109,7 @@ class SubjectController extends Controller
         Subject $subject,
         AiAgentClient $aiAgent
     ): JsonResponse {
-        $this->ensureAdmin($request);
+        $this->ensureManager($request);
 
         $validated = $request->validate([
             'material' => [
@@ -209,7 +211,7 @@ class SubjectController extends Controller
                         ->whereNull('deleted_at')
                         ->first();
 
-                $material ??= new Material();
+                $material ??= new Material;
 
                 $material->forceFill([
                     'external_id' => $material->external_id ?: (string) Str::uuid(),
@@ -290,10 +292,5 @@ class SubjectController extends Controller
         $subject->delete();
 
         return response()->json(['message' => 'Предмет удалён.']);
-    }
-
-    private function ensureAdmin(Request $request): void
-    {
-        abort_unless($request->user()?->role === User::ROLE_ADMIN, 403);
     }
 }

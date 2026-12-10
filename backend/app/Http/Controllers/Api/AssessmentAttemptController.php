@@ -2,20 +2,29 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
 use App\Models\AssessmentAttempt;
-use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Models\User;
-use App\Services\AiAgentClient;
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\RequestException;
+use App\Services\AttemptService;
+use App\Support\AttemptPresenter;
+use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
+/**
+ * Веб-API попыток (docs/exam-flow.md §4).
+ *
+ * Вопросы выбирает и баллы считает сервер; клиент только присылает ответы.
+ */
 class AssessmentAttemptController extends Controller
 {
+    use EnsuresRoles;
+
     public function subjects(): JsonResponse
     {
         /*
@@ -44,333 +53,386 @@ class AssessmentAttemptController extends Controller
         return response()->json(['data' => $subjects]);
     }
 
+    /**
+     * Плоский список попыток для экрана «Все попытки» плюс `meta`
+     * для постраничной навигации.
+     */
     public function index(Request $request): JsonResponse
     {
-        $canViewAllAttempts = $this->canViewAllAttempts($request);
+        /** @var User $user */
+        $user = $request->user();
+        $manager = $user->isManager();
+        $filters = $this->validatedFilters($request);
 
-        $attempts = AssessmentAttempt::query()
+        $attempts = $this->filteredQuery($request, $filters, $manager)
             ->with('subject:id,name')
-            ->when(
-                $canViewAllAttempts,
-                fn ($query) => $query->with('user:id,name,email')
-            )
-            ->when(
-                ! $canViewAllAttempts,
-                fn ($query) => $query->where('user_id', $request->user()->id)
-            )
+            ->when($manager, fn ($query) => $query->with('user:id,name,email'))
             ->orderByDesc('started_at')
-            ->get([
-                'id',
-                'external_id',
-                'user_id',
-                'subject_id',
-                'status',
-                'attempt_number',
-                'started_at',
-                'completed_at',
-                'finished_at',
-                'earned_points',
-                'max_points',
-                'percent',
-                'grade_code',
-                'needs_review',
-                'source',
-                'result',
-            ]);
+            ->paginate($this->perPage($request))
+            ->withQueryString();
 
-        return response()->json(['data' => $attempts]);
+        return response()->json([
+            'data' => collect($attempts->items())
+                ->map(fn (AssessmentAttempt $attempt): array => $this->listItem($attempt))
+                ->all(),
+            'meta' => [
+                'currentPage' => $attempts->currentPage(),
+                'perPage' => $attempts->perPage(),
+                'total' => $attempts->total(),
+                'lastPage' => $attempts->lastPage(),
+            ],
+        ]);
+    }
+
+    /**
+     * Выгрузка результатов в CSV (admin/teacher).
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        $this->ensureManager($request);
+
+        $filters = $this->validatedFilters($request);
+
+        $attempts = $this->filteredQuery($request, $filters, true)
+            ->with(['subject:id,name', 'user:id,name,email'])
+            ->orderByDesc('started_at')
+            ->get();
+
+        $filename = 'attempts-'.now()->format('Ymd-His').'.csv';
+
+        return response()->streamDownload(function () use ($attempts): void {
+            $handle = fopen('php://output', 'w');
+
+            if ($handle === false) {
+                return;
+            }
+
+            // BOM, чтобы Excel открыл русские заголовки в UTF-8.
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, [
+                'ID попытки',
+                'Студент',
+                'Почта',
+                'Предмет',
+                'Статус',
+                'Начало',
+                'Завершение',
+                'Баллы',
+                'Максимум',
+                'Процент',
+                'Оценка',
+                'На проверке',
+            ], ';');
+
+            foreach ($attempts as $attempt) {
+                fputcsv($handle, [
+                    $attempt->external_id,
+                    $attempt->user?->name,
+                    $attempt->user?->email,
+                    $attempt->subject?->name,
+                    $attempt->status,
+                    $attempt->started_at?->toIso8601ZuluString(),
+                    ($attempt->completed_at ?? $attempt->finished_at)?->toIso8601ZuluString(),
+                    $attempt->earned_points,
+                    $attempt->max_points,
+                    $attempt->percent,
+                    $attempt->grade_code,
+                    $attempt->needs_review ? 'да' : 'нет',
+                ], ';');
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 
     public function store(
         Request $request,
         Subject $subject,
-        AiAgentClient $aiAgent
+        AttemptService $attempts
     ): JsonResponse {
         abort_unless($subject->is_active && $subject->status === 'published', 404);
 
-        $question = null;
-        $questionChunkId = null;
+        $result = $attempts->start($request->user(), $subject, 'web');
 
-        $hasMaterialChunks = $subject->materialChunks()->exists();
+        return response()->json([
+            'data' => AttemptPresenter::attempt($result['attempt']),
+        ], $result['resumed'] ? 200 : 201);
+    }
 
-        if ($hasMaterialChunks) {
-            $chunks = $subject->materialChunks()
-                ->where('eligible', true)
-                ->inRandomOrder()
-                ->get();
+    public function show(
+        Request $request,
+        string $attemptId,
+        AttemptService $attempts
+    ): JsonResponse {
+        $attempt = $this->findAttempt($request, $attemptId);
+        $attempt = $attempts->expireIfNeeded($attempt);
 
-            abort_if(
-                $chunks->isEmpty(),
-                422,
-                'В учебном материале не найдено фрагментов для создания вопроса.'
-            );
+        return response()->json(['data' => AttemptPresenter::attempt($attempt)]);
+    }
 
-            foreach ($chunks as $chunk) {
-                try {
-                    $result = $aiAgent->generateQuestion([
-                        'chunk' => $chunk->text,
-                        'existing' => [],
-                    ]);
-                } catch (ConnectionException|RequestException) {
-                    abort(503, 'ИИ-сервис временно недоступен. Попробуйте позже.');
-                }
+    /**
+     * Ответ на вопрос или пропуск (docs/exam-flow.md §4.2).
+     */
+    public function updateQuestion(
+        Request $request,
+        string $attemptId,
+        int $position,
+        AttemptService $attempts
+    ): JsonResponse {
+        $validated = $request->validate([
+            'answer' => ['nullable', 'string', 'max:100000'],
+            'skip' => ['nullable', 'boolean'],
+        ]);
 
-                $generatedQuestion = $result['data']['question'] ?? null;
-
-                if (
-                    ($result['data']['status'] ?? null) === 'generated'
-                    && is_array($generatedQuestion)
-                    && is_string($generatedQuestion['question'] ?? null)
-                    && is_array($generatedQuestion['points'] ?? null)
-                    && count($generatedQuestion['points']) >= 2
-                ) {
-                    $question = $generatedQuestion;
-                    $questionChunkId = $chunk->id;
-                    break;
-                }
-            }
-
-            abort_if(
-                $question === null,
-                503,
-                'Не удалось создать вопрос по материалу. Попробуйте начать попытку позже.'
-            );
+        if (! array_key_exists('answer', $validated) && ! ($validated['skip'] ?? false)) {
+            throw ValidationException::withMessages([
+                'answer' => ['Передайте текст ответа или skip=true.'],
+            ]);
         }
 
-        $attempt = DB::transaction(function () use (
-            $request,
-            $subject,
+        $attempt = $this->findAttempt($request, $attemptId);
+        $this->ensureAttemptOwner($request, $attempt);
+
+        $question = $attempt->questions()
+            ->where('position', $position)
+            ->firstOrFail();
+
+        $question = $attempts->answer(
             $question,
-            $questionChunkId
-        ): AssessmentAttempt {
-            $attempt = $request->user()->assessmentAttempts()->create([
-                'subject_id' => $subject->id,
-                'status' => 'in_progress',
-                'started_at' => now(),
-            ]);
+            $validated['answer'] ?? null,
+            (bool) ($validated['skip'] ?? false)
+        );
 
-            if ($question !== null) {
-                $attempt->messages()->create([
-                    'role' => 'assistant',
-                    'content' => $question['question'],
-                    'metadata' => [
-                        'question' => $question,
-                        'chunk_id' => $questionChunkId,
-                    ],
-                ]);
-            }
+        $attempt = $attempt->refresh()->load(['subject', 'questions.question']);
 
-            return $attempt->load([
-                'subject:id,name',
-                'messages:id,assessment_attempt_id,role,content,metadata,created_at',
-            ]);
-        });
-
-        return response()->json(['data' => $attempt], 201);
+        return response()->json([
+            'data' => AttemptPresenter::answer($attempt, $question),
+        ]);
     }
 
-    public function show(Request $request, int $attemptId): JsonResponse
-    {
-        $canViewAllAttempts = $this->canViewAllAttempts($request);
+    public function complete(
+        Request $request,
+        string $attemptId,
+        AttemptService $attempts
+    ): JsonResponse {
+        $attempt = $this->findAttempt($request, $attemptId);
+        $this->ensureAttemptOwner($request, $attempt);
 
-        $relations = [
-            'subject:id,name',
-            'messages:id,assessment_attempt_id,role,content,metadata,created_at',
-        ];
+        $attempt = $attempts->complete($attempt);
 
-        if ($canViewAllAttempts) {
-            $relations[] = 'user:id,name,email';
-        }
-
-        $query = AssessmentAttempt::query()
-            ->with($relations)
-            ->when(
-                ! $canViewAllAttempts,
-                fn ($query) => $query->where('user_id', $request->user()->id)
-            );
-
-        $attempt = $query->findOrFail($attemptId);
-
-        return response()->json(['data' => $attempt]);
+        return response()->json(['data' => AttemptPresenter::attempt($attempt)]);
     }
 
+    /**
+     * Совместимость со старым чатом: сообщение пишется в лог диалога, а если
+     * у попытки есть вопросы — уходит в новый поток (ответ на текущий вопрос)
+     * и не может обойти серверную проверку.
+     */
     public function storeMessage(
         Request $request,
-        int $attemptId,
-        AiAgentClient $aiAgent
+        string $attemptId,
+        AttemptService $attempts
     ): JsonResponse {
         $validated = $request->validate([
             'content' => ['required', 'string', 'max:10000'],
         ]);
 
-        $attempt = $request->user()
-            ->assessmentAttempts()
-            ->with('messages')
-            ->findOrFail($attemptId);
+        $attempt = $this->findAttempt($request, $attemptId);
+        $this->ensureAttemptOwner($request, $attempt);
+        $attempts->assertAnswerable($attempt);
 
-        abort_unless(
-            $attempt->status === 'in_progress',
-            422,
-            'Попытка уже завершена.'
-        );
+        $question = $attempt->questions()->exists()
+            ? $attempts->currentQuestion($attempt)
+            : null;
 
-        $questionMessage = $attempt->messages->first(
-            fn ($message): bool =>
-                $message->role === 'assistant'
-                && is_array($message->metadata)
-                && is_array($message->metadata['question'] ?? null)
-        );
-
-        if ($questionMessage === null) {
-            $message = DB::transaction(function () use (
-                $request,
-                $attemptId,
-                $validated
-            ) {
-                $lockedAttempt = $request->user()
-                    ->assessmentAttempts()
-                    ->lockForUpdate()
-                    ->findOrFail($attemptId);
-
-                abort_unless(
-                    $lockedAttempt->status === 'in_progress',
-                    422,
-                    'Попытка уже завершена.'
-                );
-
-                return $lockedAttempt->messages()->create([
-                    'role' => 'user',
-                    'content' => $validated['content'],
-                ]);
-            });
-
-            return response()->json(['data' => $message], 201);
-        }
-
-        $hasPreviousAnswer = $attempt->messages
-            ->contains(fn ($message): bool => $message->role === 'user');
-
-        abort_if(
-            $hasPreviousAnswer,
-            422,
-            'Ответ на вопрос уже отправлен.'
-        );
-
-        $question = $questionMessage->metadata['question'];
-
-        try {
-            $gradeResponse = $aiAgent->gradeAnswer([
-                'question' => $question,
-                'answer' => $validated['content'],
-            ]);
-        } catch (ConnectionException|RequestException) {
-            abort(503, 'Сервис оценки временно недоступен. Попробуйте позже.');
-        }
-
-        $grade = $gradeResponse['data'] ?? null;
-
-        abort_unless(
-            is_array($grade),
-            503,
-            'Сервис оценки вернул некорректный ответ.'
-        );
-
-        $result = DB::transaction(function () use (
-            $request,
-            $attemptId,
-            $validated,
-            $grade
-        ): array {
-            $lockedAttempt = $request->user()
-                ->assessmentAttempts()
-                ->lockForUpdate()
-                ->findOrFail($attemptId);
-
-            abort_unless(
-                $lockedAttempt->status === 'in_progress',
-                422,
-                'Попытка уже завершена.'
+        if ($question === null) {
+            $message = $attempts->logMessage(
+                $attempt,
+                'user',
+                $validated['content'],
+                [],
+                'chat'
             );
 
-            abort_if(
-                $lockedAttempt->messages()->where('role', 'user')->exists(),
-                422,
-                'Ответ на вопрос уже отправлен.'
-            );
+            return response()->json(['data' => MobilePresenter::message($message)], 201);
+        }
 
-            $userMessage = $lockedAttempt->messages()->create([
-                'role' => 'user',
-                'content' => $validated['content'],
-            ]);
+        $userMessage = $attempts->logMessage(
+            $attempt,
+            'user',
+            $validated['content'],
+            ['position' => $question->position],
+            'answer',
+            $question->external_id
+        );
 
-            $score = $grade['score'] ?? null;
-            $comment = trim((string) ($grade['comment'] ?? ''));
+        $question = $attempts->answer($question, $validated['content'], false, false);
 
-            if ($comment === '') {
-                $comment = is_numeric($score)
-                    ? 'Ответ проверен. Результат: '.round((float) $score * 100).'%.'
-                    : 'Ответ отправлен преподавателю на проверку.';
-            }
-
-            $assistantMessage = $lockedAttempt->messages()->create([
-                'role' => 'assistant',
-                'content' => $comment,
-                'metadata' => [
-                    'grade' => $grade,
+        $assistantMessage = $question->feedback === null
+            ? null
+            : $attempts->logMessage(
+                $attempt,
+                'assistant',
+                (string) $question->feedback,
+                [
+                    'score' => $question->score,
+                    'position' => $question->position,
+                    'needs_review' => $question->needsReview(),
                 ],
-            ]);
+                'feedback',
+                $question->external_id
+            );
 
-            $lockedAttempt->forceFill([
-                'status' => 'completed',
-                'completed_at' => now(),
-                'result' => $grade,
-            ])->save();
-
-            return [
-                'user_message' => $userMessage,
-                'assistant_message' => $assistantMessage,
-                'result' => $grade,
-            ];
-        });
+        $attempt = $attempt->refresh()->load(['subject', 'questions.question']);
 
         return response()->json([
-            'data' => $result['user_message'],
-            'assistant_message' => $result['assistant_message'],
-            'result' => $result['result'],
+            'data' => MobilePresenter::message($userMessage),
+            'assistant_message' => $assistantMessage === null
+                ? null
+                : MobilePresenter::message($assistantMessage),
+            'result' => AttemptPresenter::attempt($attempt, false),
         ], 201);
     }
 
-    public function complete(Request $request, int $attemptId): JsonResponse
+    /**
+     * Фильтры списка и выгрузки.
+     *
+     * @return array<string, mixed>
+     */
+    private function validatedFilters(Request $request): array
     {
-        $attempt = DB::transaction(function () use ($request, $attemptId) {
-            $attempt = $request->user()
-                ->assessmentAttempts()
-                ->lockForUpdate()
-                ->findOrFail($attemptId);
-
-            abort_unless(
-                $attempt->status === 'in_progress',
-                422,
-                'Попытка уже завершена.'
-            );
-
-            $attempt->forceFill([
-                'status' => 'completed',
-                'completed_at' => now(),
-            ])->save();
-
-            return $attempt->load('subject:id,name');
-        });
-
-        return response()->json(['data' => $attempt]);
+        return $request->validate([
+            'subject_id' => ['nullable', 'string', 'max:64'],
+            'status' => ['nullable', 'string', 'max:30'],
+            'user_id' => ['nullable', 'string', 'max:64'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
+        ]);
     }
 
-    private function canViewAllAttempts(Request $request): bool
+    private function filteredQuery(Request $request, array $filters, bool $manager)
     {
-        return in_array(
-            $request->user()->role,
-            [User::ROLE_ADMIN, User::ROLE_STAFF],
-            true
+        $query = AssessmentAttempt::query();
+
+        if (! $manager) {
+            $query->where('user_id', $request->user()->id);
+        }
+
+        if (! empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        }
+
+        if (! empty($filters['subject_id'])) {
+            $query->where('subject_id', $this->resolveSubjectId($filters['subject_id']));
+        }
+
+        if ($manager && ! empty($filters['user_id'])) {
+            $query->where('user_id', $this->resolveUserId($filters['user_id']));
+        }
+
+        if (! empty($filters['from'])) {
+            $query->where('started_at', '>=', Carbon::parse($filters['from'])->startOfDay());
+        }
+
+        if (! empty($filters['to'])) {
+            $query->where('started_at', '<=', Carbon::parse($filters['to'])->endOfDay());
+        }
+
+        return $query;
+    }
+
+    private function perPage(Request $request): int
+    {
+        return min(max((int) $request->query('per_page', 100), 1), 500);
+    }
+
+    private function resolveSubjectId(string $value): int
+    {
+        $subject = Subject::query()
+            ->where('external_id', $value)
+            ->when(ctype_digit($value), fn ($query) => $query->orWhere('id', (int) $value))
+            ->first();
+
+        return (int) ($subject?->id ?? 0);
+    }
+
+    private function resolveUserId(string $value): int
+    {
+        $user = User::query()
+            ->where('external_id', $value)
+            ->when(ctype_digit($value), fn ($query) => $query->orWhere('id', (int) $value))
+            ->first();
+
+        return (int) ($user?->id ?? 0);
+    }
+
+    private function findAttempt(Request $request, string $attemptRef): AssessmentAttempt
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $attempt = AssessmentAttempt::query()
+            ->where(function ($query) use ($attemptRef): void {
+                $query->where('external_id', $attemptRef);
+
+                if (ctype_digit($attemptRef)) {
+                    // Совместимость со старыми ссылками на целочисленный id.
+                    $query->orWhere('id', (int) $attemptRef);
+                }
+            })
+            ->when(! $user->isManager(), fn ($query) => $query->where('user_id', $user->id))
+            ->firstOrFail();
+
+        return $attempt;
+    }
+
+    private function ensureAttemptOwner(Request $request, AssessmentAttempt $attempt): void
+    {
+        abort_unless(
+            (int) $attempt->user_id === (int) $request->user()->id,
+            403,
+            'Отвечать можно только на свою попытку.'
         );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function listItem(AssessmentAttempt $attempt): array
+    {
+        return [
+            'id' => $attempt->id,
+            'external_id' => $attempt->external_id,
+            'user_id' => $attempt->user_id,
+            'subject_id' => $attempt->subject_id,
+            'status' => $attempt->status,
+            'attempt_number' => $attempt->attempt_number,
+            'started_at' => $attempt->started_at,
+            'expires_at' => $attempt->expires_at,
+            'completed_at' => $attempt->completed_at,
+            'finished_at' => $attempt->finished_at,
+            'earned_points' => $attempt->earned_points,
+            'max_points' => $attempt->max_points,
+            'percent' => $attempt->percent,
+            'grade_code' => $attempt->grade_code,
+            'needs_review' => $attempt->needs_review,
+            'questions_count' => $attempt->questions_count,
+            'source' => $attempt->source,
+            'result' => $attempt->result,
+            'subject' => $attempt->subject === null
+                ? null
+                : ['id' => $attempt->subject->id, 'name' => $attempt->subject->name],
+            'user' => $attempt->user === null
+                ? null
+                : [
+                    'id' => $attempt->user->id,
+                    'name' => $attempt->user->name,
+                    'email' => $attempt->user->email,
+                ],
+        ];
     }
 }

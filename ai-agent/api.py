@@ -26,11 +26,18 @@ ALLOWED_EXTENSIONS = {".txt", ".md", ".doc", ".docx", ".rtf", ".pdf"}
 class GenerateQuestionRequest(BaseModel):
     chunk: str = Field(min_length=1, max_length=100000)
     existing: list[str] = Field(default_factory=list, max_length=100)
+    # Необязательные настройки из админки: модель и активный промпт.
+    model: str | None = Field(default=None, max_length=150)
+    prompt: str | None = Field(default=None, max_length=20000)
+    prompt_version: int | None = Field(default=None, ge=1)
 
 
 class GradeAnswerRequest(BaseModel):
     question: dict[str, Any]
     answer: str = Field(max_length=20000)
+    model: str | None = Field(default=None, max_length=150)
+    prompt: str | None = Field(default=None, max_length=20000)
+    prompt_version: int | None = Field(default=None, ge=1)
 
 
 def require_internal_token(
@@ -120,6 +127,7 @@ async def prepare_material(
 def generate_question_endpoint(
     request: GenerateQuestionRequest,
 ) -> dict[str, Any]:
+    used_model = config.resolve_model(request.model)
     reason = skip_reason(request.chunk)
 
     if reason:
@@ -128,11 +136,17 @@ def generate_question_endpoint(
                 "status": "skipped",
                 "reason": reason,
                 "question": None,
+                "model": used_model,
             }
         }
 
     try:
-        question = generate_question(request.chunk, request.existing)
+        question = generate_question(
+            request.chunk,
+            request.existing,
+            model=request.model,
+            prompt=request.prompt,
+        )
     except LLMError as error:
         raise HTTPException(
             status_code=503,
@@ -145,6 +159,7 @@ def generate_question_endpoint(
                 "status": "skipped",
                 "reason": "В этом фрагменте не найден материал для вопроса.",
                 "question": None,
+                "model": used_model,
             }
         }
 
@@ -154,6 +169,7 @@ def generate_question_endpoint(
                 "status": "failed",
                 "reason": "Не удалось получить корректный вопрос от модели.",
                 "question": None,
+                "model": used_model,
             }
         }
 
@@ -161,6 +177,7 @@ def generate_question_endpoint(
         "data": {
             "status": "generated",
             "question": question,
+            "model": used_model,
         }
     }
 
@@ -173,7 +190,12 @@ def grade_answer_endpoint(
     request: GradeAnswerRequest,
 ) -> dict[str, Any]:
     try:
-        grade = grade_answer(request.question, request.answer)
+        grade = grade_answer(
+            request.question,
+            request.answer,
+            model=request.model,
+            prompt=request.prompt,
+        )
     except LLMError as error:
         raise HTTPException(
             status_code=503,
@@ -184,5 +206,10 @@ def grade_answer_endpoint(
             status_code=422,
             detail="Некорректная структура вопроса.",
         ) from error
+
+    grade["model"] = config.resolve_model(request.model)
+
+    if request.prompt_version is not None:
+        grade["prompt_version"] = request.prompt_version
 
     return {"data": grade}

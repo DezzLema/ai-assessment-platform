@@ -1,0 +1,183 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\AssessmentAttempt;
+use App\Models\AttemptMessage;
+use App\Models\AttemptQuestion;
+
+/**
+ * Единое представление попытки для web, Android и iOS
+ * (docs/exam-flow.md §4–§5).
+ *
+ * Ключи — camelCase, ID — публичные UUID, даты — ISO-8601 UTC. Один и тот же
+ * presenter используют веб-контроллер, мобильный API и офлайн-снимок, поэтому
+ * клиенты видят идентичные структуры.
+ */
+class AttemptPresenter
+{
+    /**
+     * @return array<string, mixed>
+     */
+    public static function attempt(AssessmentAttempt $attempt, bool $withMessages = true): array
+    {
+        $attempt->loadMissing([
+            'subject',
+            'user',
+            'questions.question',
+            'messages',
+        ]);
+
+        $counters = self::counters($attempt);
+
+        $data = [
+            'id' => $attempt->external_id,
+            'userId' => $attempt->user?->external_id,
+            'userName' => $attempt->user?->name,
+            'userEmail' => $attempt->user?->email,
+            'user' => $attempt->user === null ? null : [
+                'id' => $attempt->user->external_id,
+                'name' => $attempt->user->name,
+                'email' => $attempt->user->email,
+            ],
+            'subjectId' => $attempt->subject?->external_id,
+            'subjectTitle' => $attempt->subject?->name,
+            'subject' => $attempt->subject === null ? null : [
+                'id' => $attempt->subject->external_id,
+                'title' => $attempt->subject->name,
+            ],
+            'attemptNumber' => (int) $attempt->attempt_number,
+            'status' => $attempt->status,
+            'source' => $attempt->source,
+            'startedAt' => MobilePresenter::date($attempt->started_at),
+            'expiresAt' => MobilePresenter::date($attempt->expires_at),
+            'remainingSeconds' => self::remainingSeconds($attempt),
+            'submittedAt' => MobilePresenter::date($attempt->submitted_at),
+            'finishedAt' => MobilePresenter::date($attempt->finished_at),
+            'completedAt' => MobilePresenter::date($attempt->completed_at),
+            'durationSeconds' => $attempt->duration_seconds,
+            'questionsCount' => $counters['questionsCount'],
+            'answeredCount' => $counters['answeredCount'],
+            'skippedCount' => $counters['skippedCount'],
+            'unansweredCount' => $counters['unansweredCount'],
+            'currentPosition' => $counters['currentPosition'],
+            'earnedPoints' => (float) ($attempt->earned_points ?? 0),
+            'maxPoints' => (float) ($attempt->max_points ?? 0),
+            'percent' => (float) ($attempt->percent ?? 0),
+            'gradeCode' => $attempt->grade_code,
+            'needsReview' => (bool) $attempt->needs_review,
+            'result' => $attempt->result,
+            'questions' => $attempt->questions
+                ->map(fn (AttemptQuestion $question): array => self::question($question))
+                ->all(),
+        ];
+
+        if ($withMessages) {
+            $data['messages'] = $attempt->messages
+                ->map(fn (AttemptMessage $message): array => MobilePresenter::message($message))
+                ->all();
+        }
+
+        return $data;
+    }
+
+    /**
+     * Ответ на вопрос/пропуск: обновлённый вопрос + счётчики + итоги.
+     *
+     * @return array<string, mixed>
+     */
+    public static function answer(AssessmentAttempt $attempt, AttemptQuestion $question): array
+    {
+        $attempt->loadMissing(['subject', 'questions.question']);
+        $counters = self::counters($attempt);
+
+        return [
+            'attemptId' => $attempt->external_id,
+            'question' => self::question($question->loadMissing('question')),
+            'answeredCount' => $counters['answeredCount'],
+            'skippedCount' => $counters['skippedCount'],
+            'unansweredCount' => $counters['unansweredCount'],
+            'questionsCount' => $counters['questionsCount'],
+            'currentPosition' => $counters['currentPosition'],
+            'earnedPoints' => (float) ($attempt->earned_points ?? 0),
+            'maxPoints' => (float) ($attempt->max_points ?? 0),
+            'percent' => (float) ($attempt->percent ?? 0),
+            'gradeCode' => $attempt->grade_code,
+            'needsReview' => (bool) $attempt->needs_review,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function question(AttemptQuestion $question): array
+    {
+        return [
+            'id' => $question->external_id,
+            'position' => (int) $question->position,
+            'questionId' => $question->relationLoaded('question')
+                ? $question->question?->external_id
+                : null,
+            'text' => $question->text,
+            'maxScore' => (float) $question->max_score,
+            'status' => $question->status,
+            'answer' => $question->answer,
+            'score' => $question->score === null ? null : (float) $question->score,
+            'feedback' => $question->feedback,
+            'source' => $question->source,
+            'needsReview' => $question->needsReview(),
+            'answeredAt' => MobilePresenter::date($question->answered_at),
+            'skippedAt' => MobilePresenter::date($question->skipped_at),
+            'visitedAt' => MobilePresenter::date($question->visited_at),
+        ];
+    }
+
+    /**
+     * Счётчики прогресса и текущая позиция для навигации по вопросам.
+     *
+     * @return array{questionsCount:int, answeredCount:int, skippedCount:int,
+     *               unansweredCount:int, currentPosition:int}
+     */
+    public static function counters(AssessmentAttempt $attempt): array
+    {
+        $questions = $attempt->relationLoaded('questions')
+            ? $attempt->questions
+            : $attempt->questions()->get();
+
+        $total = $questions->count();
+        $answered = $questions->where('status', AttemptQuestion::STATUS_ANSWERED)->count();
+        $skipped = $questions->where('status', AttemptQuestion::STATUS_SKIPPED)->count();
+        $unanswered = $questions->where('status', AttemptQuestion::STATUS_NOT_ANSWERED)->count();
+
+        $current = $questions
+            ->where('status', AttemptQuestion::STATUS_NOT_ANSWERED)
+            ->sortBy('position')
+            ->first();
+
+        if ($current === null) {
+            $current = $questions
+                ->where('status', AttemptQuestion::STATUS_SKIPPED)
+                ->sortBy('position')
+                ->first();
+        }
+
+        $currentPosition = $current?->position ?? ($total > 0 ? $total : 1);
+
+        return [
+            'questionsCount' => $total > 0 ? $total : (int) $attempt->questions_count,
+            'answeredCount' => $answered,
+            'skippedCount' => $skipped,
+            'unansweredCount' => $unanswered,
+            'currentPosition' => (int) $currentPosition,
+        ];
+    }
+
+    public static function remainingSeconds(AssessmentAttempt $attempt): int
+    {
+        if ($attempt->expires_at === null) {
+            return 0;
+        }
+
+        return max(0, $attempt->expires_at->getTimestamp() - now()->getTimestamp());
+    }
+}

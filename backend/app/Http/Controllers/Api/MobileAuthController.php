@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -236,7 +237,7 @@ class MobileAuthController extends Controller
                 return ['error' => 'Направление не найдено.'];
             }
 
-            $user = new User();
+            $user = new User;
             $user->forceFill([
                 'name' => trim($validated['full_name']),
                 'email' => $email,
@@ -299,7 +300,17 @@ class MobileAuthController extends Controller
 
         $now = now();
 
+        /*
+         * Почта освобождается для повторной регистрации: исходный адрес
+         * заменяется служебным `deleted+<uuid>@invalid.local`. Строка
+         * пользователя и попытки сохраняются до физической очистки.
+         */
+        $externalId = $user->external_id ?: (string) Str::uuid();
+
+        EmailVerificationCode::where('email', $user->email)->delete();
+
         $user->forceFill([
+            'email' => 'deleted+'.$externalId.'@invalid.local',
             'status' => User::STATUS_BLOCKED,
             'deletion_requested_at' => $now,
             'purge_after' => $now->copy()->addDays(30),

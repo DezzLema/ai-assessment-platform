@@ -38,5 +38,7 @@ return [
 
     'first_admin_email' => env('MOBILE_FIRST_ADMIN_EMAIL', 'admin@ulstu.ru'),
 
-    'first_admin_password' => env('MOBILE_FIRST_ADMIN_PASSWORD', 'Vt#Admin2026'),
+    // Пароль первого администратора. Пусто — сид сгенерирует случайный
+    // и выведет его один раз в консоль (см. DatabaseSeeder).
+    'first_admin_password' => env('MOBILE_FIRST_ADMIN_PASSWORD'),
 ];

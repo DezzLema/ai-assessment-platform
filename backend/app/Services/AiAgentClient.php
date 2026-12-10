@@ -4,10 +4,24 @@ namespace App\Services;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Throwable;
 use UnexpectedValueException;
 
+/**
+ * HTTP-клиент внутреннего ИИ-сервиса (`ai-agent`).
+ *
+ * К запросам генерации и проверки добавляются выбранная в админке модель
+ * (`ai_models.model_key`) и активный промпт (`prompt_versions`). Если
+ * настройки ещё не заведены (или БД недоступна), ai-agent использует
+ * значения по умолчанию из окружения.
+ */
 class AiAgentClient
 {
+    public function __construct(private ?AiConfigService $aiConfig = null)
+    {
+        $this->aiConfig ??= app(AiConfigService::class);
+    }
+
     public function health(): array
     {
         $response = Http::timeout(10)
@@ -29,6 +43,8 @@ class AiAgentClient
 
     public function generateQuestion(array $payload): array
     {
+        $payload = $this->withAgentOptions($payload, 'generation', 'question_generation');
+
         $response = $this->authenticatedRequest()
             ->post($this->baseUrl().'/questions/generate', $payload)
             ->throw();
@@ -38,11 +54,43 @@ class AiAgentClient
 
     public function gradeAnswer(array $payload): array
     {
+        $points = $payload['question']['points'] ?? null;
+        $promptCode = is_array($points) && $points !== []
+            ? 'answer_evaluation'
+            : 'answer_evaluation_free';
+
+        $payload = $this->withAgentOptions($payload, 'evaluation', $promptCode);
+
         $response = $this->authenticatedRequest()
             ->post($this->baseUrl().'/answers/grade', $payload)
             ->throw();
 
         return $this->responseData($response->json());
+    }
+
+    /**
+     * Дополнить payload модели и промптом из настроек админки.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function withAgentOptions(array $payload, string $purpose, string $promptCode): array
+    {
+        try {
+            $options = $this->aiConfig?->agentOptions($purpose, $promptCode) ?? [];
+        } catch (Throwable) {
+            // Настройки ИИ ещё не созданы (или БД недоступна в юнит-тестах):
+            // не мешаем вызову, ai-agent применит значения по умолчанию.
+            $options = [];
+        }
+
+        foreach ($options as $key => $value) {
+            if ($value !== null && $value !== '') {
+                $payload[$key] = $value;
+            }
+        }
+
+        return $payload;
     }
 
     private function authenticatedRequest(): PendingRequest

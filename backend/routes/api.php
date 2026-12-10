@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AdminStatsController;
 use App\Http\Controllers\Api\AssessmentAttemptController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\MobileAiController;
@@ -9,6 +10,7 @@ use App\Http\Controllers\Api\MobileBootstrapController;
 use App\Http\Controllers\Api\MobileMaterialController;
 use App\Http\Controllers\Api\MobileSubjectController;
 use App\Http\Controllers\Api\MobileUserController;
+use App\Http\Controllers\Api\PasswordController;
 use App\Http\Controllers\Api\RegistrationController;
 use App\Http\Controllers\Api\SubjectController;
 use App\Http\Controllers\Api\UserManagementController;
@@ -44,7 +46,7 @@ Route::middleware('throttle:5,1')->post(
 
 /*
 |--------------------------------------------------------------------------
-| Мобильный клиент (Android)
+| Мобильный клиент (Android/iOS)
 |--------------------------------------------------------------------------
 | Bearer-токены Sanctum. Формат ответов: {"data": ...} либо
 | {"code", "message", "details"}. ID — публичные UUID.
@@ -61,6 +63,8 @@ Route::prefix('mobile')->group(function (): void {
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::get('/me', [MobileAuthController::class, 'me']);
         Route::patch('/me', [MobileAuthController::class, 'updateProfile']);
+        Route::post('/me/password', [PasswordController::class, 'update'])
+            ->middleware('throttle:10,1');
         Route::post('/auth/logout', [MobileAuthController::class, 'logout']);
         Route::post('/auth/delete-account', [MobileAuthController::class, 'deleteAccount']);
 
@@ -70,9 +74,19 @@ Route::prefix('mobile')->group(function (): void {
         Route::get('/subjects/{subjectExternalId}/questions', [MobileSubjectController::class, 'subjectQuestions']);
         Route::get('/subjects/{subjectExternalId}/materials', [MobileMaterialController::class, 'indexForSubject']);
 
+        // Серверный экзамен: вопросы и баллы считает сервер.
+        Route::post('/attempts/start', [MobileAttemptController::class, 'start'])
+            ->middleware('throttle:30,1');
+
         Route::get('/attempts', [MobileAttemptController::class, 'index']);
         Route::post('/attempts', [MobileAttemptController::class, 'store']);
         Route::get('/attempts/{externalId}', [MobileAttemptController::class, 'show']);
+        Route::get('/attempts/{externalId}/messages', [MobileAttemptController::class, 'messages']);
+        Route::patch('/attempts/{externalId}/questions/{position}', [MobileAttemptController::class, 'answer'])
+            ->whereNumber('position')
+            ->middleware('throttle:120,1');
+        Route::post('/attempts/{externalId}/complete', [MobileAttemptController::class, 'complete'])
+            ->middleware('throttle:30,1');
         Route::delete('/attempts/{externalId}', [MobileAttemptController::class, 'destroy']);
 
         Route::get('/materials/{materialExternalId}/download', [MobileMaterialController::class, 'download'])
@@ -96,13 +110,16 @@ Route::prefix('mobile')->group(function (): void {
             Route::delete('/subjects/{externalId}', [MobileSubjectController::class, 'destroy']);
 
             Route::get('/subjects/{externalId}/questions', [MobileSubjectController::class, 'questions']);
+            Route::post('/subjects/{externalId}/questions/generate', [MobileSubjectController::class, 'generateQuestions'])
+                ->middleware('throttle:10,1');
             Route::post('/subjects/{externalId}/questions', [MobileSubjectController::class, 'storeQuestion']);
             Route::post('/subjects/{externalId}/questions/batch', [MobileSubjectController::class, 'batchQuestions']);
             Route::patch('/subjects/{externalId}/questions/{questionExternalId}', [MobileSubjectController::class, 'updateQuestion']);
             Route::delete('/subjects/{externalId}/questions/{questionExternalId}', [MobileSubjectController::class, 'destroyQuestion']);
 
             Route::get('/subjects/{subjectExternalId}/materials', [MobileMaterialController::class, 'index']);
-            Route::post('/subjects/{subjectExternalId}/materials', [MobileMaterialController::class, 'store']);
+            Route::post('/subjects/{subjectExternalId}/materials', [MobileMaterialController::class, 'store'])
+                ->middleware('throttle:30,1');
             Route::delete('/materials/{materialExternalId}', [MobileMaterialController::class, 'destroy']);
         });
     });
@@ -115,22 +132,35 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post(
         '/admin/subjects/{subject}/material',
         [SubjectController::class, 'uploadMaterial']
-    );
+    )->middleware('throttle:20,1');
     Route::delete('/admin/subjects/{subject}', [SubjectController::class, 'destroy']);
 
     Route::get('/admin/users', [UserManagementController::class, 'index']);
     Route::post('/admin/users', [UserManagementController::class, 'store']);
+    Route::patch('/admin/users/{user}', [UserManagementController::class, 'update']);
     Route::patch('/admin/users/{user}/role', [UserManagementController::class, 'updateRole']);
     Route::delete('/admin/users/{user}', [UserManagementController::class, 'destroy']);
 
+    Route::get('/admin/stats', AdminStatsController::class);
+
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
+    Route::post('/me/password', [PasswordController::class, 'update'])
+        ->middleware('throttle:10,1');
 
     Route::get('/subjects', [AssessmentAttemptController::class, 'subjects']);
-    Route::post('/subjects/{subject}/attempts', [AssessmentAttemptController::class, 'store']);
+    Route::post('/subjects/{subject}/attempts', [AssessmentAttemptController::class, 'store'])
+        ->middleware('throttle:30,1');
 
+    // Выгрузка объявлена раньше карточки, чтобы `export` не попал в {attemptId}.
+    Route::get('/attempts/export', [AssessmentAttemptController::class, 'export']);
     Route::get('/attempts', [AssessmentAttemptController::class, 'index']);
     Route::get('/attempts/{attemptId}', [AssessmentAttemptController::class, 'show']);
-    Route::post('/attempts/{attemptId}/messages', [AssessmentAttemptController::class, 'storeMessage']);
-    Route::post('/attempts/{attemptId}/complete', [AssessmentAttemptController::class, 'complete']);
+    Route::patch('/attempts/{attemptId}/questions/{position}', [AssessmentAttemptController::class, 'updateQuestion'])
+        ->whereNumber('position')
+        ->middleware('throttle:120,1');
+    Route::post('/attempts/{attemptId}/messages', [AssessmentAttemptController::class, 'storeMessage'])
+        ->middleware('throttle:60,1');
+    Route::post('/attempts/{attemptId}/complete', [AssessmentAttemptController::class, 'complete'])
+        ->middleware('throttle:30,1');
 });

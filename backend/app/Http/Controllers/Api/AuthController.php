@@ -28,6 +28,20 @@ class AuthController extends Controller
         /** @var User $user */
         $user = Auth::user();
 
+        /*
+         * Заблокированные и удалённые аккаунты не должны проходить вход,
+         * даже если пароль верный (docs/exam-flow.md §6, аудит).
+         */
+        if ($user->isBlocked()) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return response()->json([
+                'message' => 'Аккаунт заблокирован.',
+            ], 403);
+        }
+
         if ($user->email_verified_at === null) {
             Auth::logout();
             $request->session()->invalidate();

@@ -22,6 +22,7 @@ class AssessmentAttempt extends Model
         'submitted_at',
         'finished_at',
         'completed_at',
+        'questions_count',
         'duration_seconds',
         'earned_points',
         'max_points',
@@ -48,6 +49,7 @@ class AssessmentAttempt extends Model
             'result' => 'array',
             'settings' => 'array',
             'attempt_number' => 'integer',
+            'questions_count' => 'integer',
             'duration_seconds' => 'integer',
         ];
     }
@@ -74,5 +76,31 @@ class AssessmentAttempt extends Model
     public function messages(): HasMany
     {
         return $this->hasMany(AttemptMessage::class)->orderBy('sequence')->orderBy('id');
+    }
+
+    public function isInProgress(): bool
+    {
+        return $this->status === 'in_progress';
+    }
+
+    /**
+     * Попытка активна, пока now < expires_at; без срока — бессрочно.
+     */
+    public function isExpired(): bool
+    {
+        return $this->expires_at !== null && $this->expires_at->getTimestamp() <= now()->getTimestamp();
+    }
+
+    public function isActive(): bool
+    {
+        return $this->isInProgress() && ! $this->isExpired();
+    }
+
+    /**
+     * @return HasMany<AttemptQuestion, $this>
+     */
+    public function questions(): HasMany
+    {
+        return $this->hasMany(AttemptQuestion::class)->orderBy('position');
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
 use App\Models\Direction;
 use App\Models\User;
@@ -15,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 
 class MobileUserController extends Controller
 {
+    use EnsuresRoles;
+
     public function index(Request $request): JsonResponse
     {
         $this->ensureManager($request);
@@ -57,7 +60,7 @@ class MobileUserController extends Controller
             ]);
         }
 
-        $user = new User();
+        $user = new User;
         $user->forceFill([
             'external_id' => $validated['id'] ?? null,
             'name' => trim($validated['full_name']),
@@ -219,16 +222,6 @@ class MobileUserController extends Controller
         }
 
         return $direction;
-    }
-
-    private function ensureManager(Request $request): void
-    {
-        abort_unless($request->user()?->isManager(), 403);
-    }
-
-    private function ensureAdmin(Request $request): void
-    {
-        abort_unless($request->user()?->isAdmin(), 403);
     }
 
     private function error(string $code, string $message): JsonResponse

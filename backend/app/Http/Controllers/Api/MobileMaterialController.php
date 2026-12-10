@@ -2,15 +2,18 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
 use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Subject;
+use App\Models\User;
 use App\Services\AiAgentClient;
 use App\Support\AuditLogger;
 use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -18,6 +21,8 @@ use Throwable;
 
 class MobileMaterialController extends Controller
 {
+    use EnsuresRoles;
+
     public function index(Request $request, string $subjectExternalId): JsonResponse
     {
         $this->ensureManager($request);
@@ -80,7 +85,7 @@ class MobileMaterialController extends Controller
             'checksum_sha256' => ['nullable', 'string', 'size:64'],
         ]);
 
-        /** @var \Illuminate\Http\UploadedFile $file */
+        /** @var UploadedFile $file */
         $file = $validated['file'];
         $checksum = hash_file('sha256', $file->getRealPath());
 
@@ -97,7 +102,7 @@ class MobileMaterialController extends Controller
             ? Material::where('external_id', $validated['id'])->first()
             : null;
 
-        $material ??= new Material();
+        $material ??= new Material;
         $oldKey = $material->exists ? $material->storage_key : null;
         $materialExternalId = $validated['id']
             ?? $material->external_id
@@ -195,11 +200,30 @@ class MobileMaterialController extends Controller
 
     public function download(Request $request, string $materialExternalId)
     {
-        abort_unless($request->user() !== null, 401);
+        /** @var User|null $user */
+        $user = $request->user();
+
+        abort_unless($user !== null, 401);
 
         $material = Material::where('external_id', $materialExternalId)
             ->whereNull('deleted_at')
             ->firstOrFail();
+
+        /*
+         * Студенту доступны только материалы опубликованных и активных
+         * предметов (docs/exam-flow.md §5.4, §6). Менеджер видит черновики.
+         */
+        if (! $user->isManager()) {
+            $subject = $material->subject;
+
+            abort_unless(
+                $subject !== null
+                && $subject->deleted_at === null
+                && $subject->is_active
+                && $subject->status === 'published',
+                404
+            );
+        }
 
         abort_unless(
             Storage::disk($material->storage_disk)->exists($material->storage_key),
@@ -255,10 +279,5 @@ class MobileMaterialController extends Controller
                 'error_message' => mb_substr($exception->getMessage(), 0, 1000),
             ])->save();
         }
-    }
-
-    private function ensureManager(Request $request): void
-    {
-        abort_unless($request->user()?->isManager(), 403);
     }
 }

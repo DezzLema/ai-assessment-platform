@@ -138,13 +138,14 @@ def is_statement(text):
     return not (TOPIC_START.match(stripped) and not VERB_HINT.search(stripped))
 
 
-def generate_question(chunk, existing=()):
+def generate_question(chunk, existing=(), model=None, prompt=None):
     for _ in range(config.MAX_ATTEMPTS):
         try:
             raw = chat(
-                generation_messages(chunk, existing),
+                generation_messages(chunk, existing, prompt),
                 QUESTION_SCHEMA,
                 config.GENERATION,
+                model,
             )
             data = parse_json(raw)
             question_text = data["question"].strip()
@@ -186,7 +187,7 @@ def generate_question(chunk, existing=()):
     return None
 
 
-def grade_answer(question, answer):
+def grade_answer(question, answer, model=None, prompt=None):
     answer = answer.strip()
 
     if not answer or _normalize(answer).strip(" .,!?-") in NO_ANSWER:
@@ -206,9 +207,10 @@ def grade_answer(question, answer):
         }
 
     raw = chat(
-        grading_messages(question, answer),
+        grading_messages(question, answer, prompt),
         GRADE_SCHEMA,
         config.GRADING,
+        model,
     )
 
     try:

@@ -31,3 +31,10 @@ CHUNK_MAX_CHARS = 1800
 MIN_CHUNK_CHARS = 250
 MAX_ATTEMPTS = 3
 MIN_POINTS = 2
+
+
+def resolve_model(model=None):
+    """Модель из запроса (админка) либо модель из окружения."""
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    return MODEL

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
 use App\Models\PromptTemplate;
 use App\Services\AiConfigService;
@@ -12,6 +13,8 @@ use Illuminate\Http\Request;
 
 class MobileAiController extends Controller
 {
+    use EnsuresRoles;
+
     public function index(Request $request, AiConfigService $aiConfig): JsonResponse
     {
         $this->ensureManager($request);
@@ -102,10 +105,5 @@ class MobileAiController extends Controller
                 ])
                 ->all(),
         ]);
-    }
-
-    private function ensureManager(Request $request): void
-    {
-        abort_unless($request->user()?->isManager(), 403);
     }
 }

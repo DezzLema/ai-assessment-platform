@@ -10,6 +10,7 @@ use App\Models\PromptVersion;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
 {
@@ -55,13 +56,15 @@ class DatabaseSeeder extends Seeder
         $admin = User::where('email', $email)->first();
 
         if ($admin === null) {
-            $admin = new User();
+            $configuredPassword = trim((string) config('mobile.first_admin_password'));
+            $generatedPassword = $configuredPassword === '';
+            $password = $generatedPassword ? Str::password(24) : $configuredPassword;
+
+            $admin = new User;
             $admin->forceFill([
                 'name' => 'Администратор кафедры ВТ',
                 'email' => $email,
-                'password' => Hash::make(
-                    (string) config('mobile.first_admin_password', 'Vt#Admin2026')
-                ),
+                'password' => Hash::make($password),
                 'role' => User::ROLE_ADMIN,
                 'status' => User::STATUS_ACTIVE,
                 'email_verified_at' => now(),
@@ -69,6 +72,19 @@ class DatabaseSeeder extends Seeder
             ]);
             $admin->save();
             $admin->ensureExternalId();
+
+            if ($generatedPassword) {
+                /*
+                 * Пароль не хранится в коде и не имеет дефолта: он выводится
+                 * один раз при создании администратора. `MOBILE_FIRST_ADMIN_PASSWORD`
+                 * позволяет задать его заранее.
+                 */
+                $this->command?->warn(
+                    'Создан первый администратор '.$email
+                    .'. Сгенерированный пароль: '.$password
+                    .' — сохраните его и смените после первого входа.'
+                );
+            }
 
             return;
         }

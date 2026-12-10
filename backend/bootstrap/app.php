@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\ExamFlowException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
@@ -17,6 +18,19 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();
+
+        /*
+         * Ограничение частоты общих API-запросов. Лимитер `api` описан в
+         * AppServiceProvider; точечные лимиты на старт/ответ/завершение
+         * попытки и загрузку материала заданы в routes/api.php.
+         */
+        $middleware->throttleApi();
+
+        /*
+         * Приложение стоит за Caddy: доверяем заголовкам прокси, чтобы
+         * `route()` и cookie получали правильную схему и хост.
+         */
+        $middleware->trustProxies(at: '*');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         /*
@@ -36,6 +50,29 @@ return Application::configure(basePath: dirname(__DIR__))
                 'message' => $exception->getMessage(),
                 'details' => ['errors' => $exception->errors()],
             ], 422);
+        });
+
+        /*
+         * Ожидаемые ошибки экзамена: window_closed, attempts_exhausted,
+         * no_questions, ai_unavailable и т. п.
+         */
+        $exceptions->render(function (ExamFlowException $exception, $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            if ($request->is('api/mobile/*')) {
+                return response()->json([
+                    'code' => $exception->errorCode,
+                    'message' => $exception->getMessage(),
+                    'details' => null,
+                ], $exception->status);
+            }
+
+            return response()->json([
+                'message' => $exception->getMessage(),
+                'code' => $exception->errorCode,
+            ], $exception->status);
         });
 
         $exceptions->render(function (AuthenticationException $exception, $request) {

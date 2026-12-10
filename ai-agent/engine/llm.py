@@ -11,9 +11,9 @@ class LLMError(Exception):
     pass
 
 
-def _request(messages, schema, think, settings):
+def _request(messages, schema, think, settings, model=None):
     body = {
-        "model": config.MODEL,
+        "model": config.resolve_model(model),
         "messages": messages,
         "stream": False,
         "think": think,
@@ -39,12 +39,12 @@ def _request(messages, schema, think, settings):
     return data["message"]["content"] or ""
 
 
-def chat(messages, schema, settings):
+def chat(messages, schema, settings, model=None):
     """Запрос с ответом в JSON по схеме. settings: think, max_tokens, temperature."""
-    text = _request(messages, schema, settings["think"], settings)
+    text = _request(messages, schema, settings["think"], settings, model)
     if settings["think"] and not text.strip():
         # Пустой ответ (токены ушли на рассуждения): повторяем без рассуждений
-        text = _request(messages, schema, False, settings)
+        text = _request(messages, schema, False, settings, model)
     return text
 
 

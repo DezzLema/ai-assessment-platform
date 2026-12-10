@@ -2,18 +2,28 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
+use App\Models\Direction;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
+/**
+ * Управление пользователями из веб-админки (docs/exam-flow.md §6).
+ *
+ * Просмотр списка — admin и teacher; создание, роль, удаление и правка
+ * профиля — только admin.
+ */
 class UserManagementController extends Controller
 {
+    use EnsuresRoles;
+
     public function index(Request $request): JsonResponse
     {
-        $this->ensureAdmin($request);
+        $this->ensureManager($request);
 
         $users = User::query()
             ->with('direction:id,name')
@@ -80,6 +90,39 @@ class UserManagementController extends Controller
         ]);
     }
 
+    /**
+     * ФИО и направление (docs/exam-flow.md §4.6).
+     */
+    public function update(Request $request, User $user): JsonResponse
+    {
+        $this->ensureAdmin($request);
+
+        $validated = $request->validate([
+            'name' => ['sometimes', 'string', 'min:3', 'max:300'],
+            'direction_id' => ['sometimes', 'nullable'],
+        ]);
+
+        if ($validated === []) {
+            throw ValidationException::withMessages([
+                'user' => ['Укажите хотя бы одно поле для изменения.'],
+            ]);
+        }
+
+        if (array_key_exists('name', $validated)) {
+            $user->name = trim($validated['name']);
+        }
+
+        if (array_key_exists('direction_id', $validated)) {
+            $user->direction_id = $this->resolveDirectionId($validated['direction_id']);
+        }
+
+        $user->save();
+
+        return response()->json([
+            'data' => $user->only(['id', 'name', 'email', 'role', 'direction_id']),
+        ]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -96,7 +139,7 @@ class UserManagementController extends Controller
             'direction_id' => ['nullable', 'integer', 'exists:directions,id'],
         ]);
 
-        $user = new User();
+        $user = new User;
         $user->forceFill([
             'name' => trim($validated['name']),
             'email' => strtolower(trim($validated['email'])),
@@ -149,8 +192,30 @@ class UserManagementController extends Controller
         return response()->json(['message' => 'Пользователь удалён.']);
     }
 
-    private function ensureAdmin(Request $request): void
+    private function resolveDirectionId(mixed $value): ?int
     {
-        abort_unless($request->user()?->role === User::ROLE_ADMIN, 403);
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (is_array($value) || is_bool($value)) {
+            throw ValidationException::withMessages([
+                'direction_id' => ['Направление не найдено.'],
+            ]);
+        }
+
+        if (is_numeric($value)) {
+            $direction = Direction::find((int) $value);
+        } else {
+            $direction = Direction::where('external_id', (string) $value)->first();
+        }
+
+        if ($direction === null) {
+            throw ValidationException::withMessages([
+                'direction_id' => ['Направление не найдено.'],
+            ]);
+        }
+
+        return (int) $direction->id;
     }
 }

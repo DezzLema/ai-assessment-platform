@@ -88,7 +88,22 @@ Never write explanations or reasoning, and never repeat the key points or quotes
 Output only JSON."""
 
 
-def generation_messages(chunk, existing=()):
+def _system_prompt(custom, default):
+    """Активный промпт из админки либо встроенный текст по умолчанию.
+
+    В промпте допустим плейсхолдер {language}; неизвестные фигурные скобки
+    не должны ломать запрос, поэтому ошибка форматирования игнорируется.
+    """
+    if not isinstance(custom, str) or not custom.strip():
+        return default.format(language=config.LANGUAGE)
+
+    try:
+        return custom.format(language=config.LANGUAGE)
+    except (KeyError, IndexError, ValueError):
+        return custom
+
+
+def generation_messages(chunk, existing=(), prompt=None):
     user = f"Study material fragment:\n<material>\n{chunk}\n</material>"
 
     if existing:
@@ -101,7 +116,7 @@ def generation_messages(chunk, existing=()):
     return [
         {
             "role": "system",
-            "content": GENERATION_SYSTEM.format(language=config.LANGUAGE),
+            "content": _system_prompt(prompt, GENERATION_SYSTEM),
         },
         {
             "role": "user",
@@ -110,7 +125,7 @@ def generation_messages(chunk, existing=()):
     ]
 
 
-def grading_messages(question, answer):
+def grading_messages(question, answer, prompt=None):
     lines = [
         f"Question: {question['question']}",
         "",
@@ -131,7 +146,7 @@ def grading_messages(question, answer):
     return [
         {
             "role": "system",
-            "content": GRADING_SYSTEM.format(language=config.LANGUAGE),
+            "content": _system_prompt(prompt, GRADING_SYSTEM),
         },
         {
             "role": "user",

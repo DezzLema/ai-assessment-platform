@@ -72,25 +72,80 @@ class UserManagementTest extends TestCase
         $this->assertSame(User::ROLE_ADMIN, $admin->fresh()->role);
     }
 
-    public function test_regular_user_and_staff_cannot_manage_users(): void
+    public function test_regular_user_cannot_manage_users(): void
     {
         $target = $this->createUserWithRole(User::ROLE_USER);
+        $actor = $this->createUserWithRole(User::ROLE_USER);
 
-        foreach ([User::ROLE_USER, User::ROLE_STAFF] as $role) {
-            $actor = $this->createUserWithRole($role);
+        $this->actingAs($actor)
+            ->getJson('/api/admin/users')
+            ->assertForbidden();
 
-            $this->actingAs($actor)
-                ->getJson('/api/admin/users')
-                ->assertForbidden();
+        $this->actingAs($actor)
+            ->postJson('/api/admin/users', [
+                'name' => 'Новый Пользователь',
+                'email' => 'forbidden@example.test',
+                'password' => 'strong-password',
+                'role' => User::ROLE_USER,
+            ])
+            ->assertForbidden();
 
-            $this->actingAs($actor)
-                ->patchJson("/api/admin/users/{$target->id}/role", [
-                    'role' => User::ROLE_ADMIN,
-                ])
-                ->assertForbidden();
-        }
+        $this->actingAs($actor)
+            ->patchJson("/api/admin/users/{$target->id}", [
+                'name' => 'Изменённое Имя',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($actor)
+            ->patchJson("/api/admin/users/{$target->id}/role", [
+                'role' => User::ROLE_ADMIN,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($actor)
+            ->deleteJson("/api/admin/users/{$target->id}")
+            ->assertForbidden();
 
         $this->assertSame(User::ROLE_USER, $target->fresh()->role);
+    }
+
+    public function test_staff_can_view_users_but_cannot_manage_them(): void
+    {
+        $staff = $this->createUserWithRole(User::ROLE_STAFF);
+        $target = $this->createUserWithRole(User::ROLE_USER);
+
+        $this->actingAs($staff)
+            ->getJson('/api/admin/users')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $target->id]);
+
+        $this->actingAs($staff)
+            ->postJson('/api/admin/users', [
+                'name' => 'Новый Пользователь',
+                'email' => 'staff-created@example.test',
+                'password' => 'strong-password',
+                'role' => User::ROLE_USER,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->patchJson("/api/admin/users/{$target->id}", [
+                'name' => 'Изменённое Имя',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->patchJson("/api/admin/users/{$target->id}/role", [
+                'role' => User::ROLE_ADMIN,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->deleteJson("/api/admin/users/{$target->id}")
+            ->assertForbidden();
+
+        $this->assertSame(User::ROLE_USER, $target->fresh()->role);
+        $this->assertDatabaseMissing('users', ['email' => 'staff-created@example.test']);
     }
 
     public function test_role_must_be_one_of_the_supported_roles(): void

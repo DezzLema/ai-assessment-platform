@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\Material;
-use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\AiAgentClient;
@@ -95,8 +94,7 @@ class SubjectManagementTest extends TestCase
             $mock->shouldReceive('prepareMaterial')
                 ->once()
                 ->withArgs(
-                    fn (string $contents, string $filename): bool =>
-                        $filename === 'учебный-материал.txt'
+                    fn (string $contents, string $filename): bool => $filename === 'учебный-материал.txt'
                         && is_string($contents)
                 )
                 ->andReturn([
@@ -291,49 +289,86 @@ class SubjectManagementTest extends TestCase
         ]);
     }
 
-    public function test_regular_user_and_staff_cannot_manage_subjects(): void
+    public function test_regular_user_cannot_manage_subjects(): void
     {
         $subject = Subject::create([
             'name' => 'Тестовый предмет',
         ]);
 
-        foreach ([User::ROLE_USER, User::ROLE_STAFF] as $role) {
-            $user = $this->createUserWithRole($role);
+        $user = $this->createUserWithRole(User::ROLE_USER);
 
-            $this->actingAs($user)
-                ->getJson('/api/admin/subjects')
-                ->assertForbidden();
+        $this->actingAs($user)
+            ->getJson('/api/admin/subjects')
+            ->assertForbidden();
 
-            $this->actingAs($user)
-                ->postJson('/api/admin/subjects', [
-                    'name' => 'Запрещённый предмет',
-                ])
-                ->assertForbidden();
+        $this->actingAs($user)
+            ->postJson('/api/admin/subjects', [
+                'name' => 'Запрещённый предмет',
+            ])
+            ->assertForbidden();
 
-            $this->actingAs($user)
-                ->patchJson("/api/admin/subjects/{$subject->id}", [
-                    'name' => 'Изменённое название',
-                ])
-                ->assertForbidden();
+        $this->actingAs($user)
+            ->patchJson("/api/admin/subjects/{$subject->id}", [
+                'name' => 'Изменённое название',
+            ])
+            ->assertForbidden();
 
-            $this->actingAs($user)
-                ->postJson("/api/admin/subjects/{$subject->id}/material", [
-                    'material' => UploadedFile::fake()->create(
-                        'материал.txt',
-                        10,
-                        'text/plain'
-                    ),
-                ])
-                ->assertForbidden();
+        $this->actingAs($user)
+            ->postJson("/api/admin/subjects/{$subject->id}/material", [
+                'material' => UploadedFile::fake()->create(
+                    'материал.txt',
+                    10,
+                    'text/plain'
+                ),
+            ])
+            ->assertForbidden();
 
-            $this->actingAs($user)
-                ->deleteJson("/api/admin/subjects/{$subject->id}")
-                ->assertForbidden();
-        }
+        $this->actingAs($user)
+            ->deleteJson("/api/admin/subjects/{$subject->id}")
+            ->assertForbidden();
 
         $this->assertDatabaseHas('subjects', [
             'id' => $subject->id,
             'name' => 'Тестовый предмет',
+        ]);
+    }
+
+    public function test_staff_can_view_and_edit_subjects_but_not_create_or_delete(): void
+    {
+        $staff = $this->createUserWithRole(User::ROLE_STAFF);
+
+        $subject = Subject::create([
+            'name' => 'Предмет преподавателя',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($staff)
+            ->getJson('/api/admin/subjects')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'Предмет преподавателя']);
+
+        $this->actingAs($staff)
+            ->patchJson("/api/admin/subjects/{$subject->id}", [
+                'name' => 'Обновлено преподавателем',
+                'questions_count' => 12,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Обновлено преподавателем')
+            ->assertJsonPath('data.questions_count', 12);
+
+        $this->actingAs($staff)
+            ->postJson('/api/admin/subjects', [
+                'name' => 'Нельзя создавать',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->deleteJson("/api/admin/subjects/{$subject->id}")
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('subjects', [
+            'id' => $subject->id,
+            'name' => 'Обновлено преподавателем',
         ]);
     }
 

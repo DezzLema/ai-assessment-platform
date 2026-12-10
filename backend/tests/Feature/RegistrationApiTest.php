@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Direction;
 use App\Models\EmailVerificationCode;
 use App\Models\User;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
@@ -9,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class RegistrationApiTest extends TestCase
@@ -108,6 +110,86 @@ class RegistrationApiTest extends TestCase
 
         $this->assertDatabaseMissing('users', [
             'email' => 'expired-code@example.test',
+        ]);
+    }
+
+    public function test_registration_accepts_direction_uuid_and_code(): void
+    {
+        $direction = Direction::create([
+            'name' => '09.03.01 Информатика и вычислительная техника',
+            'code' => '09.03.01',
+            'is_active' => true,
+        ]);
+
+        EmailVerificationCode::create([
+            'email' => 'uuid-direction@example.test',
+            'code_hash' => Hash::make('123456'),
+            'expires_at' => now()->addMinutes(10),
+            'last_sent_at' => now(),
+            'attempts' => 0,
+        ]);
+
+        // Веб-форма отправляет UUID из `/api/mobile/directions`.
+        $this->postJson('/api/register/verify', [
+            'name' => 'Студент с UUID',
+            'email' => 'uuid-direction@example.test',
+            'code' => '123456',
+            'password' => 'strong-password',
+            'password_confirmation' => 'strong-password',
+            'direction_id' => $direction->external_id,
+        ])
+            ->assertCreated()
+            ->assertJsonPath('data.direction.id', $direction->id);
+
+        $this->assertSame(
+            $direction->id,
+            User::where('email', 'uuid-direction@example.test')->firstOrFail()->direction_id
+        );
+
+        EmailVerificationCode::create([
+            'email' => 'code-direction@example.test',
+            'code_hash' => Hash::make('654321'),
+            'expires_at' => now()->addMinutes(10),
+            'last_sent_at' => now(),
+            'attempts' => 0,
+        ]);
+
+        // Поддерживается и код направления.
+        $this->postJson('/api/register/verify', [
+            'name' => 'Студент с кодом',
+            'email' => 'code-direction@example.test',
+            'code' => '654321',
+            'password' => 'strong-password',
+            'password_confirmation' => 'strong-password',
+            'direction_code' => '09.03.01',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('data.direction.id', $direction->id);
+    }
+
+    public function test_registration_rejects_unknown_direction(): void
+    {
+        EmailVerificationCode::create([
+            'email' => 'bad-direction@example.test',
+            'code_hash' => Hash::make('123456'),
+            'expires_at' => now()->addMinutes(10),
+            'last_sent_at' => now(),
+            'attempts' => 0,
+        ]);
+
+        $this->postJson('/api/register/verify', [
+            'name' => 'Студент без направления',
+            'email' => 'bad-direction@example.test',
+            'code' => '123456',
+            'password' => 'strong-password',
+            'password_confirmation' => 'strong-password',
+            'direction_id' => (string) Str::uuid(),
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('direction_id');
+
+        $this->assertDatabaseMissing('users', [
+            'email' => 'bad-direction@example.test',
         ]);
     }
 

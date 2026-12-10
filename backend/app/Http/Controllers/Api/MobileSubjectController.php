@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
 use App\Models\Question;
 use App\Models\Subject;
+use App\Services\QuestionGenerationService;
 use App\Support\AuditLogger;
 use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
@@ -17,6 +19,8 @@ use Illuminate\Validation\ValidationException;
 
 class MobileSubjectController extends Controller
 {
+    use EnsuresRoles;
+
     public function index(Request $request): JsonResponse
     {
         $this->ensureManager($request);
@@ -45,7 +49,7 @@ class MobileSubjectController extends Controller
             $subject = Subject::where('external_id', $validated['id'])->first();
         }
 
-        $subject ??= new Subject();
+        $subject ??= new Subject;
         $subject->external_id = $validated['id'] ?? $subject->external_id;
 
         $before = $subject->exists ? [
@@ -320,6 +324,52 @@ class MobileSubjectController extends Controller
         return response()->json(['data' => $saved], 201);
     }
 
+    /**
+     * Генерация вопросов по нарезанному материалу предмета (docs/exam-flow.md §5.3).
+     * Созданные вопросы сохраняются в банк и сразу доступны веб-админке.
+     */
+    public function generateQuestions(
+        Request $request,
+        string $externalId,
+        QuestionGenerationService $generator,
+        AuditLogger $audit
+    ): JsonResponse {
+        $this->ensureManager($request);
+
+        $subject = Subject::where('external_id', $externalId)
+            ->whereNull('deleted_at')
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'count' => ['nullable', 'integer', 'min:1', 'max:50'],
+        ]);
+
+        $count = (int) ($validated['count'] ?? 5);
+
+        $questions = $generator->generateAndSave($subject, $count, $request->user());
+
+        foreach ($questions as $question) {
+            $audit->log(
+                $request->user(),
+                'mobile.question.generated',
+                'question',
+                $question->external_id,
+                null,
+                [
+                    'subject' => $subject->external_id,
+                    'text' => mb_substr($question->text, 0, 120),
+                ],
+                $request
+            );
+        }
+
+        return response()->json([
+            'data' => $questions
+                ->map(fn (Question $question): array => MobilePresenter::question($question))
+                ->all(),
+        ], 201);
+    }
+
     private function upsertQuestion(Subject $subject, array $payload): Question
     {
         $question = isset($payload['id'])
@@ -333,7 +383,7 @@ class MobileSubjectController extends Controller
         }
 
         $isNew = $question === null;
-        $question ??= new Question();
+        $question ??= new Question;
 
         $question->subject_id = $subject->id;
         $question->external_id = $payload['id'] ?? $question->external_id ?? (string) Str::uuid();
@@ -493,15 +543,5 @@ class MobileSubjectController extends Controller
             'points.*.weight' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'points.*.position' => ['nullable', 'integer', 'min:1'],
         ]);
-    }
-
-    private function ensureManager(Request $request): void
-    {
-        abort_unless($request->user()?->isManager(), 403);
-    }
-
-    private function ensureAdmin(Request $request): void
-    {
-        abort_unless($request->user()?->isAdmin(), 403);
     }
 }

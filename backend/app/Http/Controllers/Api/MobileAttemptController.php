@@ -4,8 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\AssessmentAttempt;
+use App\Models\AttemptQuestion;
 use App\Models\Subject;
 use App\Models\User;
+use App\Services\AttemptScoringService;
+use App\Services\AttemptService;
+use App\Support\AttemptPresenter;
 use App\Support\AuditLogger;
 use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
@@ -17,11 +21,11 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Попытки, которые студент прошёл в Android-приложении.
+ * Попытки мобильных клиентов (docs/exam-flow.md §5).
  *
- * Клиент присылает уже готовый снимок попытки (вопросы, ответы, оценки,
- * лог диалога). Сервер не пересчитывает баллы в этой итерации, но сохраняет
- * их в общих таблицах, поэтому веб-админка сразу видит результат и диалог.
+ * Предпочтительный путь — серверный экзамен: вопросы выбирает сервер,
+ * баллы считает сервер. Старый офлайн-снимок сохранён, но полностью
+ * пересчитывается на сервере: клиентские баллы игнорируются.
  */
 class MobileAttemptController extends Controller
 {
@@ -29,11 +33,18 @@ class MobileAttemptController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
-        $limit = min((int) $request->query('limit', 100), 500);
+        $limit = min(max((int) $request->query('limit', 100), 1), 500);
 
         $attempts = AssessmentAttempt::query()
             ->with(['subject', 'user'])
             ->when(! $user->isManager(), fn ($query) => $query->where('user_id', $user->id))
+            ->when(
+                $user->isManager() && $request->filled('user_id'),
+                fn ($query) => $query->where(
+                    'user_id',
+                    $this->resolveUserId((string) $request->query('user_id'))
+                )
+            )
             ->when(
                 $request->query('subject_id'),
                 function ($query, $subjectExternalId): void {
@@ -57,22 +68,115 @@ class MobileAttemptController extends Controller
         ]);
     }
 
-    public function show(Request $request, string $externalId): JsonResponse
-    {
-        /** @var User $user */
-        $user = $request->user();
+    public function show(
+        Request $request,
+        string $externalId,
+        AttemptService $attempts
+    ): JsonResponse {
+        $attempt = $this->findAttempt($request, $externalId);
+        $attempt = $attempts->expireIfNeeded($attempt);
 
-        $attempt = AssessmentAttempt::query()
-            ->with(['subject', 'user', 'messages'])
-            ->where('external_id', $externalId)
-            ->when(! $user->isManager(), fn ($query) => $query->where('user_id', $user->id))
-            ->firstOrFail();
-
-        return response()->json(['data' => MobilePresenter::attempt($attempt, true)]);
+        return response()->json(['data' => AttemptPresenter::attempt($attempt)]);
     }
 
-    public function store(Request $request, AuditLogger $audit): JsonResponse
+    /**
+     * Серверный старт попытки: вопросы выбирает сервер (docs/exam-flow.md §5.1).
+     */
+    public function start(Request $request, AttemptService $attempts): JsonResponse
     {
+        $validated = $request->validate([
+            'subject_id' => ['required', 'uuid'],
+        ]);
+
+        $subject = Subject::where('external_id', $validated['subject_id'])
+            ->whereNull('deleted_at')
+            ->first();
+
+        abort_if($subject === null, 404);
+        abort_unless($subject->is_active && $subject->status === 'published', 404);
+
+        $result = $attempts->start($request->user(), $subject, 'mobile');
+
+        return response()->json([
+            'data' => AttemptPresenter::attempt($result['attempt']),
+        ], $result['resumed'] ? 200 : 201);
+    }
+
+    /**
+     * Ответ / пропуск вопроса в серверной попытке (docs/exam-flow.md §5.1).
+     */
+    public function answer(
+        Request $request,
+        string $externalId,
+        int $position,
+        AttemptService $attempts
+    ): JsonResponse {
+        $validated = $request->validate([
+            'answer' => ['nullable', 'string', 'max:100000'],
+            'skip' => ['nullable', 'boolean'],
+        ]);
+
+        if (! array_key_exists('answer', $validated) && ! ($validated['skip'] ?? false)) {
+            throw ValidationException::withMessages([
+                'answer' => ['Передайте текст ответа или skip=true.'],
+            ]);
+        }
+
+        $attempt = $this->findAttempt($request, $externalId, false);
+        $question = $attempt->questions()
+            ->where('position', $position)
+            ->firstOrFail();
+
+        $question = $attempts->answer(
+            $question,
+            $validated['answer'] ?? null,
+            (bool) ($validated['skip'] ?? false)
+        );
+
+        $attempt = $attempt->refresh()->load(['subject', 'questions.question']);
+
+        return response()->json([
+            'data' => AttemptPresenter::answer($attempt, $question),
+        ]);
+    }
+
+    public function complete(
+        Request $request,
+        string $externalId,
+        AttemptService $attempts
+    ): JsonResponse {
+        $attempt = $this->findAttempt($request, $externalId, false);
+
+        $attempt = $attempts->complete($attempt);
+
+        return response()->json(['data' => AttemptPresenter::attempt($attempt)]);
+    }
+
+    /**
+     * Лог диалога попытки.
+     */
+    public function messages(Request $request, string $externalId): JsonResponse
+    {
+        $attempt = $this->findAttempt($request, $externalId);
+        $attempt->loadMissing('messages');
+
+        return response()->json([
+            'data' => $attempt->messages
+                ->map(fn ($message): array => MobilePresenter::message($message))
+                ->all(),
+        ]);
+    }
+
+    /**
+     * Офлайн-снимок попытки: сервер сам проверяет каждый ответ
+     * (docs/exam-flow.md §5.2). Клиентские earned_points/percent/grade_code
+     * не используются.
+     */
+    public function store(
+        Request $request,
+        AuditLogger $audit,
+        AttemptScoringService $scoring
+    ): JsonResponse {
         /** @var User $user */
         $user = $request->user();
 
@@ -86,27 +190,29 @@ class MobileAttemptController extends Controller
                 'submitted',
                 'grading',
                 'graded',
+                'completed',
                 'expired',
                 'abandoned',
             ])],
             'started_at' => ['required', 'date'],
-            'expires_at' => ['required', 'date'],
+            'expires_at' => ['nullable', 'date'],
             'submitted_at' => ['nullable', 'date'],
             'finished_at' => ['nullable', 'date'],
             'duration_seconds' => ['nullable', 'integer', 'min:0'],
-            'earned_points' => ['nullable', 'numeric', 'min:0'],
-            'max_points' => ['nullable', 'numeric', 'min:0'],
-            'percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'grade_code' => ['nullable', 'string', 'max:10'],
-            'needs_review' => ['nullable', 'boolean'],
             'source' => ['nullable', Rule::in(['android', 'ios', 'web'])],
             'settings' => ['nullable', 'array'],
             'result' => ['nullable', 'array'],
+            'questions' => ['nullable', 'array', 'max:500'],
+            'questions.*.position' => ['nullable', 'integer', 'min:1'],
+            'questions.*.text' => ['nullable', 'string', 'max:20000'],
+            'questions.*.max_score' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            'questions.*.points' => ['nullable', 'array', 'max:100'],
+            'questions.*.answer' => ['nullable', 'string', 'max:100000'],
             'messages' => ['nullable', 'array', 'max:5000'],
             'messages.*.id' => ['nullable', 'uuid'],
             'messages.*.sequence' => ['nullable', 'integer', 'min:0'],
             'messages.*.role' => ['required', Rule::in(['user', 'assistant', 'system'])],
-            'messages.*.message_type' => ['nullable', Rule::in(['question', 'answer', 'feedback', 'system'])],
+            'messages.*.message_type' => ['nullable', Rule::in(['question', 'answer', 'feedback', 'system', 'chat'])],
             'messages.*.question_id' => ['nullable', 'uuid'],
             'messages.*.content' => ['nullable', 'string', 'max:100000'],
             'messages.*.content_format' => ['nullable', Rule::in(['text', 'markdown', 'json'])],
@@ -125,24 +231,23 @@ class MobileAttemptController extends Controller
             ->where('user_id', $user->id)
             ->first();
 
-        if (
-            $attempt !== null
-            && $attempt->subject_id !== $subject->id
-        ) {
+        if ($attempt !== null && $attempt->subject_id !== $subject->id) {
             throw ValidationException::withMessages([
                 'subject_id' => ['Попытка уже привязана к другому предмету.'],
             ]);
         }
 
         $isNew = $attempt === null;
-        $attempt ??= new AssessmentAttempt();
+        $attempt ??= new AssessmentAttempt;
+
+        $questions = $this->clientQuestions($validated);
 
         DB::transaction(function () use (
             $attempt,
             $validated,
             $subject,
             $user,
-            $isNew
+            $questions
         ): void {
             $finishedAt = isset($validated['finished_at'])
                 ? Carbon::parse($validated['finished_at'])
@@ -150,28 +255,30 @@ class MobileAttemptController extends Controller
                     ? Carbon::parse($validated['submitted_at'])
                     : null);
 
+            $status = $validated['status'] === 'in_progress' ? 'in_progress' : 'graded';
+
             $attempt->forceFill([
                 'external_id' => $validated['id'],
                 'user_id' => $user->id,
                 'subject_id' => $subject->id,
-                'status' => $validated['status'],
+                'status' => $status,
                 'attempt_number' => $validated['attempt_number'] ?? 1,
                 'started_at' => Carbon::parse($validated['started_at']),
-                'expires_at' => Carbon::parse($validated['expires_at']),
+                'expires_at' => isset($validated['expires_at'])
+                    ? Carbon::parse($validated['expires_at'])
+                    : null,
                 'submitted_at' => isset($validated['submitted_at'])
                     ? Carbon::parse($validated['submitted_at'])
                     : null,
                 'finished_at' => $finishedAt,
-                'completed_at' => $finishedAt,
+                'completed_at' => $status === 'graded'
+                    ? ($finishedAt ?? now())
+                    : null,
                 'duration_seconds' => $validated['duration_seconds'] ?? null,
-                'earned_points' => $validated['earned_points'] ?? null,
-                'max_points' => $validated['max_points'] ?? null,
-                'percent' => $validated['percent'] ?? null,
-                'grade_code' => $validated['grade_code'] ?? null,
-                'needs_review' => $validated['needs_review'] ?? false,
                 'settings' => $validated['settings'] ?? null,
                 'result' => $validated['result'] ?? null,
                 'source' => $validated['source'] ?? 'android',
+                'questions_count' => count($questions),
             ])->save();
 
             $attempt->messages()->delete();
@@ -188,7 +295,50 @@ class MobileAttemptController extends Controller
                     'metadata' => $message['metadata'] ?? null,
                 ]);
             }
+
+            $attempt->questions()->delete();
+
+            foreach (array_values($questions) as $index => $question) {
+                $attempt->questions()->create([
+                    'position' => $index + 1,
+                    'text' => $question['text'],
+                    'points' => $question['points'] === [] ? null : $question['points'],
+                    'max_score' => $question['max_score'],
+                    'status' => AttemptQuestion::STATUS_NOT_ANSWERED,
+                    'answer' => null,
+                    'source' => AttemptQuestion::SOURCE_CLIENT,
+                ]);
+            }
         });
+
+        // Проверка ответов — вне транзакции: ИИ-сервис может отвечать долго,
+        // и держать на это блокировку БД нельзя.
+        $stored = $attempt->questions()->orderBy('position')->get();
+
+        foreach ($stored as $index => $question) {
+            $clientQuestion = $questions[$index] ?? null;
+
+            if ($clientQuestion === null) {
+                continue;
+            }
+
+            $answer = trim((string) ($clientQuestion['answer'] ?? ''));
+
+            if ($answer === '') {
+                if ($clientQuestion['status'] === AttemptQuestion::STATUS_SKIPPED) {
+                    $scoring->markSkipped($question);
+                }
+
+                continue;
+            }
+
+            $scoring->grade($question, $answer);
+        }
+
+        $attempt = $scoring->recalculate(
+            $attempt->refresh(),
+            $attempt->status !== 'in_progress'
+        );
 
         $audit->log(
             $user,
@@ -198,30 +348,219 @@ class MobileAttemptController extends Controller
             null,
             [
                 'subject' => $subject->external_id,
-                'percent' => $validated['percent'] ?? null,
-                'grade' => $validated['grade_code'] ?? null,
+                'percent' => $attempt->percent,
+                'grade' => $attempt->grade_code,
             ],
             $request
         );
 
-        $attempt = $attempt->refresh()->load(['subject', 'user', 'messages']);
+        $attempt = $attempt->refresh()->load(['subject', 'user', 'questions.question', 'messages']);
 
         return response()->json([
-            'data' => MobilePresenter::attempt($attempt, true),
+            'data' => AttemptPresenter::attempt($attempt),
         ], $isNew ? 201 : 200);
     }
 
+    /**
+     * Удаление: админ — любую, автор — только незавершённую.
+     * Преподаватель чужие результаты не удаляет (docs/exam-flow.md §6).
+     */
     public function destroy(Request $request, string $externalId): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
 
-        $attempt = AssessmentAttempt::where('external_id', $externalId)
-            ->when(! $user->isManager(), fn ($query) => $query->where('user_id', $user->id))
-            ->firstOrFail();
+        $attempt = AssessmentAttempt::where('external_id', $externalId)->firstOrFail();
+
+        if ((int) $attempt->user_id !== (int) $user->id) {
+            abort_unless($user->isAdmin(), 403);
+        } else {
+            abort_if(
+                $attempt->status === 'graded',
+                422,
+                'Завершённую попытку удалить нельзя.'
+            );
+        }
 
         $attempt->delete();
 
         return response()->json(['message' => 'Попытка удалена.']);
+    }
+
+    private function findAttempt(
+        Request $request,
+        string $externalId,
+        bool $managerCanView = true
+    ): AssessmentAttempt {
+        /** @var User $user */
+        $user = $request->user();
+
+        return AssessmentAttempt::query()
+            ->where('external_id', $externalId)
+            ->when(
+                ! ($managerCanView && $user->isManager()),
+                fn ($query) => $query->where('user_id', $user->id)
+            )
+            ->firstOrFail();
+    }
+
+    private function resolveUserId(string $value): int
+    {
+        $user = User::query()
+            ->where('external_id', $value)
+            ->when(ctype_digit($value), fn ($query) => $query->orWhere('id', (int) $value))
+            ->first();
+
+        return (int) ($user?->id ?? 0);
+    }
+
+    /**
+     * Восстановить вопросы попытки из снимка клиента.
+     *
+     * Новые клиенты присылают `questions`; старые — `result.questions`
+     * и/или пары сообщений «вопрос ассистента → ответ пользователя».
+     * Сервер принимает только формулировку, пункты и ответы, но не баллы.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return list<array{text:string, points:list<array{position:int,text:string,quote:?string,weight:float}>,
+     *                    max_score:float, answer:?string, status:string}>
+     */
+    private function clientQuestions(array $validated): array
+    {
+        $questions = [];
+        $current = null;
+
+        foreach (array_values($validated['messages'] ?? []) as $message) {
+            $role = (string) ($message['role'] ?? '');
+            $type = $message['message_type'] ?? null;
+            $metadata = is_array($message['metadata'] ?? null) ? $message['metadata'] : [];
+
+            if ($role === 'assistant' && $type === 'question') {
+                $questions[] = [
+                    'text' => trim((string) ($message['content'] ?? '')),
+                    'points' => $this->normalizePoints(
+                        $metadata['question']['points'] ?? ($metadata['points'] ?? [])
+                    ),
+                    'max_score' => 1.0,
+                    'answer' => null,
+                    'status' => AttemptQuestion::STATUS_NOT_ANSWERED,
+                ];
+                $current = array_key_last($questions);
+
+                continue;
+            }
+
+            if ($role === 'user' && ($type === 'answer' || $type === null)) {
+                $content = (string) ($message['content'] ?? '');
+
+                if ($current !== null && $questions[$current]['answer'] === null) {
+                    $questions[$current]['answer'] = $content;
+                    $questions[$current]['status'] = trim($content) === ''
+                        ? AttemptQuestion::STATUS_SKIPPED
+                        : AttemptQuestion::STATUS_ANSWERED;
+                }
+            }
+        }
+
+        $rows = $validated['questions'] ?? ($validated['result']['questions'] ?? null);
+
+        if (is_array($rows)) {
+            foreach (array_values($rows) as $index => $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $text = trim((string) ($row['text'] ?? $row['question'] ?? ''));
+                $maxScore = (float) ($row['maxScore'] ?? $row['max_score'] ?? 1);
+                $points = $this->normalizePoints($row['points'] ?? []);
+                $hasAnswer = array_key_exists('answer', $row);
+                $answer = $hasAnswer ? (string) ($row['answer'] ?? '') : null;
+                $status = $hasAnswer
+                    ? (trim((string) $answer) === ''
+                        ? AttemptQuestion::STATUS_SKIPPED
+                        : AttemptQuestion::STATUS_ANSWERED)
+                    : AttemptQuestion::STATUS_NOT_ANSWERED;
+
+                if (isset($questions[$index])) {
+                    if ($questions[$index]['text'] === '') {
+                        $questions[$index]['text'] = $text;
+                    }
+
+                    if ($questions[$index]['points'] === []) {
+                        $questions[$index]['points'] = $points;
+                    }
+
+                    $questions[$index]['max_score'] = max(0.01, $maxScore ?: 1);
+
+                    if ($questions[$index]['answer'] === null && $hasAnswer) {
+                        $questions[$index]['answer'] = $answer;
+                        $questions[$index]['status'] = $status;
+                    }
+
+                    continue;
+                }
+
+                $questions[] = [
+                    'text' => $text,
+                    'points' => $points,
+                    'max_score' => max(0.01, $maxScore ?: 1),
+                    'answer' => $answer,
+                    'status' => $status,
+                ];
+            }
+        }
+
+        foreach ($questions as $index => $question) {
+            if ($question['text'] === '') {
+                $questions[$index]['text'] = 'Вопрос '.($index + 1);
+            }
+
+            if (trim((string) ($question['answer'] ?? '')) === '') {
+                $questions[$index]['answer'] = null;
+
+                if ($question['status'] === AttemptQuestion::STATUS_ANSWERED) {
+                    $questions[$index]['status'] = AttemptQuestion::STATUS_NOT_ANSWERED;
+                }
+            }
+        }
+
+        return $questions;
+    }
+
+    /**
+     * @return list<array{position:int,text:string,quote:?string,weight:float}>
+     */
+    private function normalizePoints(mixed $points): array
+    {
+        if (! is_array($points)) {
+            return [];
+        }
+
+        $normalized = [];
+
+        foreach (array_values($points) as $index => $point) {
+            if (! is_array($point)) {
+                continue;
+            }
+
+            $text = trim((string) ($point['text'] ?? ''));
+
+            if ($text === '') {
+                continue;
+            }
+
+            $normalized[] = [
+                'position' => $index + 1,
+                'text' => $text,
+                'quote' => isset($point['quote']) && $point['quote'] !== ''
+                    ? (string) $point['quote']
+                    : null,
+                'weight' => isset($point['weight']) && is_numeric($point['weight'])
+                    ? (float) $point['weight']
+                    : 1.0,
+            ];
+        }
+
+        return $normalized;
     }
 }

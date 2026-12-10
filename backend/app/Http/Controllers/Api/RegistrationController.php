@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Direction;
 use App\Models\EmailVerificationCode;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -73,13 +74,16 @@ class RegistrationController extends Controller
                 'password' => $request->input('password'),
                 'password_confirmation' => $request->input('password_confirmation'),
                 'direction_id' => $request->input('direction_id'),
+                'direction_code' => $request->input('direction_code'),
             ],
             [
                 'name' => ['required', 'string', 'max:255'],
                 'email' => ['required', 'email', 'max:255'],
                 'code' => ['required', 'digits:6'],
                 'password' => ['required', 'string', 'min:8', 'confirmed'],
-                'direction_id' => ['nullable', 'integer', 'exists:directions,id'],
+                // UUID из `/api/mobile/directions` или целый id старой формы.
+                'direction_id' => ['nullable'],
+                'direction_code' => ['nullable', 'string', 'max:50'],
             ]
         )->validate();
 
@@ -104,7 +108,7 @@ class RegistrationController extends Controller
 
             if (! Hash::check($validated['code'], $verification->code_hash)) {
                 $verification->increment('attempts');
-                
+
                 if ($verification->attempts >= 5) {
                     $verification->delete();
                 }
@@ -112,11 +116,25 @@ class RegistrationController extends Controller
                 return ['error' => 'Неверный код подтверждения.'];
             }
 
+            $directionId = $validated['direction_id'] ?? null;
+            $directionCode = $validated['direction_code'] ?? null;
+            $directionProvided = $directionId !== null && $directionId !== ''
+                || $directionCode !== null && $directionCode !== '';
+
+            $direction = $this->resolveDirection($directionId, $directionCode);
+
+            if ($directionProvided && $direction === null) {
+                return [
+                    'error' => 'Направление не найдено. Выберите направление из списка.',
+                    'field' => 'direction_id',
+                ];
+            }
+
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
                 'password' => $validated['password'],
-                'direction_id' => $validated['direction_id'] ?? null,
+                'direction_id' => $direction?->id,
             ]);
 
             $user->refresh();
@@ -131,8 +149,10 @@ class RegistrationController extends Controller
         });
 
         if (isset($result['error'])) {
+            $field = $result['field'] ?? 'code';
+
             throw ValidationException::withMessages([
-                'code' => [$result['error']],
+                $field => [$result['error']],
             ]);
         }
 
@@ -152,5 +172,28 @@ class RegistrationController extends Controller
                 'direction' => $user->direction?->only(['id', 'name']),
             ],
         ], 201);
+    }
+
+    /**
+     * Направление на веб-регистрации: UUID из мобильного справочника,
+     * целый id старой формы или код направления (`09.03.01`).
+     */
+    private function resolveDirection(mixed $directionId, ?string $directionCode): ?Direction
+    {
+        if ($directionId !== null && $directionId !== '') {
+            if (is_array($directionId) || is_bool($directionId)) {
+                return null;
+            }
+
+            return is_numeric($directionId)
+                ? Direction::find((int) $directionId)
+                : Direction::where('external_id', (string) $directionId)->first();
+        }
+
+        if ($directionCode !== null && $directionCode !== '') {
+            return Direction::where('code', $directionCode)->first();
+        }
+
+        return null;
     }
 }
