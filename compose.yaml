@@ -33,6 +33,10 @@ x-backend-env: &backend-env
       MOBILE_FIRST_ADMIN_EMAIL: ${MOBILE_FIRST_ADMIN_EMAIL:-admin@ulstu.ru}
       MOBILE_FIRST_ADMIN_PASSWORD: ${MOBILE_FIRST_ADMIN_PASSWORD:-}
       QUEUE_CONNECTION: database
+      # Несколько рабочих процессов встроенного PHP-сервера: иначе один
+      # долгий запрос (загрузка материала, проверка ответа) блокирует
+      # остальные, и клиент видит «нет связи».
+      PHP_CLI_SERVER_WORKERS: "4"
 
 services:
   db:
