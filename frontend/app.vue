@@ -145,6 +145,9 @@ const adminQuestions = ref([])
 const adminMaterials = ref([])
 const questionsSubjectId = ref('')
 const materialsSubjectId = ref('')
+const aiGenerateCount = ref(3)
+const aiGenerating = ref(false)
+const aiGenerateNote = ref('')
 const editingSubjectId = ref(null)
 const editingUserId = ref(null)
 const userAccessDenied = ref(false)
@@ -476,6 +479,35 @@ async function loadQuestions(subjectId, { silent = false } = {}) {
   } catch (error) {
     if (!silent) errorMessage.value = getErrorMessage(error)
     return false
+  }
+}
+
+async function generateQuestionsWithAi() {
+  if (!questionsSubjectId.value || aiGenerating.value) return
+
+  aiGenerating.value = true
+  aiGenerateNote.value = ''
+
+  const count = Math.min(20, Math.max(1, Number(aiGenerateCount.value) || 3))
+
+  try {
+    const result = await apiRequest(
+      `/api/mobile/admin/subjects/${questionsSubjectId.value}/questions/generate`,
+      { method: 'POST', body: { count } },
+    )
+
+    const created = Array.isArray(result?.data) ? result.data.length : 0
+
+    aiGenerateNote.value = created > 0
+      ? `Готово: модель добавила вопросов — ${created}.`
+      : 'Модель не вернула ни одного вопроса. Попробуйте ещё раз или добавьте вопрос вручную.'
+
+    await loadQuestions(questionsSubjectId.value, { silent: true })
+    await loadAdminSubjects({ silent: true })
+  } catch (error) {
+    aiGenerateNote.value = getErrorMessage(error)
+  } finally {
+    aiGenerating.value = false
   }
 }
 
@@ -3306,6 +3338,22 @@ onBeforeUnmount(() => {
 
           <div v-if="questionsSubjectId" class="item">
             <h3>Вопросы выбранного предмета</h3>
+
+            <div class="ai-generate">
+              <label>
+                Сколько вопросов сгенерировать
+                <input v-model.number="aiGenerateCount" type="number" min="1" max="20">
+              </label>
+              <button type="button" :disabled="aiGenerating || busy" @click="generateQuestionsWithAi">
+                {{ aiGenerating ? 'Модель готовит вопросы…' : 'Сгенерировать вопросы ИИ' }}
+              </button>
+              <p v-if="aiGenerating" class="muted ai-generate__note">
+                Облачная модель формулирует вопросы по загруженному материалу предмета.
+                Обычно это занимает 30–90 секунд на вопрос.
+              </p>
+              <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
+            </div>
+
             <p v-if="adminQuestions.length === 0" class="muted">Вопросов пока нет.</p>
             <article
               v-for="question in adminQuestions"
@@ -4347,6 +4395,27 @@ button:disabled {
 .material-upload {
   display: grid;
   gap: 14px;
+}
+
+.ai-generate {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin: 12px 0 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.ai-generate label {
+  flex: 1 1 240px;
+}
+
+.ai-generate__note {
+  flex: 1 1 100%;
+  margin: 0;
 }
 
 .subject-form {
