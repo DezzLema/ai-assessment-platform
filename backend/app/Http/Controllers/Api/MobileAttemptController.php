@@ -340,6 +340,24 @@ class MobileAttemptController extends Controller
             $attempt->status !== 'in_progress'
         );
 
+        /*
+         * Заменяем «Ожидает проверки» в журнале диалога на настоящий
+         * комментарий модели: запись создаётся до проверки, когда балла ещё нет.
+         */
+        $graded = $attempt->questions()->orderBy('position')->get();
+        $feedbackMessages = $attempt->messages()
+            ->where('message_type', 'feedback')
+            ->orderBy('sequence')
+            ->get();
+
+        foreach ($feedbackMessages as $index => $message) {
+            $question = $graded[$index] ?? null;
+
+            if ($question !== null && is_string($question->feedback) && $question->feedback !== '') {
+                $message->forceFill(['content' => $question->feedback])->save();
+            }
+        }
+
         $audit->log(
             $user,
             $isNew ? 'mobile.attempt.uploaded' : 'mobile.attempt.updated',

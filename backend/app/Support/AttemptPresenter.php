@@ -66,15 +66,41 @@ class AttemptPresenter
             'percent' => (float) ($attempt->percent ?? 0),
             'gradeCode' => $attempt->grade_code,
             'needsReview' => (bool) $attempt->needs_review,
-            'result' => $attempt->result,
+            'result' => self::result($attempt),
             'questions' => $attempt->questions
                 ->map(fn (AttemptQuestion $question): array => self::question($question))
                 ->all(),
         ];
 
         if ($withMessages) {
+            /*
+             * В журнале диалога сообщение «Ожидает проверки» создаётся до
+             * проверки. Для старых попыток подменяем его актуальным
+             * комментарием модели, чтобы клиент не показывал ожидание.
+             */
+            $gradedQuestions = $attempt->questions->sortBy('position')->values();
+            $feedbackIndex = 0;
+
             $data['messages'] = $attempt->messages
-                ->map(fn (AttemptMessage $message): array => MobilePresenter::message($message))
+                ->sortBy('sequence')
+                ->map(function (AttemptMessage $message) use ($gradedQuestions, &$feedbackIndex): array {
+                    $item = MobilePresenter::message($message);
+
+                    if ($message->message_type === 'feedback') {
+                        $question = $gradedQuestions[$feedbackIndex] ?? null;
+                        $feedbackIndex++;
+
+                        if ($question !== null
+                            && is_string($question->feedback)
+                            && $question->feedback !== ''
+                        ) {
+                            $item['content'] = $question->feedback;
+                        }
+                    }
+
+                    return $item;
+                })
+                ->values()
                 ->all();
         }
 
@@ -105,6 +131,47 @@ class AttemptPresenter
             'gradeCode' => $attempt->grade_code,
             'needsReview' => (bool) $attempt->needs_review,
         ];
+    }
+
+    /**
+     * Клиентский снимок попытки, в котором вопросы заменены на проверенные
+     * сервером: иначе клиенты показывали «Ожидает проверки» и нули из
+     * исходного снимка, хотя сервер уже всё проверил.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function result(AssessmentAttempt $attempt): ?array
+    {
+        if (! is_array($attempt->result)) {
+            return null;
+        }
+
+        $questions = $attempt->questions
+            ->sortBy('position')
+            ->values()
+            ->map(function (AttemptQuestion $question): array {
+                $item = self::question($question);
+                $item['points'] = is_array($question->points) ? $question->points : [];
+                $item['answerStatus'] = match ($question->status) {
+                    AttemptQuestion::STATUS_ANSWERED => 'submitted',
+                    AttemptQuestion::STATUS_SKIPPED => 'skipped',
+                    default => 'unanswered',
+                };
+                $item['pointResults'] = [];
+
+                return $item;
+            })
+            ->all();
+
+        $result = $attempt->result;
+        $result['questions'] = $questions;
+        $result['earnedPoints'] = (float) ($attempt->earned_points ?? 0);
+        $result['maxPoints'] = (float) ($attempt->max_points ?? 0);
+        $result['percent'] = (float) ($attempt->percent ?? 0);
+        $result['gradeCode'] = $attempt->grade_code;
+        $result['needsReview'] = (bool) $attempt->needs_review;
+
+        return $result;
     }
 
     /**
