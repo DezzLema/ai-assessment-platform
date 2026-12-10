@@ -1,29 +1,24 @@
 import os
 
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://host.docker.internal:11434")
-MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:4b")
-NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
+API_URL = os.getenv(
+    "AI_AGENT_API_URL",
+    "https://openai.bothub.chat/v1",
+).rstrip("/")
+MODEL = os.getenv("AI_AGENT_MODEL", "qwen3.7-plus")
+API_KEY = os.getenv("LLM_API_KEY", "").strip()
+API_JSON_MODE = os.getenv("AI_AGENT_JSON_MODE", "schema")
 
 GENERATION = {
-    "think": False,
-    "max_tokens": 1500,
-    "temperature": 0.2,
+    "max_tokens": 8000,
+    "temperature": 0.6,
+    "extra": {},
 }
 
 GRADING = {
-    "think": False,
-    "max_tokens": 512,
+    "max_tokens": 4000,
     "temperature": 0.2,
+    "extra": {},
 }
-
-DB_PATH = "exam.db"
-PREVIEW_PATH = "preview.txt"
-MATERIAL_PATH = "book.pdf"
-MATERIAL_ID = None
-N_QUESTIONS = 3
-BANK_QUESTIONS = 100
-QUESTIONS_PER_CHUNK = 3
-CHARS_PER_QUESTION = 600
 
 LANGUAGE = os.getenv("AI_LANGUAGE", "Russian")
 
