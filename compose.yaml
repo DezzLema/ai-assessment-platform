@@ -96,8 +96,10 @@ services:
       context: ./ai-agent
       dockerfile: Dockerfile
     environment:
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
+      LLM_API_URL: ${LLM_API_URL:-https://openai.bothub.chat/v1}
+      LLM_API_KEY: ${LLM_API_KEY:?Задайте LLM_API_KEY в .env (ключ облачной модели)}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.7-plus}
+      LLM_JSON_MODE: ${LLM_JSON_MODE:-schema}
       AI_LANGUAGE: ${AI_LANGUAGE:-Russian}
       AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:?Задайте AI_AGENT_TOKEN в .env (openssl rand -hex 24)}
     expose:
