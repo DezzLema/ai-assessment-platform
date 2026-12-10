@@ -1,0 +1,449 @@
+import SwiftUI
+import SwiftData
+import UniformTypeIdentifiers
+
+struct AdminPanelView: View {
+    @EnvironmentObject var themeManager: ThemeManager
+    @ObservedObject var authViewModel: AuthViewModel
+    @StateObject private var adminVM = AdminViewModel()
+    
+    @State private var selectedTab = 0
+    @State private var showAddSubjectSheet = false
+    @State private var showAddUserSheet = false
+    
+    var isAdmin: Bool {
+        authViewModel.currentUser?.role == .admin
+    }
+    
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Раздел", selection: $selectedTab) {
+                    Text("Дисциплины").tag(0)
+                    Text("Результаты").tag(1)
+                    if isAdmin {
+                        Text("Пользователи").tag(2)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding()
+                .background(themeManager.cardBackgroundColor)
+                
+                if let error = adminVM.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal)
+                        .padding(.top, 6)
+                }
+                
+                if selectedTab == 0 {
+                    subjectsManagementList
+                } else if selectedTab == 1 {
+                    resultsList
+                } else if isAdmin {
+                    usersManagementList
+                }
+            }
+            .background(themeManager.backgroundColor)
+            .navigationTitle(isAdmin ? "Админ-панель" : "Панель преподавателя")
+            .toolbar {
+                if isAdmin && selectedTab == 0 {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showAddSubjectSheet = true } label: {
+                            Image(systemName: "plus")
+                        }
+                    }
+                }
+                if isAdmin && selectedTab == 2 {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showAddUserSheet = true } label: {
+                            Image(systemName: "person.badge.plus")
+                        }
+                    }
+                }
+            }
+            .task {
+                await adminVM.loadAllData(includeUsers: isAdmin)
+            }
+            .refreshable {
+                await adminVM.loadAllData(includeUsers: isAdmin)
+            }
+            .sheet(isPresented: $showAddSubjectSheet) {
+                AddSubjectSheet(adminVM: adminVM)
+                    .presentationDetents([.medium])
+            }
+            .sheet(isPresented: $showAddUserSheet) {
+                AddUserSheet(adminVM: adminVM)
+                    .presentationDetents([.medium, .large])
+            }
+        }
+    }
+    
+    // 1. Настройка предметов и банка вопросов (Преподаватель + Админ, создание/удаление только Админ)
+    private var subjectsManagementList: some View {
+        List {
+            ForEach(adminVM.subjects) { subject in
+                NavigationLink(destination: SubjectSettingsEditorView(subject: subject, adminVM: adminVM)) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(subject.title)
+                            .font(.headline)
+                        if !subject.selectedModel.isEmpty {
+                            Text("Модель: \(subject.selectedModel)")
+                                .font(.caption)
+                                .foregroundStyle(themeManager.accentColor)
+                        }
+                        Text("Вопросов: \(subject.totalQuestions) • Таймер: \(subject.timeLimitMinutes) мин")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .onDelete(perform: isAdmin ? { offsets in
+                Task { await adminVM.deleteSubject(at: offsets) }
+            } : nil)
+        }
+    }
+    
+    // 2. Результаты и протоколы попыток студентов (Преподаватель + Админ)
+    private var resultsList: some View {
+        List(adminVM.studentResults) { record in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(record.studentName)
+                        .font(.headline)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Text("\(record.score)%")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(themeManager.accentColor)
+                        if let grade = record.gradeCode, !grade.isEmpty {
+                            Text("(\(grade))")
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                
+                Text("\(record.subjectTitle) • Попытка №\(record.attemptNumber)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                
+                if record.needsReview {
+                    Label("Требует проверки", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.orange)
+                }
+                
+                Text(record.dialogSummary)
+                    .font(.subheadline)
+                    .padding(.top, 2)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+    
+    // 3. Управление пользователями (Только Админ)
+    private var usersManagementList: some View {
+        List {
+            ForEach(adminVM.users) { user in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(user.fullName)
+                            .font(.headline)
+                        Spacer()
+                        Text(user.role.displayName)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(themeManager.accentColor.opacity(0.15))
+                            .clipShape(Capsule())
+                    }
+                    Text(user.email)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 2)
+            }
+            .onDelete { offsets in
+                Task { await adminVM.deleteUser(at: offsets) }
+            }
+        }
+    }
+}
+
+// Экран настройки параметров экзамена, банка вопросов, материалов и LLM
+struct SubjectSettingsEditorView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var themeManager: ThemeManager
+    
+    @State var subject: Subject
+    @ObservedObject var adminVM: AdminViewModel
+    
+    @State private var materials: [StudyMaterial] = []
+    @State private var isLoadingMaterials = false
+    @State private var isUploadingMaterial = false
+    @State private var showFileImporter = false
+    @State private var materialError: String?
+    
+    var body: some View {
+        Form {
+            Section("Банк вопросов") {
+                NavigationLink(destination: AdminQuestionsEditorView(subject: subject)) {
+                    Label("Управление вопросами и критериями", systemImage: "list.bullet.rectangle.portrait")
+                        .foregroundStyle(themeManager.accentColor)
+                }
+            }
+            
+            Section("Модель ИИ и системный промпт") {
+                if adminVM.availableModels.isEmpty {
+                    Text("Список моделей загружается с сервера...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Языковая модель", selection: $subject.selectedModel) {
+                        ForEach(adminVM.availableModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                    }
+                }
+                
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Системный промпт оценивания")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $subject.systemPrompt)
+                        .frame(minHeight: 110)
+                }
+            }
+            
+            Section("Параметры тестирования") {
+                Stepper("Количество вопросов в билете: \(subject.totalQuestions)", value: $subject.totalQuestions, in: 1...50)
+                Stepper("Лимит времени: \(subject.timeLimitMinutes) мин", value: $subject.timeLimitMinutes, in: 5...180, step: 5)
+            }
+            
+            Section("Ограничение доступа и дедлайн") {
+                DatePicker(
+                    "Открыть доступ с",
+                    selection: Binding(
+                        get: { subject.availableFrom ?? Date() },
+                        set: { subject.availableFrom = $0 }
+                    ),
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+                
+                DatePicker(
+                    "Дедлайн сдачи",
+                    selection: Binding(
+                        get: { subject.deadline ?? Date().addingTimeInterval(86400 * 7) },
+                        set: { subject.deadline = $0 }
+                    ),
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+            }
+            
+            Section("Учебные материалы") {
+                if let materialError {
+                    Text(materialError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                
+                if isLoadingMaterials {
+                    ProgressView()
+                } else {
+                    ForEach(materials) { mat in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mat.title)
+                                    .font(.subheadline)
+                                Text(mat.fileType)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .onDelete { offsets in
+                        Task { await deleteMaterials(at: offsets) }
+                    }
+                }
+                
+                Button {
+                    showFileImporter = true
+                } label: {
+                    HStack {
+                        if isUploadingMaterial {
+                            ProgressView()
+                            Text("Загрузка файла...")
+                        } else {
+                            Label("Загрузить материал (PDF / DOCX / TXT / MD)", systemImage: "doc.badge.plus")
+                        }
+                    }
+                }
+                .disabled(isUploadingMaterial)
+            }
+        }
+        .navigationTitle("Настройка дисциплины")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if subject.selectedModel.isEmpty, !adminVM.selectedGradingModelCode.isEmpty {
+                subject.selectedModel = adminVM.selectedGradingModelCode
+            }
+            if subject.systemPrompt.isEmpty, !adminVM.activeGradingPromptBody.isEmpty {
+                subject.systemPrompt = adminVM.activeGradingPromptBody
+            }
+        }
+        .task {
+            isLoadingMaterials = true
+            materials = await adminVM.fetchMaterials(for: subject.id)
+            isLoadingMaterials = false
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Сохранить") {
+                    Task {
+                        await adminVM.saveSubjectSettings(subject)
+                        dismiss()
+                    }
+                }
+                .fontWeight(.semibold)
+            }
+        }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.pdf, .plainText, .data],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                Task { await uploadSelectedFile(url) }
+            }
+        }
+    }
+    
+    private func uploadSelectedFile(_ url: URL) async {
+        isUploadingMaterial = true
+        materialError = nil
+        do {
+            let uploaded = try await adminVM.uploadMaterialFile(subjectId: subject.id, fileURL: url)
+            materials.append(uploaded)
+        } catch {
+            materialError = error.localizedDescription
+        }
+        isUploadingMaterial = false
+    }
+    
+    private func deleteMaterials(at offsets: IndexSet) async {
+        for idx in offsets {
+            let item = materials[idx]
+            do {
+                try await adminVM.deleteMaterial(materialId: item.id)
+                materials.remove(at: idx)
+            } catch {
+                materialError = error.localizedDescription
+            }
+        }
+    }
+}
+
+// Модалка добавления предмета (Админ)
+private struct AddSubjectSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var adminVM: AdminViewModel
+    @State private var title = ""
+    @State private var description = ""
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Название предмета", text: $title)
+                TextField("Краткое описание", text: $description)
+            }
+            .navigationTitle("Новый предмет")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Создать") {
+                        Task {
+                            await adminVM.createSubject(title: title, description: description)
+                            dismiss()
+                        }
+                    }
+                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+}
+
+// Модалка добавления пользователя (Админ)
+private struct AddUserSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var adminVM: AdminViewModel
+    @State private var fullName = ""
+    @State private var email = ""
+    @State private var password = ""
+    @State private var directions: [Direction] = []
+    @State private var selectedDirectionId: UUID?
+    @State private var role: UserRole = .student
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("ФИО", text: $fullName)
+                TextField("Электронная почта", text: $email)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Временный пароль (минимум 6 символов)", text: $password)
+                
+                Picker("Роль", selection: $role) {
+                    ForEach(UserRole.allCases) { r in
+                        Text(r.displayName).tag(r)
+                    }
+                }
+                
+                if !directions.isEmpty {
+                    Picker("Направление", selection: $selectedDirectionId) {
+                        ForEach(directions) { dir in
+                            Text(dir.title).tag(Optional(dir.id))
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Новый пользователь")
+            .navigationBarTitleDisplayMode(.inline)
+            .task {
+                let descriptor = FetchDescriptor<CachedDirectionEntity>(sortBy: [SortDescriptor(\.sortOrder)])
+                if let cached = try? LocalDatabaseManager.shared.context.fetch(descriptor) {
+                    directions = cached.map { $0.toDomain() }
+                    selectedDirectionId = directions.first?.id
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Добавить") {
+                        Task {
+                            await adminVM.addUser(
+                                fullName: fullName,
+                                email: email,
+                                password: password,
+                                directionId: selectedDirectionId,
+                                role: role
+                            )
+                            dismiss()
+                        }
+                    }
+                    .disabled(fullName.isEmpty || email.isEmpty || password.count < 6)
+                }
+            }
+        }
+    }
+}
