@@ -173,6 +173,16 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Обновление по возвращении приложения на передний план и по таймеру:
+     * данные, изменённые в веб-админке или на другом клиенте, появляются без
+     * перезапуска. Пока пользователь не авторизован, запросов нет.
+     */
+    fun syncIfSignedIn() {
+        if (_currentUser.value == null) return
+        syncFromServer()
+    }
+
     suspend fun logout() {
         authRepository.logout()
         _currentUser.value = null

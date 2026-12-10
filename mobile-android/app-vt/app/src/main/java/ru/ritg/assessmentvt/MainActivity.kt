@@ -4,16 +4,20 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.hilt.navigation.compose.hiltViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.bootstrap.DatabaseBootstrap
 import ru.ritg.assessmentvt.ui.MainScreen
@@ -34,6 +38,28 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var databaseBootstrap: DatabaseBootstrap
 
+    private val mainViewModel: MainViewModel by viewModels()
+
+    /** Периодическое обновление, пока экран виден пользователю. */
+    private var syncJob: Job? = null
+
+    override fun onStart() {
+        super.onStart()
+        syncJob?.cancel()
+        syncJob = lifecycleScope.launch {
+            while (isActive) {
+                mainViewModel.syncIfSignedIn()
+                delay(FOREGROUND_SYNC_INTERVAL_MS)
+            }
+        }
+    }
+
+    override fun onStop() {
+        syncJob?.cancel()
+        syncJob = null
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -41,7 +67,6 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val navController = rememberNavController()
                     val coroutineScope = rememberCoroutineScope()
-                    val mainViewModel: MainViewModel = hiltViewModel()
 
                     var startDestination by remember { mutableStateOf<String?>(null) }
 
@@ -200,5 +225,10 @@ class MainActivity : ComponentActivity() {
             startActivity(intent)
         }
         finish()
+    }
+
+    private companion object {
+        /** Как часто подтягивать серверные изменения, пока приложение на экране. */
+        const val FOREGROUND_SYNC_INTERVAL_MS = 60_000L
     }
 }
