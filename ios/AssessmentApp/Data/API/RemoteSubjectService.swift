@@ -104,13 +104,29 @@ final class RemoteSubjectService: SubjectServiceProtocol {
         cachedQuestionsBySubject[subjectId]
     }
     
+    // MARK: - Банк вопросов предмета для студента
+    //
+    // `GET /api/mobile/subjects/{id}/questions` отдаёт только активные вопросы
+    // доступного (опубликованного) предмета и не требует роли менеджера.
+    func fetchSubjectQuestions(for subjectId: UUID) async throws -> [TestQuestion] {
+        let response: APIEnvelope<[QuestionDto]> = try await api.request(
+            endpoint: "/api/mobile/subjects/\(subjectId.uuidString.lowercased())/questions",
+            method: .get,
+            requiresAuth: true
+        )
+        return response.data.enumerated().map { idx, dto in
+            dto.toDomain(number: idx + 1)
+        }
+    }
+    
     // MARK: - Материалы предмета (метаданные и скачивание файла)
     
     func fetchMaterials(for subjectId: UUID) async throws -> [StudyMaterial] {
-        // В /api/mobile материалы отдаёт только менеджерский маршрут.
-        // Для студента backend вернёт 403 — вызывающий код показывает пустой список.
+        // Единый маршрут для студентов и менеджеров: студенту он отдаёт материалы
+        // только опубликованного и активного предмета, менеджеру — любые
+        // (docs/exam-flow.md §5.4). Менеджерский /admin/... больше не нужен.
         let response: APIEnvelope<[MaterialDto]> = try await api.request(
-            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/materials",
+            endpoint: "/api/mobile/subjects/\(subjectId.uuidString.lowercased())/materials",
             method: .get,
             requiresAuth: true
         )

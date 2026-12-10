@@ -6,6 +6,11 @@
 	objectVersion = 110;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		57A9F1C02E00000200C0FFEE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 57A9F1C02E00000100C0FFEE /* PrivacyInfo.xcprivacy */; };
+		57A9F1C02E00000300C0FFEE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 57A9F1C02E00000100C0FFEE /* PrivacyInfo.xcprivacy */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		57B7BD6530B5C53F007ECAC6 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -26,6 +31,9 @@
 /* Begin PBXFileReference section */
 		5770121030C5808700DA68ED /* AssessmentApp-VT-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "AssessmentApp-VT-Info.plist"; sourceTree = "<group>"; };
 		5770121130C5811800DA68ED /* AssessmentApp-RITG-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "AssessmentApp-RITG-Info.plist"; sourceTree = "<group>"; };
+		57A9F1C02E00000100C0FFEE /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		57A9F1C02E00000400C0FFEE /* AssessmentApp-VT-Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "AssessmentApp-VT-Info-Debug.plist"; sourceTree = "<group>"; };
+		57A9F1C02E00000500C0FFEE /* AssessmentApp-RITG-Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "AssessmentApp-RITG-Info-Debug.plist"; sourceTree = "<group>"; };
 		57B7BD5530B5C53E007ECAC6 /* AssessmentApp_VT.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AssessmentApp_VT.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		57B7BD6430B5C53F007ECAC6 /* AssessmentAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AssessmentAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		57B7BD6E30B5C53F007ECAC6 /* AssessmentAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AssessmentAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -79,6 +87,9 @@
 			children = (
 				5770121130C5811800DA68ED /* AssessmentApp-RITG-Info.plist */,
 				5770121030C5808700DA68ED /* AssessmentApp-VT-Info.plist */,
+				57A9F1C02E00000400C0FFEE /* AssessmentApp-VT-Info-Debug.plist */,
+				57A9F1C02E00000500C0FFEE /* AssessmentApp-RITG-Info-Debug.plist */,
+				57A9F1C02E00000100C0FFEE /* PrivacyInfo.xcprivacy */,
 				57B7BD5730B5C53E007ECAC6 /* AssessmentApp */,
 				57B7BD6730B5C53F007ECAC6 /* AssessmentAppTests */,
 				57B7BD7130B5C53F007ECAC6 /* AssessmentAppUITests */,
@@ -227,6 +238,7 @@
 		57B7BD5330B5C53E007ECAC6 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
+				57A9F1C02E00000200C0FFEE /* PrivacyInfo.xcprivacy in Resources */,
 			);
 		};
 		57B7BD6230B5C53F007ECAC6 /* Resources */ = {
@@ -242,6 +254,7 @@
 		57FC2D3C30B7100500DC4267 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
+				57A9F1C02E00000300C0FFEE /* PrivacyInfo.xcprivacy in Resources */,
 			);
 		};
 /* End PBXResourcesBuildPhase section */
@@ -335,7 +348,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -392,7 +405,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -413,7 +426,7 @@
 				DEVELOPMENT_TEAM = 5ZUW2Y5H3P;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "AssessmentApp-VT-Info.plist";
+				INFOPLIST_FILE = "AssessmentApp-VT-Info-Debug.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Кафедра ВТ";
 				INFOPLIST_KEY_LSApplicationCategoryType = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Микрофон используется для записи ваших голосовых ответов во время прохождения тестирования.";
@@ -436,6 +449,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -479,6 +493,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -495,7 +510,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ru.ritg.AssessmentAppTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -505,7 +520,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AssessmentApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AssessmentApp";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AssessmentApp_VT.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AssessmentApp_VT";
 			};
 			name = Debug;
 		};
@@ -516,7 +531,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ru.ritg.AssessmentAppTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -526,7 +541,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AssessmentApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AssessmentApp";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AssessmentApp_VT.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AssessmentApp_VT";
 			};
 			name = Release;
 		};
@@ -545,7 +560,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = AssessmentApp;
+				TEST_TARGET_NAME = AssessmentApp_VT;
 			};
 			name = Debug;
 		};
@@ -564,7 +579,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = AssessmentApp;
+				TEST_TARGET_NAME = AssessmentApp_VT;
 			};
 			name = Release;
 		};
@@ -579,7 +594,7 @@
 				DEVELOPMENT_TEAM = 5ZUW2Y5H3P;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "AssessmentApp-RITG-Info.plist";
+				INFOPLIST_FILE = "AssessmentApp-RITG-Info-Debug.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "РИТГ";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Микрофон используется для записи ваших голосовых ответов во время прохождения тестирования.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Распознавание речи необходимо для автоматического перевода ваших голосовых ответов в текст.";
@@ -601,7 +616,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[arch=*]" = RITG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited) RITG";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -644,7 +659,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[arch=*]" = RITG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) RITG";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;

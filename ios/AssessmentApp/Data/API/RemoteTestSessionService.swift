@@ -33,27 +33,54 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
     
     // MARK: - Загрузка вопросов для старта попытки
     
-    func startTest(subjectId: UUID) async throws -> [TestQuestion] {
-        // Если вопросы уже загружены в bootstrap — берём их, иначе обновляем bootstrap
-        if let cached = subjectService.cachedQuestions(for: subjectId), !cached.isEmpty {
-            return cached
+    /// Банк предмета приходит из `/bootstrap` (только активные вопросы), прямым
+    /// запросом `GET /api/mobile/subjects/{id}/questions` или из кэша. Сервер
+    /// выбирает N вопросов только в серверном сценарии попытки; пока клиент
+    /// отправляет офлайн-снимок, `questions_count` и `shuffle_questions`
+    /// применяются здесь (docs/exam-flow.md §3).
+    func startTest(subject: Subject) async throws -> [TestQuestion] {
+        var bank = subjectService.cachedQuestions(for: subject.id) ?? []
+        
+        if bank.isEmpty {
+            bank = (try? await subjectService.fetchSubjectQuestions(for: subject.id)) ?? []
         }
         
-        _ = try await subjectService.fetchSubjects()
-        if let refreshed = subjectService.cachedQuestions(for: subjectId), !refreshed.isEmpty {
-            return refreshed
+        if bank.isEmpty {
+            _ = try? await subjectService.fetchSubjects()
+            bank = subjectService.cachedQuestions(for: subject.id) ?? []
         }
         
-        // Запасной прямой запрос вопросов дисциплины.
-        // В /api/mobile нет отдельного «студенческого» списка вопросов: банк приходит
-        // в /bootstrap, а прямой доступ реализован только для менеджеров.
-        let response: APIEnvelope<[QuestionDto]> = try await api.request(
-            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/questions",
-            method: .get,
-            requiresAuth: true
-        )
-        return response.data.enumerated().map { idx, dto in
-            dto.toDomain(number: idx + 1)
+        guard !bank.isEmpty else {
+            throw APIError.serverError(
+                statusCode: 422,
+                code: "no_questions",
+                message: "Для этой дисциплины ещё нет вопросов. Обратитесь к преподавателю."
+            )
+        }
+        
+        var selected = bank
+        if subject.shuffleQuestions {
+            selected.shuffle()
+        }
+        
+        let requested = subject.totalQuestions > 0 ? subject.totalQuestions : bank.count
+        selected = Array(selected.prefix(min(requested, selected.count)))
+        
+        // Позиции в попытке всегда 1…N: по ним считается прогресс и строится навигация.
+        return selected.enumerated().map { idx, question in
+            TestQuestion(
+                id: question.id,
+                subjectId: question.subjectId ?? subject.id,
+                number: idx + 1,
+                text: question.text,
+                type: question.type,
+                maxScore: question.maxScore,
+                explanation: question.explanation,
+                points: question.points,
+                userAnswer: "",
+                answerFormat: .text,
+                status: .notAnswered
+            )
         }
     }
     
@@ -165,14 +192,13 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         let finalAttemptId = attemptId ?? UUID()
         let duration = max(1, Int(now.timeIntervalSince(startedAt)))
         
+        // Клиент не считает итоговую оценку (docs/exam-flow.md §1, §5.2):
+        // в снимок уходит только фактическая сумма максимумов и ответы,
+        // earned_points / percent / grade_code выставляет сервер.
         let maxPoints = questions.reduce(0.0) { acc, q in
             acc + NSDecimalNumber(decimal: q.maxScore).doubleValue
         }
         let answeredCount = questions.filter { $0.status == .submitted }.count
-        let localEstimatedPoints = questions.reduce(0.0) { acc, q in
-            acc + (q.status == .submitted ? NSDecimalNumber(decimal: q.maxScore).doubleValue : 0.0)
-        }
-        let localPercent = maxPoints > 0 ? (localEstimatedPoints / maxPoints) * 100.0 : 0.0
         
         let questionSnapshots = questions.map { q in
             AttemptQuestionSnapshotDto(
@@ -221,10 +247,10 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             submittedAt: MobileDateParser.format(now),
             finishedAt: MobileDateParser.format(now),
             durationSeconds: duration,
-            earnedPoints: localEstimatedPoints,
+            earnedPoints: nil,
             maxPoints: maxPoints,
-            percent: localPercent,
-            gradeCode: computeLocalGradeCode(percent: localPercent),
+            percent: nil,
+            gradeCode: nil,
             needsReview: false,
             result: AttemptResultSnapshotDto(
                 questions: questionSnapshots,
@@ -241,33 +267,28 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         )
         
         let serverAttempt = response.data
-        let finalScore = Int((serverAttempt.percent ?? localPercent).rounded())
-        let breakdowns: [QuestionResultBreakdown] = (serverAttempt.result?.questions ?? []).map { qSnap in
-            QuestionResultBreakdown(
-                id: UUID(uuidString: qSnap.questionId) ?? UUID(),
-                position: qSnap.position,
-                questionText: qSnap.text,
-                userAnswer: qSnap.answer,
-                earnedScore: qSnap.score ?? 0,
-                maxScore: qSnap.maxScore,
-                feedback: qSnap.feedback
-            )
-        }
+        let breakdowns = mapBreakdowns(serverAttempt.attemptQuestions)
         
-        let summaryText = serverAttempt.result?.summaryFeedback
-            ?? "Отвечено на \(answeredCount) из \(questions.count) вопросов. Результат зафиксирован на сервере."
+        let summaryText: String
+        if let explicitSummary = serverAttempt.result?.summaryFeedback, !explicitSummary.isEmpty {
+            summaryText = explicitSummary
+        } else if serverAttempt.percent != nil {
+            summaryText = "Отвечено на \(answeredCount) из \(questions.count) вопросов. Итог рассчитан на сервере."
+        } else {
+            summaryText = "Попытка отправлена на сервер. Оценка появится после проверки преподавателем."
+        }
         
         return TestResult(
             id: UUID(uuidString: serverAttempt.id) ?? finalAttemptId,
-            score: finalScore,
-            maxScore: 100,
-            earnedPoints: serverAttempt.earnedPoints ?? localEstimatedPoints,
+            percent: serverAttempt.percent,
+            earnedPoints: serverAttempt.earnedPoints,
             maxPoints: serverAttempt.maxPoints ?? maxPoints,
-            gradeCode: serverAttempt.gradeCode ?? computeLocalGradeCode(percent: Double(finalScore)),
+            gradeCode: serverAttempt.gradeCode,
             needsReview: serverAttempt.needsReview ?? false,
             aiFeedback: summaryText,
             completedAt: MobileDateParser.parse(serverAttempt.finishedAt) ?? now,
-            breakdowns: breakdowns
+            breakdowns: breakdowns,
+            messages: dialogMessages
         )
     }
     
@@ -288,17 +309,39 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         return response.data.map { $0.toStudentAttemptRecord() }
     }
     
-    private func computeLocalGradeCode(percent: Double) -> String {
-        if OrganizationBrand.current == .ritg {
-            if percent >= 90 { return "A" }
-            if percent >= 75 { return "B" }
-            if percent >= 60 { return "C" }
-            return "D"
-        } else {
-            if percent >= 85 { return "5" }
-            if percent >= 70 { return "4" }
-            if percent >= 55 { return "3" }
-            return "2"
+    // MARK: - Карточка попытки с логом диалога (GET /api/mobile/attempts/{id})
+    
+    /// Преподаватель/админ открывает попытку и видит ответы, баллы и лог диалога,
+    /// сохранённые сервером (включая снимок, присланный iOS).
+    func fetchAttemptDetail(attemptId: UUID) async throws -> AttemptDetail {
+        let response: APIEnvelope<AttemptDto> = try await api.request(
+            endpoint: "/api/mobile/attempts/\(attemptId.uuidString.lowercased())",
+            method: .get,
+            requiresAuth: true
+        )
+        let attempt = response.data
+        let messages = (attempt.messages ?? [])
+            .sorted { $0.sequence < $1.sequence }
+            .map { $0.toChatLogMessage(attemptId: attemptId) }
+        
+        return AttemptDetail(
+            record: attempt.toStudentAttemptRecord(),
+            breakdowns: mapBreakdowns(attempt.attemptQuestions),
+            messages: messages
+        )
+    }
+    
+    private func mapBreakdowns(_ snapshots: [AttemptQuestionSnapshotDto]) -> [QuestionResultBreakdown] {
+        snapshots.map { qSnap in
+            QuestionResultBreakdown(
+                id: UUID(uuidString: qSnap.questionId) ?? UUID(),
+                position: qSnap.position,
+                questionText: qSnap.text,
+                userAnswer: qSnap.answer,
+                earnedScore: qSnap.score,
+                maxScore: qSnap.maxScore,
+                feedback: qSnap.feedback
+            )
         }
     }
 }

@@ -237,7 +237,8 @@ struct StudentAttemptRecord: Identifiable, Codable {
     let status: AttemptStatus
     let earnedPoints: Decimal?
     let maxPoints: Decimal?
-    let score: Int
+    /// Процент с сервера; `nil` — попытка ещё не оценена (needs_review / in_progress).
+    let score: Int?
     let gradeCode: String?
     let needsReview: Bool
     let startedAt: Date?

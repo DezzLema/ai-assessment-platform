@@ -16,7 +16,9 @@ protocol SubjectServiceProtocol {
 
 // 3. Сервис прохождения тестирования и диалога с LLM
 protocol TestSessionServiceProtocol {
-    func startTest(subjectId: UUID) async throws -> [TestQuestion]
+    /// Банк вопросов для старта: сервер отдаёт все активные вопросы предмета,
+    /// клиент применяет `questions_count` и `shuffle_questions`.
+    func startTest(subject: Subject) async throws -> [TestQuestion]
     func submitAnswer(questionId: UUID, answer: String) async throws -> ChatLogMessage
     func skipQuestion(questionId: UUID) async throws
     func finishTest(subjectId: UUID, answers: [TestQuestion]) async throws -> TestResult
@@ -50,15 +52,18 @@ struct QuestionResultBreakdown: Identifiable, Codable {
     let position: Int
     let questionText: String
     let userAnswer: String
-    let earnedScore: Double
+    /// Балл выставлен сервером; `nil` — вопрос ещё не проверен (needs_review).
+    let earnedScore: Double?
     let maxScore: Double
     let feedback: String?
 }
 
+/// Авторитетный результат попытки. Все оценки приходят с сервера
+/// (docs/exam-flow.md, §4.4 / §5.2) — клиент их только отображает.
 struct TestResult: Identifiable, Codable {
     let id: UUID
-    let score: Int
-    let maxScore: Int
+    /// `percent` из ответа сервера; `nil` — сервер ещё не выставил оценку.
+    let percent: Double?
     let earnedPoints: Double?
     let maxPoints: Double?
     let gradeCode: String?
@@ -66,22 +71,24 @@ struct TestResult: Identifiable, Codable {
     let aiFeedback: String
     let completedAt: Date
     let breakdowns: [QuestionResultBreakdown]
+    /// Лог диалога (вопрос / ответ / комментарий ИИ), включая восстановленный
+    /// из локальной очереди после перезапуска приложения.
+    let messages: [ChatLogMessage]
     
     init(
         id: UUID,
-        score: Int,
-        maxScore: Int = 100,
+        percent: Double? = nil,
         earnedPoints: Double? = nil,
         maxPoints: Double? = nil,
         gradeCode: String? = nil,
         needsReview: Bool = false,
         aiFeedback: String,
         completedAt: Date,
-        breakdowns: [QuestionResultBreakdown] = []
+        breakdowns: [QuestionResultBreakdown] = [],
+        messages: [ChatLogMessage] = []
     ) {
         self.id = id
-        self.score = score
-        self.maxScore = maxScore
+        self.percent = percent
         self.earnedPoints = earnedPoints
         self.maxPoints = maxPoints
         self.gradeCode = gradeCode
@@ -89,5 +96,13 @@ struct TestResult: Identifiable, Codable {
         self.aiFeedback = aiFeedback
         self.completedAt = completedAt
         self.breakdowns = breakdowns
+        self.messages = messages
     }
+}
+
+/// Карточка попытки для преподавателя/админа: снимок с сервера + лог диалога.
+struct AttemptDetail {
+    let record: StudentAttemptRecord
+    let breakdowns: [QuestionResultBreakdown]
+    let messages: [ChatLogMessage]
 }

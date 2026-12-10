@@ -14,11 +14,15 @@ enum OrganizationBrand: String, Codable {
     
     /// Базовый URL сервера (без /api/mobile). Читается из Info.plist (API_BASE_URL) с разделением Debug/Release.
     var baseURL: URL {
+        #if DEBUG
+        // Рантайм-переопределение адреса допустимо только в отладочной сборке:
+        // в Release оно позволяло бы увести токен на произвольный http-хост.
         if let override = UserDefaults.standard.string(forKey: "override_api_base_url"),
            !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let url = URL(string: override.trimmingCharacters(in: .whitespacesAndNewlines)) {
             return url
         }
+        #endif
         
         if let plistValue = Bundle.main.object(forInfoDictionaryKey: "API_BASE_URL") as? String {
             let trimmed = plistValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,6 +57,9 @@ enum OrganizationBrand: String, Codable {
         }
     }
     
+    /// Локальные подписи направлений бренда — только для превью и текстовых
+    /// заглушек. Это НЕ идентификаторы сервера: `direction_id` на регистрации
+    /// берётся из `GET /api/mobile/directions`, иначе backend вернёт 422.
     var availableDirections: [String] {
         switch self {
         case .vtDepartment:

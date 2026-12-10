@@ -4,6 +4,7 @@ struct ProfileView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var authViewModel: AuthViewModel
     @State private var showDeleteConfirmation = false
+    @State private var showDirectionPicker = false
     
     var body: some View {
         NavigationStack {
@@ -21,6 +22,20 @@ struct ProfileView: View {
                                 .font(.subheadline)
                         }
                         .padding(.vertical, 2)
+                        
+                        Button {
+                            showDirectionPicker = true
+                        } label: {
+                            HStack {
+                                Label("Сменить направление", systemImage: "arrow.triangle.swap")
+                                    .foregroundStyle(themeManager.accentColor)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(authViewModel.isLoading)
                     }
                 }
                 
@@ -73,6 +88,83 @@ struct ProfileView: View {
                 Button("Отмена", role: .cancel) {}
             } message: {
                 Text("Это действие нельзя отменить. Доступ к текущему аккаунту будет немедленно закрыт.")
+            }
+            .sheet(isPresented: $showDirectionPicker) {
+                DirectionPickerSheet(authViewModel: authViewModel)
+            }
+        }
+    }
+}
+
+// Смена направления через PATCH /api/mobile/me (direction_id — UUID из
+// публичного справочника GET /api/mobile/directions).
+private struct DirectionPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var themeManager: ThemeManager
+    @ObservedObject var authViewModel: AuthViewModel
+    
+    @State private var directions: [Direction] = []
+    @State private var isLoading = true
+    @State private var savingDirectionId: UUID?
+    
+    var body: some View {
+        NavigationStack {
+            List {
+                if isLoading {
+                    HStack {
+                        ProgressView()
+                        Text("Загрузка направлений...")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if directions.isEmpty {
+                    Text("Справочник направлений недоступен. Проверьте подключение к серверу.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(directions) { dir in
+                        Button {
+                            Task {
+                                savingDirectionId = dir.id
+                                let saved = await authViewModel.updateDirection(dir.id)
+                                savingDirectionId = nil
+                                if saved { dismiss() }
+                            }
+                        } label: {
+                            HStack {
+                                Text(dir.title)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                Spacer()
+                                if savingDirectionId == dir.id {
+                                    ProgressView()
+                                } else if authViewModel.currentUser?.directionId == dir.id {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(themeManager.accentColor)
+                                }
+                            }
+                        }
+                        .disabled(savingDirectionId != nil)
+                    }
+                }
+                
+                if let error = authViewModel.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+            .navigationTitle("Направление")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+            }
+            .task {
+                directions = await authViewModel.fetchDirections()
+                isLoading = false
             }
         }
     }

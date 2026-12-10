@@ -66,6 +66,46 @@ final class AuthViewModel: ObservableObject {
         try? localDB.context.save()
     }
     
+    // MARK: - Направления (публичный справочник сервера)
+
+    /// `GET /api/mobile/directions` — единственный источник UUID направлений.
+    /// При отсутствии сети возвращаем кэш прошлой сессии (его id тоже серверные),
+    /// но никогда не локальный список бренда: его id приводит к 422 на регистрации.
+    func fetchDirections() async -> [Direction] {
+        if let fresh = try? await authService.fetchDirections(), !fresh.isEmpty {
+            cacheDirections(fresh)
+            return fresh
+        }
+        return cachedDirections()
+    }
+
+    private func cachedDirections() -> [Direction] {
+        let descriptor = FetchDescriptor<CachedDirectionEntity>(sortBy: [SortDescriptor(\.sortOrder)])
+        return (try? localDB.context.fetch(descriptor).map { $0.toDomain() }) ?? []
+    }
+
+    private func cacheDirections(_ directions: [Direction]) {
+        try? localDB.context.delete(model: CachedDirectionEntity.self)
+        for dir in directions {
+            localDB.context.insert(CachedDirectionEntity(from: dir))
+        }
+        try? localDB.context.save()
+    }
+
+    /// `PATCH /api/mobile/me` с новым `direction_id`.
+    func updateDirection(_ directionId: UUID) async -> Bool {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            currentUser = try await authService.updateDirection(directionId: directionId)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     // MARK: - Вход (без кода подтверждения)
     
     func login(email: String, password: String) async {

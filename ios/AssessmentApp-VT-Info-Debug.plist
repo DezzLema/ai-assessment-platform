@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>API_BASE_URL</key>
+	<string>$(API_BASE_URL)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Только Debug: локальный backend по http:// на симуляторе/устройстве.
+		     Release-сборка использует AssessmentApp-VT-Info.plist без этого исключения. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Микрофон используется для записи ваших голосовых ответов во время прохождения тестирования.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Распознавание речи необходимо для автоматического перевода ваших голосовых ответов в текст.</string>
+</dict>
+</plist>

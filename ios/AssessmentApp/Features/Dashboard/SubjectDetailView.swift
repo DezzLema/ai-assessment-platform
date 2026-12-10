@@ -225,7 +225,9 @@ private struct InfoPill: View {
     }
 }
 
-private struct ActivityShareSheet: UIViewControllerRepresentable {
+/// Системный share sheet для скачанного материала. Общий для экрана дисциплины
+/// (студент) и админ-панели (предпросмотр материала преподавателем).
+struct ActivityShareSheet: UIViewControllerRepresentable {
     let items: [Any]
     
     func makeUIViewController(context: Context) -> UIActivityViewController {

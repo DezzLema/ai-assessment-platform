@@ -1,5 +1,4 @@
 import SwiftUI
-import SwiftData
 
 struct AuthView: View {
     @EnvironmentObject var themeManager: ThemeManager
@@ -11,16 +10,8 @@ struct AuthView: View {
     @State private var password = ""
     @State private var directions: [Direction] = []
     @State private var selectedDirectionId: UUID?
-    @State private var serverDirectionIds: Set<UUID> = []
+    @State private var directionLoadError: String?
     @State private var showLoginHint = false
-    
-    /// Публичного справочника направлений в /api/mobile нет, поэтому id, полученный
-    /// из локального fallback-списка, нельзя отправлять на сервер: backend ищет
-    /// направление по external_id и вернул бы 422 «Направление не найдено».
-    private var registrationDirectionId: UUID? {
-        guard let id = selectedDirectionId, serverDirectionIds.contains(id) else { return nil }
-        return id
-    }
 
     var body: some View {
         NavigationStack {
@@ -43,22 +34,17 @@ struct AuthView: View {
     }
     
     private func loadDirections() async {
-        // Направления приходят в /api/mobile/bootstrap, то есть после входа.
-        // До первой авторизации показываем кэш прошлой сессии либо справочник бренда
-        // (без отправки его id на сервер — см. registrationDirectionId).
-        let descriptor = FetchDescriptor<CachedDirectionEntity>(sortBy: [SortDescriptor(\.sortOrder)])
-        if let cached = try? LocalDatabaseManager.shared.context.fetch(descriptor), !cached.isEmpty {
-            let mapped = cached.map { $0.toDomain() }
-            directions = mapped
-            serverDirectionIds = Set(mapped.map { $0.id })
+        // Публичный справочник сервера: id направлений — это UUID из `/api/mobile/directions`,
+        // поэтому выбранное значение можно сразу отправлять в `direction_id`.
+        let loaded = await authViewModel.fetchDirections()
+        directions = loaded
+        if loaded.isEmpty {
+            directionLoadError = "Не удалось загрузить список направлений. Проверьте подключение к серверу."
         } else {
-            directions = OrganizationBrand.current.availableDirections.enumerated().map { idx, title in
-                Direction(id: UUID(), code: nil, title: title, description: nil, sortOrder: idx, isActive: true)
+            directionLoadError = nil
+            if selectedDirectionId == nil || !loaded.contains(where: { $0.id == selectedDirectionId }) {
+                selectedDirectionId = loaded.first?.id
             }
-            serverDirectionIds = []
-        }
-        if selectedDirectionId == nil {
-            selectedDirectionId = directions.first?.id
         }
     }
     
@@ -157,6 +143,13 @@ struct AuthView: View {
                     )
             }
             
+            if let directionLoadError, isRegisterMode {
+                Text(directionLoadError)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            
             if let error = authViewModel.errorMessage {
                 Text(error)
                     .font(.footnote)
@@ -171,7 +164,7 @@ struct AuthView: View {
                             fullName: fullName,
                             email: email,
                             password: password,
-                            directionId: registrationDirectionId
+                            directionId: selectedDirectionId
                         )
                     } else {
                         await authViewModel.login(email: email, password: password)
@@ -289,6 +282,13 @@ struct AuthView: View {
                 }
             }
             
+            if let directionLoadError, isRegisterMode {
+                Text(directionLoadError)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            
             if let error = authViewModel.errorMessage {
                 Text(error)
                     .font(.footnote)
@@ -303,7 +303,7 @@ struct AuthView: View {
                             fullName: fullName,
                             email: email,
                             password: password,
-                            directionId: registrationDirectionId
+                            directionId: selectedDirectionId
                         )
                     } else {
                         await authViewModel.login(email: email, password: password)

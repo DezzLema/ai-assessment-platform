@@ -109,38 +109,46 @@ struct AdminPanelView: View {
     // 2. Результаты и протоколы попыток студентов (Преподаватель + Админ)
     private var resultsList: some View {
         List(adminVM.studentResults) { record in
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(record.studentName)
-                        .font(.headline)
-                    Spacer()
-                    HStack(spacing: 6) {
-                        Text("\(record.score)%")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(themeManager.accentColor)
-                        if let grade = record.gradeCode, !grade.isEmpty {
-                            Text("(\(grade))")
-                                .font(.caption.bold())
-                                .foregroundStyle(.secondary)
+            NavigationLink(destination: AdminAttemptDetailView(record: record)) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(record.studentName)
+                            .font(.headline)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            if let score = record.score {
+                                Text("\(score)%")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(themeManager.accentColor)
+                            } else {
+                                Text("Ожидает проверки")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.orange)
+                            }
+                            if let grade = record.gradeCode, !grade.isEmpty {
+                                Text("(\(grade))")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    
+                    Text("\(record.subjectTitle) • Попытка №\(record.attemptNumber)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    
+                    if record.needsReview {
+                        Label("Требует проверки", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.orange)
+                    }
+                    
+                    Text(record.dialogSummary)
+                        .font(.subheadline)
+                        .padding(.top, 2)
                 }
-                
-                Text("\(record.subjectTitle) • Попытка №\(record.attemptNumber)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                
-                if record.needsReview {
-                    Label("Требует проверки", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2.bold())
-                        .foregroundStyle(.orange)
-                }
-                
-                Text(record.dialogSummary)
-                    .font(.subheadline)
-                    .padding(.top, 2)
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
         }
     }
     
@@ -186,6 +194,8 @@ struct SubjectSettingsEditorView: View {
     @State private var isUploadingMaterial = false
     @State private var showFileImporter = false
     @State private var materialError: String?
+    @State private var downloadingMaterialId: UUID?
+    @State private var downloadedFileURL: URL?
     
     var body: some View {
         Form {
@@ -263,6 +273,21 @@ struct SubjectSettingsEditorView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
+                            
+                            // Скачивание и предпросмотр материала (общий с SubjectDetailView путь).
+                            if downloadingMaterialId == mat.id {
+                                ProgressView()
+                            } else {
+                                Button {
+                                    Task { await downloadMaterial(mat) }
+                                } label: {
+                                    Image(systemName: "arrow.down.circle")
+                                        .font(.title3)
+                                        .foregroundStyle(themeManager.accentColor)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(downloadingMaterialId != nil)
+                            }
                         }
                     }
                     .onDelete { offsets in
@@ -320,6 +345,25 @@ struct SubjectSettingsEditorView: View {
                 Task { await uploadSelectedFile(url) }
             }
         }
+        .sheet(isPresented: Binding(
+            get: { downloadedFileURL != nil },
+            set: { if !$0 { downloadedFileURL = nil } }
+        )) {
+            if let fileURL = downloadedFileURL {
+                ActivityShareSheet(items: [fileURL])
+            }
+        }
+    }
+    
+    private func downloadMaterial(_ material: StudyMaterial) async {
+        downloadingMaterialId = material.id
+        materialError = nil
+        do {
+            downloadedFileURL = try await adminVM.downloadMaterial(material)
+        } catch {
+            materialError = error.localizedDescription
+        }
+        downloadingMaterialId = nil
     }
     
     private func uploadSelectedFile(_ url: URL) async {

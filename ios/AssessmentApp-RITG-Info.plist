@@ -4,10 +4,11 @@
 <dict>
 	<key>API_BASE_URL</key>
 	<string>$(API_BASE_URL)</string>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Микрофон используется для записи ваших голосовых ответов во время прохождения тестирования.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Распознавание речи необходимо для автоматического перевода ваших голосовых ответов в текст.</string>
 </dict>
 </plist>

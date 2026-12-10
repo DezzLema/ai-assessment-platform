@@ -111,6 +111,11 @@ final class AdminViewModel: ObservableObject {
         try await adminService.deleteMaterial(materialId: materialId)
     }
     
+    /// Скачивание материала во временный файл для предпросмотра/шаринга.
+    func downloadMaterial(_ material: StudyMaterial) async throws -> URL {
+        try await subjectService.downloadMaterialToTempFile(material)
+    }
+    
     func addUser(fullName: String, email: String, password: String, directionId: UUID?, role: UserRole) async {
         errorMessage = nil
         do {

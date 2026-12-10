@@ -26,3 +26,8 @@ DerivedData/
 
 # Скрытые файлы macOS
 .DS_Store
+
+# Подпись и секреты сборки — в репозиторий не попадают
+*.p12
+*.mobileprovision
+.env*

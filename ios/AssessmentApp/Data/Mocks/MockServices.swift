@@ -164,12 +164,12 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         ]
     }
     
-    func startTest(subjectId: UUID) async throws -> [TestQuestion] {
+    func startTest(subject: Subject) async throws -> [TestQuestion] {
         try await Task.sleep(for: .milliseconds(200))
-        return [
+        var bank = [
             TestQuestion(
                 id: UUID(uuidString: "00000001-0000-0000-0000-000000000001")!,
-                subjectId: subjectId,
+                subjectId: subject.id,
                 number: 1,
                 text: "В чем ключевое отличие верификации от валидации в процессе разработки ПО?",
                 type: .open,
@@ -182,7 +182,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
             ),
             TestQuestion(
                 id: UUID(uuidString: "00000002-0000-0000-0000-000000000002")!,
-                subjectId: subjectId,
+                subjectId: subject.id,
                 number: 2,
                 text: "Объясните принцип работы техники граничных значений при составлении тест-кейсов.",
                 type: .open,
@@ -195,7 +195,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
             ),
             TestQuestion(
                 id: UUID(uuidString: "00000003-0000-0000-0000-000000000003")!,
-                subjectId: subjectId,
+                subjectId: subject.id,
                 number: 3,
                 text: "Что такое пирамида тестирования и почему модульных тестов должно быть больше, чем E2E?",
                 type: .open,
@@ -208,7 +208,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
             ),
             TestQuestion(
                 id: UUID(uuidString: "00000004-0000-0000-0000-000000000004")!,
-                subjectId: subjectId,
+                subjectId: subject.id,
                 number: 4,
                 text: "Как регрессионное тестирование помогает при рефакторинге легаси-кода?",
                 type: .open,
@@ -220,6 +220,27 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
                 status: .notAnswered
             )
         ]
+        
+        // Те же правила, что и в боевом сервисе: перемешать и взять questions_count.
+        if subject.shuffleQuestions {
+            bank.shuffle()
+        }
+        let requested = subject.totalQuestions > 0 ? min(subject.totalQuestions, bank.count) : bank.count
+        return Array(bank.prefix(requested)).enumerated().map { idx, question in
+            TestQuestion(
+                id: question.id,
+                subjectId: question.subjectId ?? subject.id,
+                number: idx + 1,
+                text: question.text,
+                type: question.type,
+                maxScore: question.maxScore,
+                explanation: question.explanation,
+                points: question.points,
+                userAnswer: "",
+                answerFormat: .text,
+                status: .notAnswered
+            )
+        }
     }
     
     func submitAnswer(questionId: UUID, answer: String) async throws -> ChatLogMessage {
@@ -245,8 +266,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         let score = Int((Double(answeredCount) / Double(max(answers.count, 1))) * 100)
         return TestResult(
             id: UUID(),
-            score: score,
-            maxScore: 100,
+            percent: Double(score),
             aiFeedback: "Вы ответили на \(answeredCount) из \(answers.count) вопросов. Диалог с моделью успешно сохранен в систему.",
             completedAt: Date()
         )

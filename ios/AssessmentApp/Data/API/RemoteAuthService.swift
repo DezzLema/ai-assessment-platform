@@ -13,6 +13,10 @@ protocol RemoteAuthCapable: AuthServiceProtocol {
         directionId: UUID?
     ) async throws -> UserProfile
     func fetchCurrentUser() async throws -> UserProfile
+    /// Публичный справочник направлений (UUID), нужен до входа на регистрации
+    /// и в профиле для смены направления.
+    func fetchDirections() async throws -> [Direction]
+    func updateDirection(directionId: UUID) async throws -> UserProfile
     func logoutFromServer() async
 }
 
@@ -107,6 +111,32 @@ final class RemoteAuthService: RemoteAuthCapable {
     }
 
     // MARK: - Профиль, выход и удаление аккаунта
+
+    /// Публичный справочник направлений: backend отдаёт UUID (`external_id`),
+    /// их и нужно присылать в `direction_id` при регистрации.
+    func fetchDirections() async throws -> [Direction] {
+        let response: APIEnvelope<[DirectionDto]> = try await api.request(
+            endpoint: "/api/mobile/directions",
+            method: .get,
+            requiresAuth: false
+        )
+        return response.data.map { $0.toDomain() }
+    }
+
+    /// Смена направления из профиля: `PATCH /api/mobile/me`.
+    func updateDirection(directionId: UUID) async throws -> UserProfile {
+        let payload = UpdateProfileDto(
+            fullName: nil,
+            directionId: directionId.uuidString.lowercased()
+        )
+        let response: APIEnvelope<UserDto> = try await api.request(
+            endpoint: "/api/mobile/me",
+            method: .patch,
+            body: payload,
+            requiresAuth: true
+        )
+        return response.data.toDomain()
+    }
 
     func fetchCurrentUser() async throws -> UserProfile {
         let response: APIEnvelope<UserDto> = try await api.request(

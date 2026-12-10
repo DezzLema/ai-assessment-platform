@@ -8,10 +8,11 @@ struct AttemptsHistoryView: View {
     
     private let sessionService = RemoteTestSessionService.shared
     
-    var averageScore: Int {
-        guard !attempts.isEmpty else { return 0 }
-        let sum = attempts.reduce(0) { $0 + $1.score }
-        return sum / attempts.count
+    /// Средний балл считаем только по попыткам, которые сервер уже оценил.
+    var averageScore: Int? {
+        let scored = attempts.compactMap { $0.score }
+        guard !scored.isEmpty else { return nil }
+        return scored.reduce(0, +) / scored.count
     }
     
     var body: some View {
@@ -44,7 +45,7 @@ struct AttemptsHistoryView: View {
                                 )
                                 StatSummaryBox(
                                     title: "Средний балл",
-                                    value: "\(averageScore)%",
+                                    value: averageScore.map { "\($0)%" } ?? "—",
                                     icon: "chart.line.uptrend.xyaxis"
                                 )
                             }
@@ -129,9 +130,15 @@ private struct AttemptHistoryCard: View {
                 Spacer()
                 
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text("\(record.score)%")
-                        .font(.headline.bold())
-                        .foregroundStyle(themeManager.accentColor)
+                    if let score = record.score {
+                        Text("\(score)%")
+                            .font(.headline.bold())
+                            .foregroundStyle(themeManager.accentColor)
+                    } else {
+                        Text("Ожидает проверки")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.orange)
+                    }
                     
                     if let grade = record.gradeCode, !grade.isEmpty {
                         Text(OrganizationBrand.current == .ritg ? "Грейд: \(grade)" : "Оценка: \(grade)")

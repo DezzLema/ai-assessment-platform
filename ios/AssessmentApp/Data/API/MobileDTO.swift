@@ -485,6 +485,20 @@ struct AttemptMessageDto: Codable {
     let contentFormat: String
     let metadata: [String: AnyCodable]?
     let createdAt: String?
+
+    func toChatLogMessage(attemptId: UUID?) -> ChatLogMessage {
+        ChatLogMessage(
+            id: id.flatMap { UUID(uuidString: $0) } ?? UUID(),
+            attemptId: attemptId,
+            questionId: questionId.flatMap { UUID(uuidString: $0) },
+            sequence: sequence,
+            role: MessageRole(rawValue: role) ?? .assistant,
+            messageType: MessageType(rawValue: messageType) ?? .feedback,
+            text: content,
+            contentFormat: ContentFormat(rawValue: contentFormat) ?? .text,
+            timestamp: MobileDateParser.parse(createdAt) ?? Date()
+        )
+    }
 }
 
 /// Сообщение диалога в теле POST /api/mobile/attempts.
@@ -545,9 +559,12 @@ struct SubmitAttemptRequestDto: Encodable {
     let submittedAt: String
     let finishedAt: String
     let durationSeconds: Int
-    let earnedPoints: Double
-    let maxPoints: Double
-    let percent: Double
+    /// Клиент не считает итоговую оценку (docs/exam-flow.md §1, §5.2): баллы,
+    /// процент и оценку выставляет сервер. Поля остаются в контракте для
+    /// совместимости, но не заполняются.
+    let earnedPoints: Double?
+    let maxPoints: Double?
+    let percent: Double?
     let gradeCode: String?
     let needsReview: Bool
     let source: String = "ios"
@@ -597,22 +614,50 @@ struct AttemptDto: Decodable {
     let needsReview: Bool?
     let source: String?
     let result: AttemptResultSnapshotDto?
+    /// Вопросы попытки из `attempt_questions` (docs/exam-flow.md §4.1): серверная
+    /// модель v2. Старые ответы отдают их только внутри `result`.
+    let questions: [AttemptQuestionSnapshotDto]?
     let messages: [AttemptMessageDto]?
 
+    /// Вопросы попытки в одном виде: сначала серверный `questions`, затем снимок
+    /// `result.questions` (совместимость с Android/веб и старыми сборками iOS).
+    var attemptQuestions: [AttemptQuestionSnapshotDto] {
+        if let questions, !questions.isEmpty {
+            return questions
+        }
+        return result?.questions ?? []
+    }
+
+    /// Вопрос отвечен: серверный статус v2 (`answered`) или статус снимка (`submitted`).
+    private static func isAnswered(_ question: AttemptQuestionSnapshotDto) -> Bool {
+        if question.answerStatus == "answered" || question.answerStatus == "submitted" {
+            return true
+        }
+        return !question.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func toStudentAttemptRecord() -> StudentAttemptRecord {
-        let pct = Int((percent ?? 0).rounded())
+        // Процент берём только с сервера: клиент не пересчитывает итог.
+        let pct = percent.map { Int($0.rounded()) }
         let completed = MobileDateParser.parse(finishedAt)
             ?? MobileDateParser.parse(submittedAt)
             ?? Date()
 
+        let states = attemptQuestions
         let summary: String
         if let explicitSummary = result?.summaryFeedback, !explicitSummary.isEmpty {
             summary = explicitSummary
-        } else if let qs = result?.questions, !qs.isEmpty {
-            let answered = qs.filter { $0.answerStatus == "submitted" }.count
-            summary = "Отвечено на \(answered) из \(qs.count) вопросов. Результат: \(pct)%"
+        } else if !states.isEmpty {
+            let answered = states.filter(Self.isAnswered).count
+            if let score = pct {
+                summary = "Отвечено на \(answered) из \(states.count) вопросов. Результат: \(score)%"
+            } else {
+                summary = "Отвечено на \(answered) из \(states.count) вопросов. Оценка ещё не выставлена сервером."
+            }
+        } else if let score = pct {
+            summary = "Балл: \(score)%"
         } else {
-            summary = "Балл: \(pct)%"
+            summary = "Попытка ожидает проверки преподавателем."
         }
 
         return StudentAttemptRecord(

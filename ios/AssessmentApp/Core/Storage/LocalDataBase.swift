@@ -363,6 +363,35 @@ final class LocalDatabaseManager {
         return try? context.fetch(descriptor).first
     }
     
+    func fetchAttempt(withId attemptId: UUID) -> CachedAttemptEntity? {
+        let descriptor = FetchDescriptor<CachedAttemptEntity>(
+            predicate: #Predicate { $0.id == attemptId }
+        )
+        return try? context.fetch(descriptor).first
+    }
+    
+    /// Лог диалога попытки из локальной очереди. Нужен, чтобы после перезапуска
+    /// приложения (или возврата на экран теста) вопросы/ответы/комментарии ИИ
+    /// снова показывались студенту и попадали в снимок попытки.
+    func fetchDialogMessages(attemptId: UUID) -> [ChatLogMessage] {
+        guard let attempt = fetchAttempt(withId: attemptId) else { return [] }
+        return attempt.messages
+            .sorted { $0.sequence < $1.sequence }
+            .map { message in
+                ChatLogMessage(
+                    id: message.id,
+                    attemptId: attemptId,
+                    questionId: message.questionId,
+                    sequence: message.sequence,
+                    role: MessageRole(rawValue: message.roleRaw) ?? .assistant,
+                    messageType: MessageType(rawValue: message.messageTypeRaw) ?? .feedback,
+                    text: message.content,
+                    contentFormat: ContentFormat(rawValue: message.contentFormatRaw) ?? .text,
+                    timestamp: message.createdAt
+                )
+            }
+    }
+    
     func saveAnswerDraft(
         attemptId: UUID,
         questionId: UUID,

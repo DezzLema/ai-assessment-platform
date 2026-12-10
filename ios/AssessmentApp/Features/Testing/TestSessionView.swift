@@ -105,6 +105,35 @@ struct TestSessionView: View {
                         .foregroundStyle(.red)
                 }
                 
+                if !viewModel.questions.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Вопрос \(viewModel.currentIndex + 1) из \(viewModel.questions.count)")
+                                .font(.caption.bold())
+                                .foregroundStyle(themeManager.accentColor)
+                            
+                            Spacer()
+                            
+                            Text("Отвечено: \(viewModel.answeredCount) из \(viewModel.questions.count)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        
+                        ProgressView(
+                            value: Double(viewModel.currentIndex + 1),
+                            total: Double(max(1, viewModel.questions.count))
+                        )
+                        .tint(themeManager.accentColor)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color(.systemGray6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(Color(.systemGray4), lineWidth: 1)
+                    )
+                }
+                
                 if let question = viewModel.currentQuestion {
                     let isFlagged = flaggedQuestionIds.contains(question.id)
                     let isAnswered = question.status == .submitted || !viewModel.currentAnswerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -462,6 +491,59 @@ struct TestSessionView: View {
                         }
                     }
                     
+                    if !viewModel.questions.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Навигация по вопросам")
+                                .font(.caption.bold())
+                                .foregroundStyle(themeManager.accentColor)
+                            
+                            Text("Пропущенный вопрос можно открыть повторно и ответить на него.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 8) {
+                                ForEach(Array(viewModel.questions.enumerated()), id: \.element.id) { idx, q in
+                                    let isCurrent = idx == viewModel.currentIndex
+                                    let isAnswered = q.status == .submitted
+                                    let isSkipped = q.status == .skipped
+                                    
+                                    Button {
+                                        voiceService.stopRecording()
+                                        viewModel.selectQuestion(at: idx)
+                                    } label: {
+                                        ZStack(alignment: .topTrailing) {
+                                            Text("\(idx + 1)")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(isAnswered ? Color.white : themeManager.accentColor)
+                                                .frame(maxWidth: .infinity)
+                                                .frame(height: 38)
+                                                .background(isAnswered ? themeManager.accentColor : themeManager.softAccentTint)
+                                                .clipShape(Capsule())
+                                                .overlay(
+                                                    Capsule()
+                                                        .stroke(
+                                                            isCurrent ? Color.primary : (isSkipped ? Color.orange : Color.clear),
+                                                            lineWidth: isCurrent ? 2 : 1.5
+                                                        )
+                                                )
+                                            
+                                            if isSkipped {
+                                                Image(systemName: "arrow.uturn.backward.circle.fill")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundStyle(.orange)
+                                                    .offset(x: 4, y: -4)
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .brandCardStyle()
+                    }
+                    
                     if !viewModel.currentQuestionLogs.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Диалог с ИИ-экспертом РИТГ")
@@ -541,7 +623,8 @@ struct TestSessionView: View {
                         Text("Результат")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text("\(result.score)%")
+                        // Только авторитетный процент сервера: локально итог не считается.
+                        Text(result.percent.map { String(format: "%.0f%%", $0) } ?? "—")
                             .font(.title2.bold())
                             .foregroundStyle(themeManager.accentColor)
                     }
@@ -558,7 +641,7 @@ struct TestSessionView: View {
                         }
                     }
                     
-                    if let earned = result.earnedPoints, let max = result.maxPoints {
+                    if let earned = result.earnedPoints, let max = result.maxPoints, max > 0 {
                         Divider().frame(height: 32)
                         VStack(spacing: 4) {
                             Text("Баллы")
@@ -586,6 +669,19 @@ struct TestSessionView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 
+                if result.percent == nil {
+                    HStack(spacing: 8) {
+                        Image(systemName: "hourglass")
+                        Text("Сервер ещё не выставил итоговую оценку. Итог появится в разделе «Результаты».")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.systemGray6))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                
                 Text(result.aiFeedback)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -602,7 +698,7 @@ struct TestSessionView: View {
                                     Text("Вопрос №\(item.position)")
                                         .font(.subheadline.bold())
                                     Spacer()
-                                    Text(String(format: "%.1f / %.1f б.", item.earnedScore, item.maxScore))
+                                    Text(breakdownScoreText(item))
                                         .font(.caption.bold())
                                         .foregroundStyle(themeManager.accentColor)
                                 }
@@ -625,6 +721,19 @@ struct TestSessionView: View {
                     .padding(.top, 6)
                 }
                 
+                if !result.messages.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Журнал диалога")
+                            .font(.headline)
+                        
+                        DialogLogView(
+                            messages: result.messages,
+                            questionTitles: viewModel.questionTitles
+                        )
+                    }
+                    .padding(.top, 6)
+                }
+                
                 Button {
                     dismiss()
                 } label: {
@@ -639,6 +748,13 @@ struct TestSessionView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
         }
+    }
+    
+    private func breakdownScoreText(_ item: QuestionResultBreakdown) -> String {
+        guard let earned = item.earnedScore else {
+            return "не проверено / \(String(format: "%.1f", item.maxScore)) б."
+        }
+        return String(format: "%.1f / %.1f б.", earned, item.maxScore)
     }
     
     private func toggleVoiceInput() {

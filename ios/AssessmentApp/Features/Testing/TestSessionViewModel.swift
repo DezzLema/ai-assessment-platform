@@ -37,6 +37,17 @@ final class TestSessionViewModel: ObservableObject {
         return chatLogs.filter { $0.questionId == qId }
     }
     
+    var answeredCount: Int {
+        questions.filter { $0.status == .submitted }.count
+    }
+    
+    /// Тексты вопросов для журнала диалога (ключ — id вопроса банка).
+    var questionTitles: [UUID: String] {
+        questions.reduce(into: [UUID: String]()) { result, question in
+            result[question.id] = question.text
+        }
+    }
+    
     var formattedTime: String {
         let minutes = remainingSeconds / 60
         let seconds = remainingSeconds % 60
@@ -49,8 +60,6 @@ final class TestSessionViewModel: ObservableObject {
         let userId = localDB.fetchCurrentUserId()
         
         do {
-            var loadedQuestions = try await remoteService.startTest(subjectId: subject.id)
-            
             if let existingAttempt = localDB.fetchActiveAttempt(subjectId: subject.id, userId: userId) {
                 currentAttemptId = existingAttempt.id
                 attemptStartedAt = existingAttempt.startedAt
@@ -61,13 +70,24 @@ final class TestSessionViewModel: ObservableObject {
                     remainingSeconds = remaining
                 }
                 
-                for idx in loadedQuestions.indices {
-                    if let cachedQ = existingAttempt.questions.first(where: { $0.questionId == loadedQuestions[idx].id }) {
-                        loadedQuestions[idx].userAnswer = cachedQ.answerText
-                        loadedQuestions[idx].status = AnswerStatus(rawValue: cachedQ.answerStatusRaw) ?? .notAnswered
-                    }
+                // Попытка уже собрана: продолжаем именно её вопросы из снимка,
+                // иначе новая выборка/перемешивание подменила бы билет.
+                let restored = existingAttempt.questions
+                    .sorted { $0.position < $1.position }
+                    .map { makeQuestion(from: $0) }
+                
+                if restored.isEmpty {
+                    // Снимок вопросов потерян — собираем билет заново, не трогая попытку.
+                    questions = try await remoteService.startTest(subject: subject)
+                } else {
+                    questions = restored
                 }
+                
+                // Возврат к незавершённой попытке: поднимаем лог диалога из outbox,
+                // иначе после перезапуска приложения ответы и комментарии ИИ пропадали.
+                chatLogs = localDB.fetchDialogMessages(attemptId: existingAttempt.id)
             } else {
+                let loadedQuestions = try await remoteService.startTest(subject: subject)
                 attemptStartedAt = Date()
                 attemptExpiresAt = attemptStartedAt.addingTimeInterval(TimeInterval(subject.timeLimitMinutes * 60))
                 currentAttemptId = localDB.createAttempt(
@@ -75,15 +95,33 @@ final class TestSessionViewModel: ObservableObject {
                     subject: subject,
                     questions: loadedQuestions
                 )
+                questions = loadedQuestions
+                chatLogs = []
             }
             
-            questions = loadedQuestions
             syncCurrentAnswerField()
             startTimer()
         } catch {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+    
+    /// Восстановление вопроса попытки из локального снимка (attempt_questions).
+    private func makeQuestion(from cached: CachedAttemptQuestionEntity) -> TestQuestion {
+        TestQuestion(
+            id: cached.questionId,
+            subjectId: subject.id,
+            number: cached.position,
+            text: cached.questionTextSnapshot,
+            type: QuestionType(rawValue: cached.questionTypeRaw) ?? .open,
+            maxScore: cached.maxScoreSnapshot,
+            explanation: nil,
+            points: cached.decodedPoints,
+            userAnswer: cached.answerText,
+            answerFormat: AnswerFormat(rawValue: cached.answerFormatRaw) ?? .text,
+            status: AnswerStatus(rawValue: cached.answerStatusRaw) ?? .notAnswered
+        )
     }
     
     private func startTimer() {
@@ -108,6 +146,16 @@ final class TestSessionViewModel: ObservableObject {
         }
         currentIndex = index
         syncCurrentAnswerField()
+        reloadDialogLog()
+    }
+    
+    /// Перечитываем журнал из outbox: он общий источник правды для UI и снимка попытки.
+    private func reloadDialogLog() {
+        guard let attemptId = currentAttemptId else { return }
+        let stored = localDB.fetchDialogMessages(attemptId: attemptId)
+        if !stored.isEmpty {
+            chatLogs = stored
+        }
     }
     
     private func syncCurrentAnswerField() {
@@ -153,7 +201,7 @@ final class TestSessionViewModel: ObservableObject {
         
         isSendingAnswer = true
         let userId = localDB.fetchCurrentUserId()
-        let nextSequence = chatLogs.count + 1
+        let nextSequence = (chatLogs.map(\.sequence).max() ?? 0) + 1
         
         let userMsg = ChatLogMessage(
             id: UUID(),
@@ -192,7 +240,7 @@ final class TestSessionViewModel: ObservableObject {
                 id: aiResponse.id,
                 attemptId: currentAttemptId,
                 questionId: question.id,
-                sequence: chatLogs.count + 1,
+                sequence: (chatLogs.map(\.sequence).max() ?? 0) + 1,
                 role: .assistant,
                 messageType: .feedback,
                 text: aiResponse.text,
