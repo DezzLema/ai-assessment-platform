@@ -138,6 +138,7 @@ cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest    # 22 тест�
 - [`docs/mobile-web-integration.md`](docs/mobile-web-integration.md) — мобильный API, кэш, роли.
 - [`docs/database-schema.md`](docs/database-schema.md) — каноническая схема БД.
 - [`docs/deployment-timeweb.md`](docs/deployment-timeweb.md) — развёртывание на сервере.
+- [docs/quickstart.md](docs/quickstart.md) — как поднять Docker на новом ноутбуке и собрать APK.
 - [`docs/release-guide.md`](docs/release-guide.md) — подпись, сборка, чек-лист магазинов.
 - [`docs/repository-branches.md`](docs/repository-branches.md) — как собрана единая ветка.
 - [`frontend/README.md`](frontend/README.md), [`ios/README.md`](ios/README.md), [`backend/README.md`](backend/README.md).
