@@ -1,7 +1,13 @@
-# Связка Android ↔ веб ↔ backend
+# Связка Android/iOS ↔ веб ↔ backend
 
-Ветка: `feature/android-web-integration`  
-База: `origin/feature/project-setup` (Laravel + Nuxt + ai-agent) + `origin/feature/android-vt` (`mobile-android/app-vt`).
+Ветка: `main` (единая; собрана слиянием `feature/project-setup` +
+`feature/android-vt` + `feature/android-ritg` + `feature/ios-app` +
+`feature/ai-agent`). Карта слияния — в
+[`repository-branches.md`](repository-branches.md), общая архитектура — в
+[`architecture.md`](architecture.md).
+
+Клиенты: веб-админка (Nuxt), Android `app-vt`, Android `app-ritg`, iOS
+(схемы ВТ/РИТГ). Все ходят в один Laravel и одну PostgreSQL.
 
 ## 1. Зачем это
 
@@ -85,7 +91,10 @@ Nuxt-админка  ──session/CSRF──►  Laravel /api  ─┘
 | Метод | Путь | Кто |
 |---|---|---|
 | GET | `/bootstrap` | все: направления, предметы, вопросы, ИИ (менеджерам) |
+| GET | `/directions` | публичный справочник направлений (UUID `id`, `code`, `title`) — нужен до входа |
 | GET | `/subjects` | менеджеры: все предметы |
+| GET | `/subjects/{id}/questions` | авторизованный пользователь; студенту — только опубликованный и активный предмет |
+| GET | `/subjects/{id}/materials` | авторизованный пользователь; те же условия видимости |
 | GET | `/admin/users` | admin/teacher (просмотр) |
 | POST/PATCH/DELETE | `/admin/users…` | только admin |
 | GET/POST/PATCH/DELETE | `/admin/subjects…` | admin — всё, teacher — изменения |
@@ -94,15 +103,18 @@ Nuxt-админка  ──session/CSRF──►  Laravel /api  ─┘
 | GET/POST/DELETE | `/admin/subjects/{id}/materials`, `/admin/materials/{id}` | admin/teacher |
 | GET | `/materials/{id}/download` | авторизованный пользователь |
 | GET | `/ai`, PATCH `/ai/settings`, PUT `/ai/prompts/{code}` | admin/teacher |
-| GET/POST | `/attempts`, `/attempts/{id}` | студент — свои, менеджеры — все |
+| GET/POST | `/attempts`, `/attempts/{id}` | студент — свои, менеджеры — все; фильтры `?subject_id=<uuid>&status=<...>&limit=` |
+| POST | `/attempts` | принимает `source`: `android` \| `ios` \| `web` (иначе `android`) |
 
 Попытка загружается один раз после завершения (идемпотентно по `id`):
 клиент присылает снимок вопросов, ответы, оценки и сообщения диалога.
 Повторная отправка обновляет ту же запись и не дублирует сообщения.
 
-## 4. Как это работает на Android
+## 4. Как это работает на клиентах
 
-- `data/remote/` — Retrofit-клиент, DTO, `TokenStore` (Keychain/Keystore).
+### 4.1. Android ВТ (`mobile-android/app-vt`)
+
+- `data/remote/` — Retrofit-клиент, DTO, `TokenStore` (Keystore).
 - `MobileSyncRepository` — вход/регистрация, `bootstrap`, админские вызовы,
   отправка попыток.
 - `AuthRepository` сначала пробует сервер, при недоступности — локальный
@@ -115,6 +127,36 @@ Nuxt-админка  ──session/CSRF──►  Laravel /api  ─┘
   дошлёт её.
 - Room v11 добавляет только `attempts.syncedAt`; миграция 10→11 проверена
   юнит-тестами и `tools/verify_migration.py`.
+- Обновление: `bootstrap` при запуске, при возврате приложения на передний
+  план и по таймеру (60 с), пока активность видима; админ-панель
+  перезапрашивает данные при каждом возврате на экран.
+
+### 4.2. Android РИТГ (`mobile-android/app-ritg`)
+
+Раньше приложение работало целиком на `MockRepository`. Теперь у него тот же
+сетевой слой, что у app-vt (файлы `data/remote/` и `MobileSyncRepository`
+скопированы с адаптацией под свои DAO):
+
+- `TokenStore` — Sanctum-токен в `EncryptedSharedPreferences`;
+- Room v8 — аддитивная миграция 7→8: `externalId` у пользователей, предметов,
+  вопросов, попыток и материалов, `attempts.syncedAt`, `attempts.resultJson`,
+  таблица `directions`; деструктивная миграция убрана;
+- сервер — источник истины: админские операции идут на сервер первыми,
+  локальная запись только после успеха; при сетевой ошибке допускается
+  офлайн-режим на кэше;
+- обновление — при запуске, входе и возврате на передний план (20-секундный
+  троттлинг), экраны перечитывают кэш после `refresh()`;
+- адрес API — `-PAPI_BASE_URL` при сборке, cleartext разрешён только для
+  `10.0.2.2`/`127.0.0.1`/`localhost`.
+
+### 4.3. iOS (`ios/`)
+
+Один код, две схемы: `AssessmentApp_VT` и `AssessmentApp_RITG`.
+`Remote*Service` работают с `/api/mobile`, токен — в Keychain, кэш — SwiftData.
+Моки остались только для превью и тестов. Адрес API — build-настройка
+`API_BASE_URL` (Debug `http://127.0.0.1:8000`), переопределяется ключом
+`override_api_base_url` в `UserDefaults`. Обновление — `.refreshable` на
+экранах, данные подтягиваются при появлении.
 
 ## 5. Запуск
 
@@ -157,10 +199,11 @@ npm run dev
 ### Android
 
 Адрес API не хранится в коде: он приходит из `BuildConfig.API_BASE_URL`,
-который задаётся при сборке.
+который задаётся при сборке. Команды одинаковы для `app-vt` и `app-ritg`:
 
 ```powershell
 # эмулятор: 10.0.2.2 — это хост-машина
+cd mobile-android/app-vt      # или mobile-android/app-ritg
 .\gradlew.bat :app:assembleDebug
 
 # физическое устройство + adb reverse
@@ -171,9 +214,21 @@ adb reverse tcp:8000 tcp:8000
 .\gradlew.bat :app:assembleRelease -PAPI_BASE_URL=https://api.example.ru
 ```
 
-`network_security_config.xml` запрещает cleartext для всего, кроме
-`10.0.2.2/127.0.0.1/localhost`, поэтому релизная сборка обязана использовать
-HTTPS.
+`network_security_config.xml` (в обоих приложениях) запрещает cleartext для
+всего, кроме `10.0.2.2/127.0.0.1/localhost`, поэтому релизная сборка обязана
+использовать HTTPS.
+
+### iOS
+
+```bash
+docker compose up --build            # backend :8000
+open ios/AssessmentApp.xcodeproj     # macOS + Xcode
+# схема AssessmentApp_VT или AssessmentApp_RITG → Run
+```
+
+В Debug приложение ходит на `http://127.0.0.1:8000` (build-настройка
+`API_BASE_URL`). Для устройства в локальной сети задайте адрес в
+`API_BASE_URL` схемы или в `UserDefaults` ключом `override_api_base_url`.
 
 ## 6. Проверки
 
@@ -182,8 +237,10 @@ HTTPS.
 cd backend
 php artisan test
 
-# android unit (JVM)
+# android unit (JVM) — для каждого приложения
 cd mobile-android/app-vt
+.\gradlew.bat :app:testDebugUnitTest
+cd ../app-ritg
 .\gradlew.bat :app:testDebugUnitTest
 
 # android instrumented (нужен подключённый эмулятор/телефон)
@@ -198,7 +255,10 @@ npm run build
 пользователь/предмет/вопрос, созданные через мобильный API, видны в
 веб-эндпоинтах; попытка с диалогом видна администратору; повторная
 отправка не дублирует данные; материал скачивается; выбор модели и промпт
-сохраняются; регистрация по коду выдаёт токен.
+сохраняются; регистрация по коду выдаёт токен; справочник направлений
+доступен до входа; студент читает вопросы и материалы опубликованного
+предмета; `source` попытки сохраняется, работает фильтр по предмету;
+материал, загруженный через веб-админку, виден мобильному клиенту.
 
 ## 7. Безопасность и требования площадок
 
@@ -216,13 +276,20 @@ npm run build
 ## 8. Ограничения текущей итерации
 
 - Сервер принимает итог попытки с клиента и не пересчитывает баллы. Для
-  «боевого» экзамена оценку нужно перенести на сервер (или в ai-agent).
+  «боевого» экзамена оценку нужно перенести на сервер (или в ai-agent):
+  у iOS уже есть деградация на локальную оценку, эндпоинта
+  `/api/mobile/ai/evaluate-answer` пока нет.
 - Полная каноническая схема из `docs/database-schema.md` пока не развёрнута
   в PostgreSQL: используется совместимое расширение текущей схемы.
   Переход — отдельная миграция по §12.1 документа.
-- Android не скачивает чужие материалы на устройство: он видит метаданные и
-  загружает свои файлы; для генерации вопросов нужен локальный файл.
+- Настройки ИИ (модели/промпты) синхронизируются только у app-vt и веба;
+  app-ritg использует локальный реестр моделей (`TODO(ai)` в `AppModule`),
+  iOS берёт их из bootstrap для отображения.
+- app-ritg не скачивает материалы: он видит метаданные и загружает свои файлы;
+  для генерации вопросов нужен локальный файл. У app-vt и iOS скачивание есть.
 - Нет фоновой очереди/WorkManager: попытки досылаются при следующем
   запуске/входе, админские действия требуют сети.
+- Обновление данных — опрос при возврате к экрану/приложению и по таймеру,
+  без WebSocket/SSE: худшая задержка ~25 с (веб) и ~60 с (Android).
 - Веб- и Android-версии показывают оценки по-разному: веб читает
   `result` JSON, Android — локальные `attempt_questions`/`answers`.
