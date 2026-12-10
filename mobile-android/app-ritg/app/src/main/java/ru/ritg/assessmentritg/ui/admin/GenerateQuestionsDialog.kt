@@ -81,7 +81,7 @@ fun GenerateQuestionsDialog(
                     job != null && job.isDone -> {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Готово: добавлено ${job.created} из ${job.requested}",
+                            text = job.doneMessage(),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -159,5 +159,14 @@ private fun GenerationProgressBlock(job: GenerationJob) {
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        // Обрыв связи не считается ошибкой: задание продолжает считаться на сервере.
+        job.connectionHint()?.let { hint ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = hint,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

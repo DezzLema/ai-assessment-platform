@@ -28,6 +28,7 @@ import ru.ritg.assessmentritg.data.local.SubjectEntity
 import ru.ritg.assessmentritg.data.local.UserDao
 import ru.ritg.assessmentritg.data.local.UserEntity
 import ru.ritg.assessmentritg.data.model.GenerationJob
+import ru.ritg.assessmentritg.data.model.GenerationPolling
 import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import ru.ritg.assessmentritg.data.repository.RemoteResult
 import javax.inject.Inject
@@ -127,6 +128,17 @@ class AdminViewModel @Inject constructor(
     /** Последняя ошибка сервера для показа в админ-панели. */
     private val _operationError = MutableStateFlow<String?>(null)
     val operationError: StateFlow<String?> = _operationError.asStateFlow()
+
+    /**
+     * Итог завершённой генерации («Готово: добавлено …»). Отдельный канал, потому что
+     * это не ошибка: показываем нейтральной плашкой на любой вкладке.
+     */
+    private val _generationMessage = MutableStateFlow<String?>(null)
+    val generationMessage: StateFlow<String?> = _generationMessage.asStateFlow()
+
+    fun dismissGenerationMessage() {
+        _generationMessage.value = null
+    }
 
     val generationModelTitle: StateFlow<String> = aiSettingsRepository.generationModelId
         .map { modelId -> aiModelRegistry.generationModelTitle(modelId) }
@@ -416,6 +428,8 @@ class AdminViewModel @Inject constructor(
                 return@launch
             }
 
+            _generationMessage.value = null
+
             // Оптимистичное состояние: прогресс-бар появляется сразу после нажатия.
             publishGeneration(
                 subjectId,
@@ -482,12 +496,18 @@ class AdminViewModel @Inject constructor(
     }
 
     /**
-     * Цикл опроса статуса в [viewModelScope]: `delay(2 c)` между запросами.
+     * Цикл опроса статуса в [viewModelScope] с шагом `2 с`.
      *
-     * Останавливается на `done`/`failed`. На `done` подтягивает свежий банк вопросов
-     * (сервер уже сохранил их) и снимает задание с хранения; на `failed` показывает
-     * серверный текст ошибки. При временной недоступности сети опрос продолжается,
-     * а `jobId` остаётся в хранилище, чтобы вернуться к заданию позже.
+     * Генерация выполняется на сервере, поэтому обрыв связи или ошибка одного запроса
+     * не считаются провалом: опрос продолжается, а пока запросы не проходят, диалог
+     * и баннер показывают спокойную подпись «Связь нестабильна…». Останавливаемся
+     * только когда сервер вернул `done`/`failed` (или если сервер молчит 10 минут /
+     * задание ждём дольше 30 минут — предела самой очереди на сервере).
+     *
+     * На `done` (в том числе частичном: `created < requested` + пояснение в `error`)
+     * перечитываем банк вопросов и снимаем задание с хранения; на `failed` показываем
+     * серверный текст ошибки. Если время ожидания вышло, `jobId` остаётся в хранилище,
+     * и опрос возобновится при возврате на вкладку.
      */
     private fun startGenerationPolling(
         subjectId: Int,
@@ -498,43 +518,60 @@ class AdminViewModel @Inject constructor(
         generationPollers[subjectId] = viewModelScope.launch {
             var job = initial
             var polls = 0
-            var failures = 0
+            var unstable = false
             var delayBeforePoll = !immediate
+            val startedAt = System.nanoTime()
+            var lastReplyAt = startedAt
 
-            while (job.isActive && polls < MAX_GENERATION_POLLS) {
-                if (delayBeforePoll) delay(GENERATION_POLL_INTERVAL_MS)
+            while (
+                GenerationPolling.shouldContinue(
+                    job = job,
+                    elapsedMs = (System.nanoTime() - startedAt) / 1_000_000,
+                    silenceMs = (System.nanoTime() - lastReplyAt) / 1_000_000,
+                    polls = polls
+                )
+            ) {
+                if (delayBeforePoll) delay(GenerationPolling.INTERVAL_MS)
                 delayBeforePoll = true
-
-                val status = mobileSync.questionGenerationStatus(job.jobId)
                 polls++
-                val next = (status as? RemoteResult.Success)?.value
+
+                val next = (mobileSync.questionGenerationStatus(job.jobId) as? RemoteResult.Success)?.value
                 if (next == null) {
-                    failures++
-                    if (failures >= MAX_GENERATION_POLL_FAILURES) break
+                    // Сеть/сервер моргнули: генерация на сервере не прерывается,
+                    // поэтому просто продолжаем опрос и показываем мягкий статус.
+                    if (!unstable) {
+                        unstable = true
+                        publishGeneration(subjectId, job.copy(connectionUnstable = true))
+                    }
                     continue
                 }
-                failures = 0
+                unstable = false
+                lastReplyAt = System.nanoTime()
                 job = next
                 publishGeneration(subjectId, job)
             }
 
+            // Последнее известное состояние задания; связь могла прерваться уже после
+            // того, как сервер закончил, поэтому результат фиксируем по последнему ответу.
+            val settled = job.copy(connectionUnstable = false)
             when {
-                job.isFailed -> {
+                settled.isFailed -> {
                     mobileSync.forgetGenerationJob(subjectId)
-                    publishGeneration(subjectId, job)
-                    _operationError.value = job.error ?: "Не удалось сгенерировать вопросы"
+                    publishGeneration(subjectId, settled)
+                    _operationError.value = settled.error ?: "Не удалось сгенерировать вопросы"
                 }
 
-                job.isDone -> {
+                settled.isDone -> {
                     mobileSync.forgetGenerationJob(subjectId)
-                    publishGeneration(subjectId, job)
+                    publishGeneration(subjectId, settled)
 
                     // Вопросы уже в банке на сервере: перечитываем список (loadQuestionsForSubject
                     // сам забирает серверный банк и обновляет Room).
                     loadQuestionsForSubject(subjectId)
+                    _generationMessage.value = settled.doneMessage()
                 }
 
-                // Лимит опроса или обрыв связи: задание остаётся в хранилище,
+                // Время ожидания вышло: задание остаётся в хранилище,
                 // опрос возобновится при возврате на вкладку.
                 else -> Unit
             }
@@ -677,14 +714,5 @@ class AdminViewModel @Inject constructor(
     private companion object {
         const val MIN_PASSWORD_LENGTH = 8
         val EMAIL_PATTERN = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$")
-
-        /** Интервал опроса статуса генерации: сервер обновляет счётчик по мере работы. */
-        const val GENERATION_POLL_INTERVAL_MS = 2_000L
-
-        /** Ограничение на длительный опрос (~20 минут), дальше — по возвращении на вкладку. */
-        const val MAX_GENERATION_POLLS = 600
-
-        /** Сколько подряд неудачных опросов терпим, прежде чем остановиться. */
-        const val MAX_GENERATION_POLL_FAILURES = 5
     }
 }

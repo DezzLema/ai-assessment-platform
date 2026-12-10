@@ -100,6 +100,7 @@ fun AdminPanelScreen(
     val users by viewModel.users.collectAsState()
     val subjects by viewModel.subjects.collectAsState()
     val operationError by viewModel.operationError.collectAsState()
+    val generationMessage by viewModel.generationMessage.collectAsState()
 
     // Первый показ и каждый возврат в приложение — свежие данные с сервера.
     OnResume {
@@ -155,6 +156,14 @@ fun AdminPanelScreen(
             // Сервер отклонил изменение (или недоступен) — локальные данные не менялись.
             operationError?.let { message ->
                 ServerErrorBanner(message = message, onDismiss = viewModel::dismissError)
+            }
+
+            // Итог генерации: не ошибка, поэтому отдельная нейтральная плашка.
+            generationMessage?.let { message ->
+                GenerationNotice(
+                    message = message,
+                    onDismiss = viewModel::dismissGenerationMessage
+                )
             }
 
             when (selectedTab) {

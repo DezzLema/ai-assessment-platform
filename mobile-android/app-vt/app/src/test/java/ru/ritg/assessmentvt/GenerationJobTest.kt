@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.ritg.assessmentvt.data.model.GenerationJob
+import ru.ritg.assessmentvt.data.model.GenerationPolling
 import ru.ritg.assessmentvt.data.remote.GenerationJobDto
 
 /**
@@ -138,5 +139,199 @@ class GenerationJobTest {
         assertEquals("job-1", job.jobId)
         assertTrue(job.isActive)
         assertNull(job.progress)
+    }
+
+    @Test
+    fun `skipped duplicates are mapped from payload`() {
+        val job = GenerationJob.from(
+            GenerationJobDto(
+                jobId = "job-1",
+                status = "done",
+                requested = 3,
+                created = 2,
+                skipped = 1
+            )
+        )
+
+        assertEquals(2, job.created)
+        assertEquals(1, job.skipped)
+        assertEquals("Готово: добавлено 2 из 3, 1 уже были в банке", job.doneMessage())
+    }
+
+    @Test
+    fun `done message without duplicates keeps short wording`() {
+        val job = GenerationJob(
+            jobId = "job-1",
+            status = GenerationJob.STATUS_DONE,
+            requested = 3,
+            created = 2
+        )
+
+        assertEquals("Готово: добавлено 2 из 3", job.doneMessage())
+        assertEquals(0, job.skipped)
+    }
+
+    @Test
+    fun `partial done appends server explanation`() {
+        val job = GenerationJob(
+            jobId = "job-1",
+            status = GenerationJob.STATUS_DONE,
+            requested = 3,
+            created = 2,
+            skipped = 1,
+            error = "Часть вопросов не создана: модель вернула ошибку"
+        )
+
+        assertTrue(job.isDone)
+        assertTrue(job.isPartial)
+        assertFalse(job.isFailed)
+        assertEquals(
+            "Готово: добавлено 2 из 3, 1 уже были в банке. " +
+                "Часть вопросов не создана: модель вернула ошибку",
+            job.doneMessage()
+        )
+    }
+
+    @Test
+    fun `done with zero created is not a crash and shows explanation`() {
+        val job = GenerationJob.from(
+            GenerationJobDto(
+                jobId = "job-1",
+                status = "done",
+                requested = 2,
+                created = 0,
+                skipped = 2,
+                error = "Модель предложила только вопросы, которые уже есть в банке."
+            )
+        )
+
+        assertTrue(job.isDone)
+        assertTrue(job.isPartial)
+        assertEquals(
+            "Готово: добавлено 0 из 2, 2 уже были в банке. " +
+                "Модель предложила только вопросы, которые уже есть в банке.",
+            job.doneMessage()
+        )
+    }
+
+    @Test
+    fun `unstable connection shows calm hint instead of error`() {
+        val job = GenerationJob(
+            jobId = "job-1",
+            status = GenerationJob.STATUS_RUNNING,
+            requested = 3,
+            created = 1
+        )
+
+        assertNull(job.connectionHint())
+
+        val unstable = job.copy(connectionUnstable = true)
+        assertEquals(GenerationJob.UNSTABLE_HINT, unstable.connectionHint())
+        assertTrue(unstable.isActive)
+        // Подпись прогресса при этом не меняется: счётчик остаётся серверным.
+        assertEquals("Создано 1 из 3", unstable.progressLabel())
+    }
+
+    @Test
+    fun `polling continues through transient errors until server settles`() {
+        val running = GenerationJob(
+            jobId = "job-1",
+            status = GenerationJob.STATUS_RUNNING,
+            requested = 2,
+            created = 0
+        )
+
+        // 5, 50 и почти 300 неудачных опросов подряд больше не останавливают ожидание.
+        assertTrue(
+            GenerationPolling.shouldContinue(
+                running,
+                elapsedMs = 10_000L,
+                silenceMs = 10_000L,
+                polls = 5
+            )
+        )
+        assertTrue(
+            GenerationPolling.shouldContinue(
+                running,
+                elapsedMs = 9 * 60_000L,
+                silenceMs = 9 * 60_000L,
+                polls = 270
+            )
+        )
+
+        val done = running.copy(status = GenerationJob.STATUS_DONE, created = 2)
+        val failed = running.copy(status = GenerationJob.STATUS_FAILED, error = "ai-agent недоступен")
+
+        assertFalse(
+            GenerationPolling.shouldContinue(done, elapsedMs = 1_000L, silenceMs = 0L, polls = 1)
+        )
+        assertFalse(
+            GenerationPolling.shouldContinue(failed, elapsedMs = 1_000L, silenceMs = 0L, polls = 1)
+        )
+    }
+
+    @Test
+    fun `polling survives silence shorter than ten minutes`() {
+        val running = GenerationJob(
+            jobId = "job-1",
+            status = GenerationJob.STATUS_RUNNING,
+            requested = 2,
+            created = 0
+        )
+
+        // Сервер молчит 9 минут, но задание ещё живо — продолжаем ждать.
+        assertTrue(
+            GenerationPolling.shouldContinue(
+                running,
+                elapsedMs = 9 * 60_000L,
+                silenceMs = 9 * 60_000L,
+                polls = 250
+            )
+        )
+        // Молчание дольше 10 минут — прекращаем опрос до возврата на вкладку.
+        assertFalse(
+            GenerationPolling.shouldContinue(
+                running,
+                elapsedMs = 12 * 60_000L,
+                silenceMs = GenerationPolling.MAX_SILENCE_MS,
+                polls = 300
+            )
+        )
+    }
+
+    @Test
+    fun `long job is polled until server queue timeout`() {
+        val running = GenerationJob(
+            jobId = "job-1",
+            status = GenerationJob.STATUS_RUNNING,
+            requested = 2,
+            created = 0
+        )
+
+        // Наблюдались задания длиной ~11 минут: 10-минутный потолок их бы обрывал.
+        assertTrue(
+            GenerationPolling.shouldContinue(
+                running,
+                elapsedMs = 11 * 60_000L,
+                silenceMs = 2_000L,
+                polls = 330
+            )
+        )
+        assertFalse(
+            GenerationPolling.shouldContinue(
+                running,
+                elapsedMs = GenerationPolling.MAX_WAIT_MS,
+                silenceMs = 2_000L,
+                polls = 1
+            )
+        )
+        assertFalse(
+            GenerationPolling.shouldContinue(
+                running,
+                elapsedMs = 1_000L,
+                silenceMs = 2_000L,
+                polls = GenerationPolling.MAX_POLLS
+            )
+        )
     }
 }

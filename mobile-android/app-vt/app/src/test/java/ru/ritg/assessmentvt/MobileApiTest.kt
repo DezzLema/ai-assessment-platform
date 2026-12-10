@@ -341,7 +341,7 @@ class MobileApiTest {
     }
 
     @Test
-    fun `generation status reports created of requested`() = runBlocking {
+    fun `generation status reports created and skipped of requested`() = runBlocking {
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """
@@ -351,6 +351,7 @@ class MobileApiTest {
                     "status": "running",
                     "requested": 3,
                     "created": 1,
+                    "skipped": 2,
                     "error": null
                   }
                 }
@@ -365,7 +366,35 @@ class MobileApiTest {
         assertEquals("GET", request.method)
         assertEquals("running", job.status)
         assertEquals(1, job.created)
+        assertEquals(2, job.skipped)
         assertEquals(3, job.requested)
+    }
+
+    @Test
+    fun `generation status without skipped field still parses`() = runBlocking {
+        // Старые сборки сервера не присылают skipped: DTO должен подставить 0.
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": {
+                    "jobId": "job-1",
+                    "status": "done",
+                    "requested": 2,
+                    "created": 1,
+                    "error": "Часть вопросов не создана: таймаут модели"
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val job = api.generationStatus("job-1").data
+
+        assertEquals(1, job.created)
+        assertEquals(0, job.skipped)
+        assertEquals("done", job.status)
+        assertTrue(job.error!!.startsWith("Часть вопросов не создана"))
     }
 
     @Test

@@ -251,7 +251,12 @@ interface SubjectDao {
 
     // --- Ключевые пункты ---
 
-    @Insert
+    /**
+     * `REPLACE` вместо падения на UNIQUE: банк вопросов может обновляться из двух мест
+     * одновременно (опрос генерации и общий refresh), и тогда для одного вопроса
+     * случайно пересекаются вставки пунктов с одинаковой позицией.
+     */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestionPoints(points: List<QuestionPointEntity>)
 
     @Query("SELECT * FROM question_points WHERE questionId = :questionId ORDER BY position")

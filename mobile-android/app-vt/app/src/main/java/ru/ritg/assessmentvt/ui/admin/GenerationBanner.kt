@@ -54,7 +54,7 @@ fun GenerationBanner(
                     text = when {
                         job.isFailed -> "Генерация не удалась"
                         job.isActive -> "Генерация: ${job.created} из ${job.requested}"
-                        else -> "Готово: добавлено ${job.created} из ${job.requested}"
+                        else -> job.doneMessage()
                     },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -75,6 +75,15 @@ fun GenerationBanner(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)
+                        )
+                    }
+                    // Мягкий статус вместо ошибки, пока связь с сервером нестабильна.
+                    job.connectionHint()?.let { hint ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = hint,
+                            fontSize = 11.sp,
+                            color = content
                         )
                     }
                 } else if (job.isFailed) {

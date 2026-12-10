@@ -51,7 +51,7 @@ fun GenerationBanner(
                     text = when {
                         job.isFailed -> "Генерация не удалась"
                         job.isActive -> "Генерация: ${job.created} из ${job.requested}"
-                        else -> "Готово: добавлено ${job.created} из ${job.requested}"
+                        else -> job.doneMessage()
                     },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -74,6 +74,15 @@ fun GenerationBanner(
                                 .height(4.dp)
                         )
                     }
+                    // Мягкий статус вместо ошибки, пока связь с сервером нестабильна.
+                    job.connectionHint()?.let { hint ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = hint,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else if (job.isFailed) {
                     Text(
                         text = job.error ?: "Ошибка сервера",
@@ -90,6 +99,37 @@ fun GenerationBanner(
                 TextButton(onClick = onDismiss) {
                     Text("Скрыть", fontSize = 11.sp)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Нейтральная плашка с итогом генерации: показывается на любой вкладке, чтобы
+ * сообщение «Готово: добавлено …» не терялось, если диалог уже закрыт.
+ */
+@Composable
+fun GenerationNotice(message: String, onDismiss: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onDismiss) {
+                Text("OK", color = MaterialTheme.colorScheme.primary)
             }
         }
     }

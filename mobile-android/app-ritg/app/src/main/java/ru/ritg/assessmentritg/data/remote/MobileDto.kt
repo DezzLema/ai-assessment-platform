@@ -227,7 +227,10 @@ data class QuestionsResponse(val data: List<QuestionDto> = emptyList())
 
 /**
  * Задание фоновой генерации вопросов: `jobId` приходит из ответа 202 на старт,
- * дальше по нему опрашивается прогресс (`status`, `requested`, `created`, `error`).
+ * дальше по нему опрашивается прогресс (`status`, `requested`, `created`, `skipped`, `error`).
+ *
+ * `created` — новые вопросы, `skipped` — повторы, уже имевшиеся в банке.
+ * Все счётчики необязательны: старые сборки сервера могут не присылать `skipped`.
  */
 @Serializable
 data class GenerationJobDto(
@@ -235,6 +238,7 @@ data class GenerationJobDto(
     val status: String = "queued",
     val requested: Int = 0,
     val created: Int = 0,
+    val skipped: Int = 0,
     val error: String? = null
 )
 
