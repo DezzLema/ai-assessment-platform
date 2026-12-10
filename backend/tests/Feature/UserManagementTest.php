@@ -22,6 +22,28 @@ class UserManagementTest extends TestCase
             ->assertJsonMissingPath('data.0.password');
     }
 
+    public function test_admin_sees_protection_flags_in_user_list(): void
+    {
+        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
+        $protected = $this->createUserWithRole(User::ROLE_ADMIN);
+        $protected->forceFill(['is_protected' => true])->save();
+
+        $response = $this->actingAs($admin)
+            ->getJson('/api/admin/users')
+            ->assertOk();
+
+        $rows = collect($response->json('data'))->keyBy('id');
+
+        /*
+         * Без этих полей веб-админка не может заранее заблокировать
+         * кнопки для защищённого администратора и узнаёт об ограничении
+         * только из ошибки 422.
+         */
+        $this->assertArrayHasKey('status', $rows[$protected->id]);
+        $this->assertTrue((bool) $rows[$protected->id]['is_protected']);
+        $this->assertFalse((bool) $rows[$admin->id]['is_protected']);
+    }
+
     public function test_admin_can_change_another_users_role(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);

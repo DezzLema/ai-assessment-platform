@@ -34,6 +34,31 @@ class MobileMaterialController extends Controller
         ]);
     }
 
+    /**
+     * Материалы предмета для любого авторизованного клиента (Android, iOS).
+     * Студент видит материалы только опубликованного и активного предмета;
+     * менеджер — любые, включая черновики.
+     */
+    public function indexForSubject(Request $request, string $subjectExternalId): JsonResponse
+    {
+        $subject = Subject::where('external_id', $subjectExternalId)
+            ->whereNull('deleted_at')
+            ->firstOrFail();
+
+        if (! $request->user()?->isManager()) {
+            abort_unless($subject->is_active && $subject->status === 'published', 404);
+        }
+
+        return response()->json([
+            'data' => $subject->materials()
+                ->whereNull('deleted_at')
+                ->orderBy('id')
+                ->get()
+                ->map(fn (Material $material): array => MobilePresenter::material($material))
+                ->all(),
+        ]);
+    }
+
     public function store(
         Request $request,
         string $subjectExternalId,
@@ -116,6 +141,19 @@ class MobileMaterialController extends Controller
         }
 
         $this->prepareChunks($material, $aiAgent, $subject);
+
+        /*
+         * Держим «текущий материал предмета» в синхроне: веб-админка читает
+         * эти поля, а мобильные клиенты — таблицу `materials`. Оба пути записи
+         * обновляют обе стороны, поэтому файл, загруженный с телефона, виден
+         * в вебе и наоборот.
+         */
+        $subject->forceFill([
+            'material_path' => $path,
+            'material_original_name' => $material->original_name,
+            'material_mime_type' => $material->mime_type,
+            'material_uploaded_at' => now(),
+        ])->save();
 
         $audit->log(
             $request->user(),

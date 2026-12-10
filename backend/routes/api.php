@@ -54,6 +54,10 @@ Route::prefix('mobile')->group(function (): void {
     Route::middleware('throttle:3,1')->post('/auth/register/request-code', [MobileAuthController::class, 'requestCode']);
     Route::middleware('throttle:5,1')->post('/auth/register/verify', [MobileAuthController::class, 'verify']);
 
+    // Справочник направлений нужен до входа: в мобильном API id — UUID,
+    // веб-маршрут /api/directions отдаёт внутренние целые id.
+    Route::get('/directions', [MobileBootstrapController::class, 'directions']);
+
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::get('/me', [MobileAuthController::class, 'me']);
         Route::patch('/me', [MobileAuthController::class, 'updateProfile']);
@@ -63,6 +67,8 @@ Route::prefix('mobile')->group(function (): void {
         Route::get('/bootstrap', MobileBootstrapController::class);
 
         Route::get('/subjects', [MobileSubjectController::class, 'index']);
+        Route::get('/subjects/{subjectExternalId}/questions', [MobileSubjectController::class, 'subjectQuestions']);
+        Route::get('/subjects/{subjectExternalId}/materials', [MobileMaterialController::class, 'indexForSubject']);
 
         Route::get('/attempts', [MobileAttemptController::class, 'index']);
         Route::post('/attempts', [MobileAttemptController::class, 'store']);

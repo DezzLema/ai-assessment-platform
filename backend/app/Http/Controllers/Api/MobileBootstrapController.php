@@ -17,6 +17,26 @@ use Illuminate\Http\Request;
  */
 class MobileBootstrapController extends Controller
 {
+    /**
+     * Справочник направлений для экрана регистрации. Публичный: до входа
+     * клиент не может прочитать bootstrap, а `direction_id` в мобильном API —
+     * это UUID, а не целочисленный id веб-маршрута `/api/directions`.
+     */
+    public function directions(): JsonResponse
+    {
+        $directions = Direction::query()
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
+        return response()->json([
+            'data' => $directions
+                ->map(fn (Direction $direction): array => MobilePresenter::direction($direction))
+                ->all(),
+        ]);
+    }
+
     public function __invoke(Request $request, AiConfigService $aiConfig): JsonResponse
     {
         /** @var User $user */

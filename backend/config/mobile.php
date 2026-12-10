@@ -32,7 +32,9 @@ return [
     'material_max_kb' => (int) env('MOBILE_MATERIAL_MAX_KB', 51200),
 
     // Вызывать ai-agent для нарезки материала при загрузке с Android.
-    'prepare_materials_with_ai' => (bool) env('MOBILE_PREPARE_MATERIALS', false),
+    // Включено по умолчанию: без нарезки сервер не сможет сгенерировать
+    // вопросы по загруженному материалу. Ошибка ИИ не ломает загрузку.
+    'prepare_materials_with_ai' => (bool) env('MOBILE_PREPARE_MATERIALS', true),
 
     'first_admin_email' => env('MOBILE_FIRST_ADMIN_EMAIL', 'admin@ulstu.ru'),
 

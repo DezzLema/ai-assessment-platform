@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Models\User;
@@ -171,6 +172,82 @@ class SubjectManagementTest extends TestCase
         ]);
 
         $this->assertDatabaseCount('material_chunks', 0);
+    }
+
+    public function test_web_material_upload_is_visible_to_mobile_clients(): void
+    {
+        Storage::fake('local');
+
+        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
+        $subject = Subject::create(['name' => 'Предмет']);
+
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('prepareMaterial')
+                ->andReturn([
+                    'data' => [
+                        'summary' => [
+                            'raw_characters' => 40,
+                            'kept_characters' => 40,
+                            'dropped_items' => 0,
+                            'chunks_count' => 1,
+                            'model' => 'qwen3.5:4b',
+                        ],
+                        'chunks' => [
+                            [
+                                'index' => 0,
+                                'text' => 'Фрагмент материала для вопросов.',
+                                'eligible' => true,
+                                'skip_reason' => null,
+                            ],
+                        ],
+                    ],
+                ]);
+        });
+
+        $this->actingAs($admin)
+            ->postJson("/api/admin/subjects/{$subject->id}/material", [
+                'material' => UploadedFile::fake()->create(
+                    'материал.txt',
+                    10,
+                    'text/plain'
+                ),
+            ])
+            ->assertCreated();
+
+        $material = Material::query()
+            ->where('subject_id', $subject->id)
+            ->firstOrFail();
+
+        /*
+         * Материал, загруженный в веб-админке, должен появиться в общем банке
+         * материалов: именно его читают Android и iOS.
+         */
+        $this->actingAs($admin)
+            ->getJson("/api/mobile/admin/subjects/{$subject->external_id}/materials")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $material->external_id)
+            ->assertJsonPath('data.0.originalName', 'материал.txt');
+
+        $this->actingAs($admin)
+            ->get("/api/mobile/materials/{$material->external_id}/download")
+            ->assertOk();
+
+        // Повторная загрузка обновляет запись, а не создаёт дубль.
+        $this->actingAs($admin)
+            ->postJson("/api/admin/subjects/{$subject->id}/material", [
+                'material' => UploadedFile::fake()->create(
+                    'материал-2.txt',
+                    10,
+                    'text/plain'
+                ),
+            ])
+            ->assertCreated();
+
+        $this->assertDatabaseCount('materials', 1);
+
+        $this->assertSame(2, (int) $material->fresh()->version);
+        $this->assertSame('материал-2.txt', $material->fresh()->original_name);
     }
 
     public function test_admin_can_delete_subject_without_attempts(): void

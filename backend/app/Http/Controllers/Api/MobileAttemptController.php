@@ -34,6 +34,18 @@ class MobileAttemptController extends Controller
         $attempts = AssessmentAttempt::query()
             ->with(['subject', 'user'])
             ->when(! $user->isManager(), fn ($query) => $query->where('user_id', $user->id))
+            ->when(
+                $request->query('subject_id'),
+                function ($query, $subjectExternalId): void {
+                    $subject = Subject::where('external_id', (string) $subjectExternalId)->first();
+
+                    $query->where('subject_id', $subject?->id ?? 0);
+                }
+            )
+            ->when(
+                $request->query('status'),
+                fn ($query, $status) => $query->where('status', (string) $status)
+            )
             ->orderByDesc('started_at')
             ->limit($limit)
             ->get();
@@ -87,6 +99,7 @@ class MobileAttemptController extends Controller
             'percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'grade_code' => ['nullable', 'string', 'max:10'],
             'needs_review' => ['nullable', 'boolean'],
+            'source' => ['nullable', Rule::in(['android', 'ios', 'web'])],
             'settings' => ['nullable', 'array'],
             'result' => ['nullable', 'array'],
             'messages' => ['nullable', 'array', 'max:5000'],
@@ -115,7 +128,6 @@ class MobileAttemptController extends Controller
         if (
             $attempt !== null
             && $attempt->subject_id !== $subject->id
-            && $attempt->source === 'android'
         ) {
             throw ValidationException::withMessages([
                 'subject_id' => ['Попытка уже привязана к другому предмету.'],
@@ -159,7 +171,7 @@ class MobileAttemptController extends Controller
                 'needs_review' => $validated['needs_review'] ?? false,
                 'settings' => $validated['settings'] ?? null,
                 'result' => $validated['result'] ?? null,
-                'source' => 'android',
+                'source' => $validated['source'] ?? 'android',
             ])->save();
 
             $attempt->messages()->delete();

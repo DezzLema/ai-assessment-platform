@@ -18,8 +18,15 @@ class AssessmentAttemptController extends Controller
 {
     public function subjects(): JsonResponse
     {
+        /*
+         * Те же условия, что и в `/api/mobile/bootstrap` для студента:
+         * иначе предмет, отправленный в архив (status = archived) без
+         * is_active = false, остаётся в веб-каталоге, но исчезает на
+         * Android/iOS — и клиенты расходятся в том, что «есть».
+         */
         $subjects = Subject::query()
             ->where('is_active', true)
+            ->where('status', 'published')
             ->whereNull('deleted_at')
             ->orderBy('name')
             ->get([
@@ -79,7 +86,7 @@ class AssessmentAttemptController extends Controller
         Subject $subject,
         AiAgentClient $aiAgent
     ): JsonResponse {
-        abort_unless($subject->is_active, 404);
+        abort_unless($subject->is_active && $subject->status === 'published', 404);
 
         $question = null;
         $questionChunkId = null;

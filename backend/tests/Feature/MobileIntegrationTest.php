@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AiModel;
 use App\Models\AiModelSetting;
 use App\Models\Direction;
+use App\Models\Material;
 use App\Models\PromptTemplate;
 use App\Models\Subject;
 use App\Models\User;
@@ -425,6 +426,140 @@ class MobileIntegrationTest extends TestCase
             'email' => 'new-student@example.test',
             'role' => User::ROLE_USER,
         ]);
+    }
+
+    public function test_directions_are_available_before_login_and_use_uuid_ids(): void
+    {
+        $direction = $this->createDirection();
+
+        /*
+         * Экран регистрации открывается до входа, а direction_id в мобильном
+         * API — UUID. Публичный справочник должен отдавать именно его,
+         * а не целочисленный id веб-маршрута /api/directions.
+         */
+        $this->getJson('/api/mobile/directions')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $direction->external_id)
+            ->assertJsonPath('data.0.code', '09.03.01')
+            ->assertJsonPath('data.0.title', $direction->name);
+    }
+
+    public function test_student_sees_questions_and_materials_of_published_subject(): void
+    {
+        $student = $this->createUser('student');
+        $subject = Subject::create([
+            'name' => 'Опубликованный предмет',
+            'is_active' => true,
+            'status' => 'published',
+        ]);
+
+        $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => 'Вопрос для студента',
+            'status' => 'active',
+        ]);
+
+        $material = Material::create([
+            'external_id' => (string) Str::uuid(),
+            'subject_id' => $subject->id,
+            'uploaded_by' => $student->id,
+            'original_name' => 'лекция.pdf',
+            'storage_disk' => 'local',
+            'storage_key' => 'materials/test/лекция.pdf',
+            'mime_type' => 'application/pdf',
+            'size_bytes' => 1024,
+            'checksum_sha256' => str_repeat('a', 64),
+            'status' => 'ready',
+        ]);
+
+        $token = $this->postJson('/api/mobile/auth/login', [
+            'email' => $student->email,
+            'password' => 'secret-password',
+            'device_name' => 'iPhone',
+        ])->json('data.token');
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/subjects/{$subject->external_id}/questions")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.text', 'Вопрос для студента');
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/subjects/{$subject->external_id}/materials")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $material->external_id)
+            ->assertJsonPath('data.0.originalName', 'лекция.pdf');
+
+        // Черновик студенту недоступен — как и в каталоге предметов.
+        $draft = Subject::create([
+            'name' => 'Черновик',
+            'is_active' => true,
+            'status' => 'draft',
+        ]);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/subjects/{$draft->external_id}/questions")
+            ->assertNotFound();
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/subjects/{$draft->external_id}/materials")
+            ->assertNotFound();
+    }
+
+    public function test_attempt_source_is_stored_and_attempts_can_be_filtered_by_subject(): void
+    {
+        $student = $this->createUser('student');
+
+        $subject = Subject::create([
+            'name' => 'Предмет с попыткой',
+            'is_active' => true,
+            'status' => 'published',
+        ]);
+
+        $other = Subject::create([
+            'name' => 'Другой предмет',
+            'is_active' => true,
+            'status' => 'published',
+        ]);
+
+        $token = $this->postJson('/api/mobile/auth/login', [
+            'email' => $student->email,
+            'password' => 'secret-password',
+            'device_name' => 'iPhone',
+        ])->json('data.token');
+
+        $attemptId = (string) Str::uuid();
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/mobile/attempts', [
+                'id' => $attemptId,
+                'subject_id' => $subject->external_id,
+                'status' => 'submitted',
+                'source' => 'ios',
+                'started_at' => now()->subMinutes(20)->toIso8601ZuluString(),
+                'expires_at' => now()->addMinutes(10)->toIso8601ZuluString(),
+                'submitted_at' => now()->toIso8601ZuluString(),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.id', $attemptId)
+            ->assertJsonPath('data.source', 'ios');
+
+        $this->assertDatabaseHas('assessment_attempts', [
+            'external_id' => $attemptId,
+            'source' => 'ios',
+        ]);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/attempts?subject_id={$subject->external_id}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $attemptId);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/attempts?subject_id={$other->external_id}")
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
     }
 
     private function createUser(string $mobileRole): User

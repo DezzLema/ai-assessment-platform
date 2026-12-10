@@ -24,8 +24,11 @@ class UserManagementController extends Controller
                 'name',
                 'email',
                 'role',
+                'status',
+                'is_protected',
                 'direction_id',
                 'email_verified_at',
+                'last_login_at',
                 'created_at',
             ]);
 

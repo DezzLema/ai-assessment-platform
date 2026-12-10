@@ -149,6 +149,35 @@ class MobileSubjectController extends Controller
         ]);
     }
 
+    /**
+     * Вопросы предмета для студента: те же данные, что приходят в bootstrap,
+     * но по одному предмету. Нужны мобильным клиентам, чтобы открыть предмет
+     * без полной перезагрузки снимка.
+     */
+    public function subjectQuestions(Request $request, string $externalId): JsonResponse
+    {
+        $subject = Subject::where('external_id', $externalId)
+            ->whereNull('deleted_at')
+            ->firstOrFail();
+
+        if (! $request->user()?->isManager()) {
+            abort_unless($subject->is_active && $subject->status === 'published', 404);
+        }
+
+        $questions = $subject->questions()
+            ->whereNull('deleted_at')
+            ->where('status', 'active')
+            ->with('points')
+            ->orderBy('id')
+            ->get();
+
+        return response()->json([
+            'data' => $questions
+                ->map(fn (Question $question): array => MobilePresenter::question($question))
+                ->all(),
+        ]);
+    }
+
     public function storeQuestion(
         Request $request,
         string $externalId,

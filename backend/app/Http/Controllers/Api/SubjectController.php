@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Models\User;
@@ -11,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use UnexpectedValueException;
@@ -124,6 +126,12 @@ class SubjectController extends Controller
             throw new RuntimeException('Не удалось сохранить загруженный материал.');
         }
 
+        $checksum = hash_file('sha256', $file->getRealPath());
+
+        if (! is_string($checksum)) {
+            $checksum = hash('sha256', (string) file_get_contents($file->getRealPath()));
+        }
+
         try {
             $contents = Storage::disk('local')->get($newPath);
 
@@ -170,10 +178,13 @@ class SubjectController extends Controller
             }
 
             DB::transaction(function () use (
+                $request,
                 $subject,
                 $file,
                 $newPath,
-                $chunkRows
+                $oldPath,
+                $chunkRows,
+                $checksum
             ): void {
                 MaterialChunk::query()
                     ->where('subject_id', $subject->id)
@@ -182,6 +193,54 @@ class SubjectController extends Controller
                 if ($chunkRows !== []) {
                     $subject->materialChunks()->createMany($chunkRows);
                 }
+
+                /*
+                 * Материал, загруженный из веб-админки, должен быть виден
+                 * мобильным клиентам: они читают таблицу `materials`, а не
+                 * поля предмета. Поэтому пишем обе стороны в одной транзакции.
+                 * Если у предмета уже был материал (свой или с телефона),
+                 * обновляем его запись, а не плодим дубликаты.
+                 */
+                $material = $oldPath === null
+                    ? null
+                    : Material::query()
+                        ->where('subject_id', $subject->id)
+                        ->where('storage_key', $oldPath)
+                        ->whereNull('deleted_at')
+                        ->first();
+
+                $material ??= new Material();
+
+                $material->forceFill([
+                    'external_id' => $material->external_id ?: (string) Str::uuid(),
+                    'subject_id' => $subject->id,
+                    'uploaded_by' => $request->user()?->id,
+                    'original_name' => $file->getClientOriginalName(),
+                    'storage_disk' => 'local',
+                    'storage_key' => $newPath,
+                    'mime_type' => $file->getMimeType() ?: 'application/octet-stream',
+                    'size_bytes' => $file->getSize(),
+                    'checksum_sha256' => $checksum,
+                    'version' => $material->exists ? ((int) $material->version) + 1 : 1,
+                    'status' => $chunkRows === [] ? 'uploaded' : 'ready',
+                    'error_message' => null,
+                ])->save();
+
+                // Записи, чьи файлы уже удалены, больше не должны светиться
+                // в списках материалов.
+                Material::query()
+                    ->where('subject_id', $subject->id)
+                    ->where('id', '!=', $material->id)
+                    ->whereNull('deleted_at')
+                    ->get()
+                    ->each(function (Material $other): void {
+                        if (! Storage::disk($other->storage_disk)->exists($other->storage_key)) {
+                            $other->forceFill([
+                                'status' => 'deleted',
+                                'deleted_at' => now(),
+                            ])->save();
+                        }
+                    });
 
                 $subject->forceFill([
                     'material_path' => $newPath,

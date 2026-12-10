@@ -68,6 +68,30 @@ class AssessmentAttemptTest extends TestCase
             ->assertJsonPath('data.0.name', 'Активный предмет');
     }
 
+    public function test_archived_subject_is_hidden_from_catalog_and_cannot_be_started(): void
+    {
+        $user = User::factory()->create();
+
+        $archived = Subject::create([
+            'name' => 'Архивный предмет',
+            'is_active' => true,
+            'status' => 'archived',
+        ]);
+
+        /*
+         * Веб-каталог и мобильный bootstrap должны показывать одно и то же:
+         * предмет, отправленный в архив, пропадает у всех клиентов.
+         */
+        $this->actingAs($user)
+            ->getJson('/api/subjects')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+
+        $this->actingAs($user)
+            ->postJson("/api/subjects/{$archived->id}/attempts")
+            ->assertNotFound();
+    }
+
     public function test_authenticated_user_can_start_attempt(): void
     {
         $user = User::factory()->create();
