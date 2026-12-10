@@ -100,38 +100,30 @@ class DatabaseSeeder extends Seeder
 
     private function seedAiModels(): void
     {
+        /*
+         * ИИ работает в облаке (OpenAI-совместимый API), локальной Ollama нет.
+         * model_key — имя модели у провайдера; его же backend передаёт в
+         * ai-agent при генерации вопросов и проверке ответов.
+         */
+        $modelKey = (string) env('LLM_MODEL', 'qwen3.7-plus');
+        $provider = parse_url((string) env('LLM_API_URL', 'https://openai.bothub.chat/v1'), PHP_URL_HOST) ?: 'cloud';
+
         $models = [
             [
-                'code' => 'ollama-generator',
-                'provider' => 'ollama',
-                'model_key' => env('OLLAMA_MODEL', 'qwen3.5:4b'),
-                'display_name' => 'Ollama · генерация вопросов',
+                'code' => 'cloud-generator',
+                'provider' => $provider,
+                'model_key' => $modelKey,
+                'display_name' => 'Облако · генерация вопросов',
                 'capabilities' => ['generation' => true, 'evaluation' => false],
-                'default_parameters' => ['temperature' => 0.6, 'numCtx' => 8192],
+                'default_parameters' => ['temperature' => 0.6],
             ],
             [
-                'code' => 'mock-generator',
-                'provider' => 'internal',
-                'model_key' => 'mock',
-                'display_name' => 'Заглушка (генерация)',
-                'capabilities' => ['generation' => true, 'evaluation' => false],
-                'default_parameters' => [],
-            ],
-            [
-                'code' => 'ollama-evaluator',
-                'provider' => 'ollama',
-                'model_key' => env('OLLAMA_MODEL', 'qwen3.5:4b'),
-                'display_name' => 'Ollama · проверка ответов',
+                'code' => 'cloud-evaluator',
+                'provider' => $provider,
+                'model_key' => $modelKey,
+                'display_name' => 'Облако · проверка ответов',
                 'capabilities' => ['generation' => false, 'evaluation' => true],
-                'default_parameters' => ['temperature' => 0.2, 'numCtx' => 8192],
-            ],
-            [
-                'code' => 'mock-evaluator',
-                'provider' => 'internal',
-                'model_key' => 'mock',
-                'display_name' => 'Заглушка (проверка)',
-                'capabilities' => ['generation' => false, 'evaluation' => true],
-                'default_parameters' => [],
+                'default_parameters' => ['temperature' => 0.2],
             ],
         ];
 
@@ -139,20 +131,35 @@ class DatabaseSeeder extends Seeder
             AiModel::updateOrCreate(['code' => $model['code']], $model + ['is_active' => true]);
         }
 
-        foreach (['generation' => 'ollama-generator', 'evaluation' => 'ollama-evaluator'] as $purpose => $code) {
-            $exists = AiModelSetting::where('purpose', $purpose)
+        // Настройки указывают на удалённые локальные модели — переводим на облако.
+        foreach (['generation' => 'cloud-generator', 'evaluation' => 'cloud-evaluator'] as $purpose => $code) {
+            $setting = AiModelSetting::where('purpose', $purpose)
                 ->where('is_active', true)
-                ->exists();
+                ->first();
 
-            if (! $exists) {
-                AiModelSetting::create([
-                    'purpose' => $purpose,
-                    'model_code' => $code,
-                    'parameters' => [],
-                    'is_active' => true,
-                ]);
+            $valid = $setting !== null
+                && AiModel::where('code', $setting->model_code)
+                    ->where('is_active', true)
+                    ->exists();
+
+            if ($valid) {
+                continue;
             }
+
+            AiModelSetting::where('purpose', $purpose)->update(['is_active' => false]);
+
+            AiModelSetting::create([
+                'purpose' => $purpose,
+                'model_code' => $code,
+                'parameters' => [],
+                'is_active' => true,
+            ]);
         }
+
+        // Локальные модели прошлой версии больше не используются.
+        AiModel::where('provider', 'ollama')
+            ->orWhereIn('code', ['mock-generator', 'mock-evaluator'])
+            ->delete();
     }
 
     private function seedPrompts(): void
@@ -162,8 +169,13 @@ class DatabaseSeeder extends Seeder
                 'code' => 'question_generation',
                 'purpose' => 'generation',
                 'title' => 'Генерация вопросов',
-                'body' => 'Сформулируй экзаменационный вопрос по фрагменту учебного материала на языке {language}. '
-                    .'Верни вопрос и 2–4 ключевых пункта ответа с цитатами из материала.',
+                'body' => 'Сформулируй ОДИН экзаменационный вопрос по фрагменту учебного материала на языке {language}. '
+                    .'Правила: ровно один вопрос и один вопросительный знак, нельзя объединять два вопроса '
+                    .'союзами «и», «а также», «или»; спрашивай только по сути материала и не упоминай '
+                    .'фрагмент, текст, документ, главу, раздел, рисунок или таблицу; если во фрагменте '
+                    .'несколько тем, выбери только первую и не упоминай остальные; верни 2–4 ключевых пункта, '
+                    .'каждый — законченное утверждение, которое прямо требуется вопросом; для каждого пункта '
+                    .'приведи дословную цитату из фрагмента; ответ — только JSON по схеме.',
             ],
             [
                 'code' => 'answer_evaluation',
@@ -203,5 +215,50 @@ class DatabaseSeeder extends Seeder
                 'is_active' => true,
             ]);
         }
+
+        $this->upgradeGenerationPrompt();
+    }
+
+    /**
+     * Обновить промпт генерации, если в базе остался старый шаблон:
+     * он просил «вопрос по фрагменту», из-за чего модель спрашивала о самом
+     * тексте. Правки администратора при этом не затрагиваются.
+     */
+    private function upgradeGenerationPrompt(): void
+    {
+        $template = PromptTemplate::where('code', 'question_generation')->first();
+
+        if ($template === null) {
+            return;
+        }
+
+        $active = $template->activeVersion();
+
+        $legacy = 'Сформулируй экзаменационный вопрос по фрагменту учебного материала на языке {language}. '
+            .'Верни вопрос и 2–4 ключевых пункта ответа с цитатами из материала.';
+
+        if ($active === null || trim((string) $active->body) !== $legacy) {
+            return;
+        }
+
+        $body = 'Сформулируй ОДИН экзаменационный вопрос по фрагменту учебного материала на языке {language}. '
+            .'Правила: ровно один вопрос и один вопросительный знак, нельзя объединять два вопроса '
+            .'союзами «и», «а также», «или»; спрашивай только по сути материала и не упоминай '
+            .'фрагмент, текст, документ, главу, раздел, рисунок или таблицу; если во фрагменте '
+            .'несколько тем, выбери только первую и не упоминай остальные; верни 2–4 ключевых пункта, '
+            .'каждый — законченное утверждение, которое прямо требуется вопросом; для каждого пункта '
+            .'приведи дословную цитату из фрагмента; ответ — только JSON по схеме.';
+
+        $nextVersion = (int) $template->versions()->max('version') + 1;
+
+        $template->versions()->update(['is_active' => false]);
+
+        PromptVersion::create([
+            'prompt_template_id' => $template->id,
+            'version' => $nextVersion,
+            'body' => $body,
+            'variables' => ['language'],
+            'is_active' => true,
+        ]);
     }
 }

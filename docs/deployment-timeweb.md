@@ -1,6 +1,7 @@
 # Развёртывание на Timeweb Cloud
 
-Инструкция для одного сервера: Nuxt + Laravel + PostgreSQL + ai-agent + Ollama + Caddy (HTTPS).
+Инструкция для одного сервера: Nuxt + Laravel + PostgreSQL + ai-agent + Caddy (HTTPS).
+ИИ работает в облаке: локальная модель и GPU не нужны.
 Всё поднимается через Docker Compose.
 
 ## 0. Что купить в Timeweb
@@ -12,14 +13,12 @@
 3. Локация — Москва или Санкт-Петербург.
 4. ОС — **Ubuntu 24.04 LTS x64**.
 5. Конфигурация:
-   - backend + frontend + PostgreSQL без Ollama: **4–8 vCPU, 8–16 ГБ RAM, 160 ГБ NVMe**;
-   - если Ollama на этом же сервере: **8 vCPU, 32 ГБ RAM, 200 ГБ NVMe**.
+   - backend + frontend + PostgreSQL + ai-agent: **4–8 vCPU, 8–16 ГБ RAM, 160 ГБ NVMe**.
 6. SSH-ключ: добавьте публичный ключ (`~/.ssh/id_ed25519.pub`) или задайте пароль.
 7. Имя сервера: `aiplat-prod`.
 8. Создайте сервер и скопируйте **публичный IP**.
 
-Для GPU-варианта берите отдельный GPU-сервер (24 ГБ VRAM) и оставьте Ollama на нём;
-на основном VPS тогда хватит 8 ГБ RAM.
+Модель работает в облаке, поэтому GPU не нужен; достаточно 8 ГБ RAM.
 
 ## 1. Домен
 
@@ -49,7 +48,7 @@ apt update && apt upgrade -y
 apt install -y ca-certificates curl git ufw
 ```
 
-Swap на 4 ГБ (особенно если 16 ГБ RAM и Ollama):
+Swap на 4 ГБ:
 
 ```bash
 fallocate -l 4G /swapfile
@@ -153,7 +152,8 @@ MAIL_PASSWORD=<пароль приложения>
 MAIL_ENCRYPTION=ssl
 MAIL_FROM_ADDRESS=<почта>
 
-OLLAMA_MODEL=qwen3.5:4b
+LLM_API_URL=https://openai.bothub.chat/v1
+LLM_MODEL=qwen3.7-plus
 ```
 
 `POSTGRES_PASSWORD` и `AI_AGENT_TOKEN` обязательны: `docker compose` не стартует
@@ -185,12 +185,8 @@ docker compose -f compose.yaml -f compose.prod.yaml ps
 docker compose -f compose.yaml -f compose.prod.yaml logs -f backend
 ```
 
-Дождитесь миграций и seed. Затем скачайте модель в Ollama:
-
-```bash
-docker compose -f compose.yaml -f compose.prod.yaml exec ollama \
-  ollama pull qwen3.5:4b
-```
+Дождитесь миграций и seed. Скачивать модель не нужно: она работает в облаке
+по ключу `LLM_API_KEY` из `.env`.
 
 Проверка приложения:
 
@@ -216,22 +212,18 @@ curl https://app.example.ru/api/health
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml logs ai-agent
 
-docker compose -f compose.yaml -f compose.prod.yaml exec ai-agent \
-  python -c "import urllib.request; print(urllib.request.urlopen('http://ollama:11434/api/tags').read().decode())"
+docker compose -f compose.yaml -f compose.prod.yaml logs ai-agent
+
+curl -s https://app.example.ru/api/health
 ```
 
-Если `/api/tags` отдаёт модель — ai-agent её видит. Если нет — проверьте имя модели
-(`OLLAMA_MODEL`) и `docker compose logs ollama`.
+Ответ `{"status":"ok"}` подтверждает, что API живо. Доступность облачной модели
+проверяется первым запросом генерации или проверки: при ошибке `ai-agent` вернёт 503
+с причиной, а backend пометит ответ как «требует проверки». Ключ и адрес провайдера —
+`LLM_API_KEY` и `LLM_API_URL`, имя модели — `LLM_MODEL`.
 
-Для GPU:
-
-1. Установите драйвер NVIDIA и NVIDIA Container Toolkit на сервер.
-2. В `compose.prod.yaml` раскомментируйте блок `deploy.resources.reservations.devices`.
-3. Перезапустите:
-
-```bash
-docker compose -f compose.yaml -f compose.prod.yaml up -d
-```
+GPU не нужен: генерация и проверка выполняются в облаке. Если модель перестала
+отвечать, проверьте лимиты и баланс у провайдера и `docker compose logs ai-agent`.
 
 ## 8. Обслуживание
 
@@ -269,5 +261,5 @@ docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 caddy
 | Ошибка БД | `POSTGRES_PASSWORD`, `docker compose logs db` |
 | Не работает вход в вебе | `SANCTUM_STATEFUL_DOMAINS` = домен без `https://`, `CORS_ALLOWED_ORIGINS` |
 | Android не подключается | APK собран с `-PAPI_BASE_URL=https://app.example.ru`, домен доступен |
-| AI отвечает 503 | `ollama list`, `ai-agent` видит `http://ollama:11434` |
+| AI отвечает 503 | `docker compose logs ai-agent`: неверный или просроченный `LLM_API_KEY`, исчерпан лимит провайдера, неизвестное имя `LLM_MODEL` |
 | Письма с кодом не приходят | SMTP-логин/пароль приложения, `MAIL_*`, папка «Спам» |

@@ -54,7 +54,9 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "ai-assessment-agent",
+        "provider": config.provider_name(),
         "model": config.MODEL,
+        "configured": config.is_configured(),
     }
 
 

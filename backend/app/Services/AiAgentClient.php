@@ -33,6 +33,8 @@ class AiAgentClient
 
     public function prepareMaterial(string $contents, string $filename): array
     {
+        $this->allowLongRun();
+
         $response = $this->authenticatedRequest()
             ->attach('material', $contents, $filename)
             ->post($this->baseUrl().'/materials/prepare')
@@ -43,6 +45,8 @@ class AiAgentClient
 
     public function generateQuestion(array $payload): array
     {
+        $this->allowLongRun();
+
         $payload = $this->withAgentOptions($payload, 'generation', 'question_generation');
 
         $response = $this->authenticatedRequest()
@@ -54,6 +58,8 @@ class AiAgentClient
 
     public function gradeAnswer(array $payload): array
     {
+        $this->allowLongRun();
+
         $points = $payload['question']['points'] ?? null;
         $promptCode = is_array($points) && $points !== []
             ? 'answer_evaluation'
@@ -97,7 +103,7 @@ class AiAgentClient
     {
         $request = Http::timeout(
             (int) config('services.ai_agent.timeout', 1800)
-        )->acceptJson();
+        )->connectTimeout(10)->acceptJson();
 
         $token = (string) config('services.ai_agent.token', '');
 
@@ -108,6 +114,17 @@ class AiAgentClient
         }
 
         return $request;
+    }
+
+    /**
+     * Облачная модель отвечает десятки секунд, а на слабом канале — минуты.
+     * Стандартный лимит PHP (30 с) обрывал бы генерацию вопросов.
+     */
+    private function allowLongRun(): void
+    {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(0);
+        }
     }
 
     private function baseUrl(): string

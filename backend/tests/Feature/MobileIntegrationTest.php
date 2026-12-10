@@ -392,10 +392,10 @@ class MobileIntegrationTest extends TestCase
         $this->actingAs($admin)
             ->patchJson('/api/mobile/ai/settings', [
                 'purpose' => 'evaluation',
-                'model_code' => 'mock-evaluator',
+                'model_code' => 'cloud-evaluator',
             ])
             ->assertOk()
-            ->assertJsonPath('data.modelCode', 'mock-evaluator');
+            ->assertJsonPath('data.modelCode', 'cloud-evaluator');
 
         $this->actingAs($admin)
             ->putJson('/api/mobile/ai/prompts/answer_evaluation', [
@@ -407,7 +407,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('data.version', 2);
 
         $this->assertSame(
-            'mock-evaluator',
+            'cloud-evaluator',
             AiModelSetting::where('purpose', 'evaluation')->where('is_active', true)->value('model_code')
         );
 
@@ -895,11 +895,11 @@ class MobileIntegrationTest extends TestCase
 
     private function seedAiModelsForTest(): void
     {
-        foreach (['ollama-generator' => 'generation', 'mock-evaluator' => 'evaluation'] as $code => $purpose) {
+        foreach (['cloud-generator' => 'generation', 'cloud-evaluator' => 'evaluation'] as $code => $purpose) {
             AiModel::create([
                 'code' => $code,
                 'provider' => 'internal',
-                'model_key' => 'mock',
+                'model_key' => 'qwen3.7-plus',
                 'display_name' => $code,
                 'capabilities' => [$purpose => true],
                 'default_parameters' => [],
@@ -909,7 +909,7 @@ class MobileIntegrationTest extends TestCase
 
         AiModelSetting::create([
             'purpose' => 'evaluation',
-            'model_code' => 'ollama-generator',
+            'model_code' => 'cloud-evaluator',
             'parameters' => [],
             'is_active' => true,
         ]);

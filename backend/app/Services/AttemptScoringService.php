@@ -57,7 +57,19 @@ class AttemptScoringService
 
         $points = $question->pointSnapshot();
 
+        /*
+         * Основная проверка — облачная модель: она оценивает каждый ключевой
+         * пункт (full/partial/none) и пишет комментарий студенту. Если ИИ
+         * недоступен, для вопросов с пунктами работает детерминированная
+         * сверка по словам, чтобы ответ не потерялся.
+         */
         if ($points !== []) {
+            $graded = $this->gradePointsWithAi($question, $answer, $points);
+
+            if ($graded !== null) {
+                return $graded;
+            }
+
             $coverage = $this->pointsCoverage($answer, $points);
             $maxScore = max(0.0, (float) $question->max_score);
 
@@ -70,6 +82,65 @@ class AttemptScoringService
         }
 
         return $this->gradeWithAi($question, $answer);
+    }
+
+    /**
+     * Проверка ответа по ключевым пунктам силами облачной модели.
+     *
+     * @param  list<array{position:int,text:string,quote:?string,weight:float}>  $points
+     */
+    private function gradePointsWithAi(
+        AttemptQuestion $question,
+        string $answer,
+        array $points
+    ): ?AttemptQuestion {
+        $maxScore = max(0.0, (float) $question->max_score);
+
+        $payloadPoints = [];
+
+        foreach (array_values($points) as $index => $point) {
+            $payloadPoints[] = [
+                'id' => $index + 1,
+                'text' => (string) $point['text'],
+                'quote' => $point['quote'] ?? '',
+            ];
+        }
+
+        try {
+            $response = $this->aiAgent->gradeAnswer([
+                'question' => [
+                    'question' => $question->text,
+                    'points' => $payloadPoints,
+                ],
+                'answer' => $answer,
+            ]);
+        } catch (Throwable) {
+            return null;
+        }
+
+        $data = $response['data'] ?? null;
+
+        if (! is_array($data) || ! is_numeric($data['score'] ?? null)) {
+            return null;
+        }
+
+        // Модель не смогла разобрать ответ — не выдумываем балл, отдаём
+        // детерминированной сверке или помечаем «на проверку».
+        if (($data['needs_review'] ?? false) === true) {
+            return null;
+        }
+
+        $fraction = max(0.0, min(1.0, (float) $data['score']));
+        $comment = trim((string) ($data['comment'] ?? ''));
+
+        $question->forceFill([
+            'score' => round($maxScore * $fraction, 2),
+            'feedback' => $comment !== ''
+                ? $comment
+                : 'Зачтено '.round($fraction * 100).'% ответа.',
+        ])->save();
+
+        return $question->refresh();
     }
 
     /**

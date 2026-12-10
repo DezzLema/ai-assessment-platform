@@ -341,10 +341,15 @@ class MobileSubjectController extends Controller
             ->firstOrFail();
 
         $validated = $request->validate([
-            'count' => ['nullable', 'integer', 'min:1', 'max:50'],
+            // Одна пачка на запрос: облачная модель отвечает десятки секунд.
+            'count' => ['nullable', 'integer', 'min:1', 'max:20'],
         ]);
 
         $count = (int) ($validated['count'] ?? 5);
+
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(0);
+        }
 
         $questions = $generator->generateAndSave($subject, $count, $request->user());
 

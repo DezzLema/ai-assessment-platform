@@ -116,13 +116,16 @@ VERB_HINT = re.compile(
 META_QUESTION = re.compile(
     r"в данной главе|в этой главе|в этом разделе|в книге|в тексте|в материале|"
     r"в примере|на рисунке|на схеме|в таблице|согласно (тексту|материалу)|"
+    r"фрагмент|отрыв|представленн|приведенн|данном материале|этом документе|"
     r"рецензент|издательств|благодар",
     re.I,
 )
 
 MULTI_PART = re.compile(
-    r"(,| и) (как|какие|какой|какова|каков|почему|в чем|в каких|чем|что|"
-    r"для чего|зачем|когда|каким)\b",
+    r"(,| и| а также| а кроме того) (как|какие|какой|какова|каков|каковы|почему|"
+    r"в чем|в каких|чем|что|для чего|зачем|когда|каким|какими|"
+    r"требования|особенности|преимущества|недостатки|цели|задачи|принципы|"
+    r"этапы|виды|примеры|отличия|функции|свойства)\b",
     re.I,
 )
 
@@ -138,11 +141,37 @@ def is_statement(text):
     return not (TOPIC_START.match(stripped) and not VERB_HINT.search(stripped))
 
 
+def _focus_window(text, limit):
+    """Смысловое окно для одного вопроса: целые предложения, не больше limit."""
+    text = text.strip()
+
+    if len(text) <= limit or limit <= 0:
+        return text
+
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    window = ""
+
+    for sentence in sentences:
+        candidate = (window + " " + sentence).strip()
+
+        if window and len(candidate) > limit:
+            break
+
+        window = candidate
+
+    return window or text[:limit]
+
+
 def generate_question(chunk, existing=(), model=None, prompt=None):
+    # Облачная модель надёжнее задаёт один вопрос по одному абзацу, поэтому
+    # длинный фрагмент сужаем до смыслового окна (цитаты проверяем по всему
+    # фрагменту, чтобы не отбрасывать корректные формулировки).
+    source = _focus_window(chunk, config.CHARS_PER_QUESTION)
+
     for _ in range(config.MAX_ATTEMPTS):
         try:
             raw = chat(
-                generation_messages(chunk, existing, prompt),
+                generation_messages(source, existing, prompt),
                 QUESTION_SCHEMA,
                 config.GENERATION,
                 model,
@@ -176,6 +205,7 @@ def generate_question(chunk, existing=(), model=None, prompt=None):
             or META_QUESTION.search(question_text)
             or len(question_text) > MAX_QUESTION_CHARS
             or MULTI_PART.search(question_text)
+            or question_text.count("?") != 1
         ):
             continue
 

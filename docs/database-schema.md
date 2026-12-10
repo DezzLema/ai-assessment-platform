@@ -550,8 +550,8 @@ AI: ai_models, ai_model_settings, prompt_templates, prompt_versions, ai_runs
 | Поле | Тип | Null | По умолчанию | Правило |
 |---|---|---|---|---|
 | `id` | uuid | нет | — | PK |
-| `code` | string(100) | нет | — | `UNIQUE`, например `ollama_qwen35` |
-| `provider` | string(50) | нет | — | `ollama`, `openai`, `anthropic` |
+| `code` | string(100) | нет | — | `UNIQUE`, например `cloud_qwen37` |
+| `provider` | string(50) | нет | — | `openai`-совместимый шлюз (например `openai.bothub.chat`) |
 | `model_key` | string(150) | нет | — | Имя модели у провайдера |
 | `display_name` | string(150) | нет | — | |
 | `capabilities` | json | нет | `{}` | Например `{"generation": true, "evaluation": true}` |
@@ -972,7 +972,7 @@ AI: ai_models, ai_model_settings, prompt_templates, prompt_versions, ai_runs
 2. `grade_scales` + `grade_scale_items` — шкала ВТ (2–5) или РИТГ (A–D).
 3. Первый `users` с `role = 'admin'`, `is_protected = true`, `email_verified_at = now()`.
 4. `legal_documents` — политика конфиденциальности, пользовательское соглашение, согласие на обработку ПДн.
-5. `ai_models` — реальные модели (Ollama/OpenAI/Anthropic) и, при необходимости, mock для dev.
+5. `ai_models` — облачные модели (OpenAI-совместимый API); mock-модели из сида удалены.
 6. `ai_model_settings` — выбранная модель для generation/evaluation.
 7. `prompt_templates` + `prompt_versions` — генерация вопросов, оценка по пунктам, свободная оценка.
 8. `app_settings` — бренд, подписи ролей, шкала по умолчанию, retention.
