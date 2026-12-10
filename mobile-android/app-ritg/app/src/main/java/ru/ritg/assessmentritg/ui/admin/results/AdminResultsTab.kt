@@ -36,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +52,7 @@ import ru.ritg.assessmentritg.data.model.Grade
 import ru.ritg.assessmentritg.data.model.Grading
 import ru.ritg.assessmentritg.ui.components.BrandCard
 import ru.ritg.assessmentritg.ui.components.BrandSectionEyebrow
+import ru.ritg.assessmentritg.ui.components.OnResume
 import ru.ritg.assessmentritg.ui.components.StatusPill
 import ru.ritg.assessmentritg.ui.theme.gradeColor
 import ru.ritg.assessmentritg.ui.theme.onPanelColor
@@ -65,9 +65,8 @@ import ru.ritg.assessmentritg.utils.pluralRu
 fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
 
-    LaunchedEffect(Unit) {
-        viewModel.load()
-    }
+    // Результаты попыток могли пополниться с других клиентов — обновляем на каждом resume.
+    OnResume { viewModel.load() }
 
     Column(
         modifier = Modifier

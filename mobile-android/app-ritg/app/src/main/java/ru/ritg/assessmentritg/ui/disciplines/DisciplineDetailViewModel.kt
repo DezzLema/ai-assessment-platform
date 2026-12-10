@@ -14,6 +14,7 @@ import ru.ritg.assessmentritg.data.local.MaterialEntity
 import ru.ritg.assessmentritg.data.local.SessionManager
 import ru.ritg.assessmentritg.data.local.SubjectDao
 import ru.ritg.assessmentritg.data.local.SubjectEntity
+import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import javax.inject.Inject
 
 sealed interface DisciplineDetailUiState {
@@ -40,7 +41,8 @@ class DisciplineDetailViewModel @Inject constructor(
     private val subjectDao: SubjectDao,
     private val attemptDao: AttemptDao,
     private val materialDao: MaterialDao,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<DisciplineDetailUiState>(DisciplineDetailUiState.Loading)
@@ -49,32 +51,40 @@ class DisciplineDetailViewModel @Inject constructor(
     fun load(disciplineId: String) {
         viewModelScope.launch {
             _state.value = DisciplineDetailUiState.Loading
-            try {
-                val id = disciplineId.toIntOrNull()
-                val subject = id?.let { subjectDao.getSubjectById(it) }
-                if (subject == null) {
-                    _state.value = DisciplineDetailUiState.Error("Аттестация не найдена")
-                    return@launch
-                }
 
-                val availableQuestions = subjectDao.getQuestionsCount(subject.id)
-                val materials = materialDao.getForSubject(subject.id)
-                val userId = sessionManager.userId.first()
-                val bestScore = if (userId > 0) {
-                    attemptDao.getBestScore(userId, subject.id)
-                } else {
-                    null
-                }
+            // Локальный кэш — сразу, затем серверное обновление (сроки/вопросы из веба).
+            emit(disciplineId)
+            mobileSync.refresh()
+            emit(disciplineId)
+        }
+    }
 
-                _state.value = DisciplineDetailUiState.Success(
-                    subject = subject,
-                    availableQuestions = availableQuestions,
-                    bestScore = bestScore,
-                    materials = materials
-                )
-            } catch (e: Exception) {
-                _state.value = DisciplineDetailUiState.Error(e.message ?: "Ошибка загрузки")
+    private suspend fun emit(disciplineId: String) {
+        try {
+            val id = disciplineId.toIntOrNull()
+            val subject = id?.let { subjectDao.getSubjectById(it) }
+            if (subject == null) {
+                _state.value = DisciplineDetailUiState.Error("Аттестация не найдена")
+                return
             }
+
+            val availableQuestions = subjectDao.getQuestionsCount(subject.id)
+            val materials = materialDao.getForSubject(subject.id)
+            val userId = sessionManager.userId.first()
+            val bestScore = if (userId > 0) {
+                attemptDao.getBestScore(userId, subject.id)
+            } else {
+                null
+            }
+
+            _state.value = DisciplineDetailUiState.Success(
+                subject = subject,
+                availableQuestions = availableQuestions,
+                bestScore = bestScore,
+                materials = materials
+            )
+        } catch (e: Exception) {
+            _state.value = DisciplineDetailUiState.Error(e.message ?: "Ошибка загрузки")
         }
     }
 }

@@ -13,6 +13,16 @@ interface DialogLogDao {
     @Query("SELECT * FROM dialog_logs ORDER BY timestamp DESC")
     fun getAllLogs(): Flow<List<DialogLog>>
 
+    /**
+     * Реплики диалога, относящиеся к конкретной попытке: логи пишутся с моментом старта
+     * аттестации, поэтому окно «не раньше [since]» отделяет одну попытку от другой.
+     */
+    @Query(
+        "SELECT * FROM dialog_logs WHERE userId = :userId AND disciplineId = :disciplineId " +
+            "AND timestamp >= :since ORDER BY timestamp ASC, id ASC"
+    )
+    suspend fun getForAttempt(userId: Int, disciplineId: String, since: Long): List<DialogLog>
+
     @Query("DELETE FROM dialog_logs")
     suspend fun clearAllLogs()
 }

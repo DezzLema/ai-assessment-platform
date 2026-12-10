@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -40,6 +39,7 @@ import ru.ritg.assessmentritg.ui.components.BrandOutlinedButton
 import ru.ritg.assessmentritg.ui.components.BrandPrimaryButton
 import ru.ritg.assessmentritg.ui.components.BrandSectionEyebrow
 import ru.ritg.assessmentritg.ui.components.MetricTile
+import ru.ritg.assessmentritg.ui.components.OnResume
 import ru.ritg.assessmentritg.ui.components.StatusPill
 import ru.ritg.assessmentritg.utils.initialsOf
 import ru.ritg.assessmentritg.utils.roleLabel
@@ -51,9 +51,8 @@ fun ProfileScreen(
 ) {
     val state by viewModel.state.collectAsState()
 
-    LaunchedEffect(Unit) {
-        viewModel.loadProfile()
-    }
+    // Профиль мог быть изменён в веб-админке — обновляем при каждом возврате в приложение.
+    OnResume { viewModel.loadProfile() }
 
     Column(
         modifier = Modifier

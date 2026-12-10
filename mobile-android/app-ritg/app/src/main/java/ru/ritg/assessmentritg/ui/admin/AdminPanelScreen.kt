@@ -68,6 +68,7 @@ import ru.ritg.assessmentritg.ui.components.BrandCard
 import ru.ritg.assessmentritg.ui.components.BrandFieldLabel
 import ru.ritg.assessmentritg.ui.components.BrandPrimaryButton
 import ru.ritg.assessmentritg.ui.components.BrandSectionEyebrow
+import ru.ritg.assessmentritg.ui.components.OnResume
 import ru.ritg.assessmentritg.ui.components.Overline
 import ru.ritg.assessmentritg.ui.components.SectionHeader
 import ru.ritg.assessmentritg.ui.components.StatusPill
@@ -87,8 +88,10 @@ fun AdminPanelScreen(
 
     val users by viewModel.users.collectAsState()
     val subjects by viewModel.subjects.collectAsState()
+    val operationError by viewModel.operationError.collectAsState()
 
-    LaunchedEffect(Unit) {
+    // Первый показ и каждый возврат в приложение — свежие данные с сервера.
+    OnResume {
         viewModel.loadUsers()
         viewModel.loadSubjects()
     }
@@ -136,12 +139,43 @@ fun AdminPanelScreen(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            // Сервер отклонил изменение (или недоступен) — локальные данные не менялись.
+            operationError?.let { message ->
+                ServerErrorBanner(message = message, onDismiss = viewModel::dismissError)
+            }
+
             when (selectedTab) {
                 0 -> UsersTab(users, viewModel)
                 1 -> SubjectsTab(subjects, viewModel)
                 2 -> QuestionsTab(subjects, viewModel)
                 3 -> AdminResultsTab()
                 4 -> AiSettingsTab()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerErrorBanner(message: String, onDismiss: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onDismiss) {
+                Text("OK", color = MaterialTheme.colorScheme.onErrorContainer)
             }
         }
     }
@@ -223,6 +257,7 @@ private fun AddPillButton(
 @Composable
 fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
     var showAddForm by remember { mutableStateOf(false) }
+    val directionTitles by viewModel.directionTitles.collectAsState()
 
     LazyColumn(
         modifier = Modifier
@@ -249,10 +284,14 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
 
         if (showAddForm) {
             item {
-                AddUserForm(onAdd = { name, email, pass, role, direction ->
-                    viewModel.addUser(name, email, pass, role, direction)
-                    showAddForm = false
-                })
+                AddUserForm(
+                    // Названия направлений приходят с сервера; локальный список — офлайн-фолбэк.
+                    directionOptions = directionTitles.ifEmpty { Directions.list },
+                    onAdd = { name, email, pass, role, direction ->
+                        viewModel.addUser(name, email, pass, role, direction)
+                        showAddForm = false
+                    }
+                )
             }
         }
 
@@ -299,12 +338,17 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
+fun AddUserForm(
+    onAdd: (String, String, String, String, String) -> Unit,
+    directionOptions: List<String> = Directions.list
+) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("STUDENT") }
-    var direction by remember { mutableStateOf(Directions.default) }
+    var direction by remember {
+        mutableStateOf(directionOptions.firstOrNull() ?: Directions.default)
+    }
     var directionExpanded by remember { mutableStateOf(false) }
 
     BrandCard {
@@ -371,7 +415,7 @@ fun AddUserForm(onAdd: (String, String, String, String, String) -> Unit) {
                 expanded = directionExpanded,
                 onDismissRequest = { directionExpanded = false }
             ) {
-                Directions.list.forEach { item ->
+                directionOptions.forEach { item ->
                     DropdownMenuItem(
                         text = { Text(item) },
                         onClick = {

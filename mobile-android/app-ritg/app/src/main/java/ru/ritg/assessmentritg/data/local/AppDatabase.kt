@@ -10,9 +10,10 @@ import androidx.room.RoomDatabase
         SubjectEntity::class,
         QuestionEntity::class,
         AttemptEntity::class,
-        MaterialEntity::class
+        MaterialEntity::class,
+        DirectionEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -21,4 +22,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun subjectDao(): SubjectDao
     abstract fun attemptDao(): AttemptDao
     abstract fun materialDao(): MaterialDao
+    abstract fun directionDao(): DirectionDao
 }

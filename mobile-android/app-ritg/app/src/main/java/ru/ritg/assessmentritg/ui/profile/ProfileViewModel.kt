@@ -13,6 +13,7 @@ import ru.ritg.assessmentritg.data.local.SessionManager
 import ru.ritg.assessmentritg.data.local.UserDao
 import ru.ritg.assessmentritg.data.local.UserEntity
 import ru.ritg.assessmentritg.data.model.Grading
+import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -32,7 +33,8 @@ sealed interface ProfileUiState {
 class ProfileViewModel @Inject constructor(
     private val userDao: UserDao,
     private val attemptDao: AttemptDao,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<ProfileUiState>(ProfileUiState.Loading)
@@ -41,24 +43,46 @@ class ProfileViewModel @Inject constructor(
     fun loadProfile() {
         viewModelScope.launch {
             _state.value = ProfileUiState.Loading
-            try {
-                val user = resolveCurrentUser()
-                if (user == null) {
-                    _state.value = ProfileUiState.Error(
-                        "Не удалось загрузить профиль. Войдите в аккаунт заново."
-                    )
-                    return@launch
-                }
 
-                val stats = ProfileStats(
-                    attempts = attemptDao.getAttemptsCount(user.id),
-                    passedDisciplines = attemptDao.getPassedDisciplinesCount(user.id, Grading.PASS_SCORE),
-                    averageScore = attemptDao.getAverageScore(user.id)?.roundToInt()
+            // 1. Кэш: профиль показывается сразу.
+            if (emitProfile(initial = true)) return@launch
+
+            // 2. Сервер: ФИО/направление могли изменить в веб-админке.
+            mobileSync.refresh()
+            emitProfile(initial = false)
+        }
+    }
+
+    /**
+     * Публикует состояние из Room. Возвращает true, если профиль не найден
+     * (дальше нет смысла идти на сервер).
+     */
+    private suspend fun emitProfile(initial: Boolean): Boolean {
+        return try {
+            val user = resolveCurrentUser()
+            if (user == null) {
+                _state.value = ProfileUiState.Error(
+                    "Не удалось загрузить профиль. Войдите в аккаунт заново."
                 )
-                _state.value = ProfileUiState.Success(user, stats)
-            } catch (e: Exception) {
+                return true
+            }
+
+            val stats = ProfileStats(
+                attempts = attemptDao.getAttemptsCount(user.id),
+                passedDisciplines = attemptDao.getPassedDisciplinesCount(
+                    user.id,
+                    Grading.PASS_SCORE
+                ),
+                averageScore = attemptDao.getAverageScore(user.id)?.roundToInt()
+            )
+
+            _state.value = ProfileUiState.Success(user, stats)
+            false
+        } catch (e: Exception) {
+            if (initial) {
                 _state.value = ProfileUiState.Error(e.message ?: "Ошибка загрузки профиля")
             }
+            true
         }
     }
 

@@ -6,6 +6,23 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+/**
+ * Адрес API не зашит в исходники: на сборке его можно переопределить
+ * через -PAPI_BASE_URL=... или переменную окружения API_BASE_URL.
+ * Для эмулятора по умолчанию используется 10.0.2.2 (хост-машина разработчика).
+ */
+val configuredApiBaseUrl: String? = (project.findProperty("API_BASE_URL") as String?)
+    ?: System.getenv("API_BASE_URL")
+
+/** Для эмулятора: 10.0.2.2 — это хост-машина разработчика. */
+val debugApiBaseUrl: String = configuredApiBaseUrl ?: "http://10.0.2.2:8000"
+
+/**
+ * В релизе HTTP запрещён требованиями Google Play/RuStore.
+ * Адрес обязан быть передан через -PAPI_BASE_URL=https://...
+ */
+val releaseApiBaseUrl: String = configuredApiBaseUrl ?: "https://api.example.invalid"
+
 android {
     namespace = "ru.ritg.assessmentritg"
     compileSdk {
@@ -20,10 +37,13 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "API_BASE_URL", "\"$debugApiBaseUrl\"")
     }
 
     buildTypes {
         release {
+            buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -42,6 +62,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -55,6 +76,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

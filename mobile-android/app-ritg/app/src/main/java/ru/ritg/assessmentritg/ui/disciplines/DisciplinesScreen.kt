@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -39,6 +38,7 @@ import ru.ritg.assessmentritg.data.model.Grading
 import ru.ritg.assessmentritg.ui.components.BrandCard
 import ru.ritg.assessmentritg.ui.components.BrandHeaderBanner
 import ru.ritg.assessmentritg.ui.components.BrandSectionEyebrow
+import ru.ritg.assessmentritg.ui.components.OnResume
 import ru.ritg.assessmentritg.ui.components.StatusPill
 import ru.ritg.assessmentritg.ui.components.TagBadge
 import ru.ritg.assessmentritg.ui.theme.gradeColor
@@ -54,9 +54,8 @@ fun DisciplinesScreen(
 ) {
     val disciplinesState by viewModel.disciplinesState.collectAsState()
 
-    LaunchedEffect(Unit) {
-        viewModel.loadDisciplines()
-    }
+    // Первый показ и каждый возврат в приложение: кэш + свежие данные с сервера.
+    OnResume { viewModel.loadDisciplines() }
 
     Column(
         modifier = Modifier
@@ -71,7 +70,7 @@ fun DisciplinesScreen(
         )
 
         when (val state = disciplinesState) {
-            is UiState.Loading -> {
+            is UiState.Idle, is UiState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }

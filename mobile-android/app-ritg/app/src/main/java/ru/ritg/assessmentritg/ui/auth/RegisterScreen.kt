@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,14 +51,25 @@ import ru.ritg.assessmentritg.ui.components.brandFieldColors
 fun RegisterScreen(
     onNavigateToLogin: () -> Unit,
     onRegisterClick: (String, String, String, String) -> Unit,
-    errorMessage: String? = null
+    onVerifyCode: (String) -> Unit,
+    onCancelCode: () -> Unit,
+    codeRequested: Boolean = false,
+    debugCode: String? = null,
+    errorMessage: String? = null,
+    directionOptions: List<String> = Directions.list
 ) {
+    // Названия направлений приходят с сервера; пока кэш пуст — локальный список.
+    val options = if (directionOptions.isEmpty()) Directions.list else directionOptions
+
     var fullName by remember { mutableStateOf("") }
-    var direction by remember { mutableStateOf(Directions.default) }
+    var direction by remember {
+        mutableStateOf(options.firstOrNull() ?: Directions.default)
+    }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var directionExpanded by remember { mutableStateOf(false) }
+    var verificationCode by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -117,7 +129,7 @@ fun RegisterScreen(
                 expanded = directionExpanded,
                 onDismissRequest = { directionExpanded = false }
             ) {
-                Directions.list.forEach { item ->
+                options.forEach { item ->
                     DropdownMenuItem(
                         text = { Text(item) },
                         onClick = {
@@ -149,8 +161,8 @@ fun RegisterScreen(
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
-            placeholder = { Text("Не короче 4 символов") },
-            supportingText = { Text("Пароль используется на служебных устройствах") },
+            placeholder = { Text("Не короче 8 символов") },
+            supportingText = { Text("Пароль общий с веб-версией портала") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
@@ -212,10 +224,57 @@ fun RegisterScreen(
 
         Spacer(Modifier.height(24.dp))
 
-        BrandPrimaryButton(
-            text = "Зарегистрироваться",
-            onClick = { onRegisterClick(fullName, direction, email, password) }
-        )
+        if (codeRequested) {
+            // Шаг 2: аккаунт создаёт сервер после подтверждения почты —
+            // тот же аккаунт, что и в веб-версии.
+            BrandFieldLabel("Код подтверждения")
+            OutlinedTextField(
+                value = verificationCode,
+                onValueChange = { value ->
+                    verificationCode = value.filter { it.isDigit() }.take(6)
+                },
+                placeholder = { Text("6 цифр из письма") },
+                supportingText = {
+                    Text(
+                        debugCode?.let { "Код для локальной разработки: $it" }
+                            ?: "Код отправлен на указанную почту"
+                    )
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = brandFieldColors(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            BrandPrimaryButton(
+                text = "Подтвердить регистрацию",
+                onClick = { onVerifyCode(verificationCode) }
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            TextButton(
+                onClick = {
+                    verificationCode = ""
+                    onCancelCode()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Изменить данные",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        } else {
+            BrandPrimaryButton(
+                text = "Зарегистрироваться",
+                onClick = { onRegisterClick(fullName, direction, email, password) }
+            )
+        }
 
         Spacer(Modifier.height(16.dp))
     }

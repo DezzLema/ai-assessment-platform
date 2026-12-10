@@ -4,6 +4,10 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+/**
+ * Материал аттестации. Файл лежит в приватном хранилище приложения,
+ * [externalId] — UUID материала на сервере (после успешной загрузки).
+ */
 @Entity(
     tableName = "materials",
     indices = [Index(value = ["subjectId"])]
@@ -15,5 +19,6 @@ data class MaterialEntity(
     val mimeType: String,
     val sizeBytes: Long,
     val storedFileName: String,
-    val addedAt: Long = System.currentTimeMillis()
+    val addedAt: Long = System.currentTimeMillis(),
+    val externalId: String = ""
 )

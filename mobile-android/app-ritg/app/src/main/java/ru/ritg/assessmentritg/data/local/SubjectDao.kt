@@ -20,6 +20,10 @@ interface SubjectDao {
     @Query("SELECT * FROM subjects WHERE id = :id LIMIT 1")
     suspend fun getSubjectById(id: Int): SubjectEntity?
 
+    /** Поиск аттестации по UUID сервера. */
+    @Query("SELECT * FROM subjects WHERE externalId = :externalId AND externalId != '' LIMIT 1")
+    suspend fun getSubjectByExternalId(externalId: String): SubjectEntity?
+
     @Update
     suspend fun updateSubject(subject: SubjectEntity)
 
@@ -27,13 +31,23 @@ interface SubjectDao {
     suspend fun deleteSubjectById(id: Int)
 
     @Insert
-    suspend fun insertQuestion(question: QuestionEntity)
+    suspend fun insertQuestion(question: QuestionEntity): Long
 
     @Update
     suspend fun updateQuestion(question: QuestionEntity)
 
     @Query("SELECT * FROM questions WHERE subjectId = :subjectId")
     suspend fun getQuestionsForSubject(subjectId: Int): List<QuestionEntity>
+
+    @Query("SELECT * FROM questions WHERE id = :id LIMIT 1")
+    suspend fun getQuestionById(id: Int): QuestionEntity?
+
+    /** Поиск вопроса по UUID сервера внутри аттестации. */
+    @Query(
+        "SELECT * FROM questions WHERE subjectId = :subjectId " +
+            "AND externalId = :externalId AND externalId != '' LIMIT 1"
+    )
+    suspend fun getQuestionByExternalId(subjectId: Int, externalId: String): QuestionEntity?
 
     @Query("SELECT COUNT(*) FROM questions WHERE subjectId = :subjectId")
     suspend fun getQuestionsCount(subjectId: Int): Int

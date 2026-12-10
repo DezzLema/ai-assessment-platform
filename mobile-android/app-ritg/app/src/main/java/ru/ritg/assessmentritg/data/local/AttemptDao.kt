@@ -9,8 +9,28 @@ interface AttemptDao {
     @Insert
     suspend fun insertAttempt(attempt: AttemptEntity): Long
 
+    @Query("SELECT * FROM attempts WHERE id = :id LIMIT 1")
+    suspend fun attemptById(id: Long): AttemptEntity?
+
+    /** Поиск попытки по UUID сервера (идемпотентность повторной отправки). */
+    @Query("SELECT * FROM attempts WHERE externalId = :externalId AND externalId != '' LIMIT 1")
+    suspend fun attemptByExternalId(externalId: String): AttemptEntity?
+
+    /** Попытки, которые ещё не подтверждены сервером. */
+    @Query("SELECT * FROM attempts WHERE syncedAt IS NULL ORDER BY finishedAt ASC")
+    suspend fun pendingSyncAttempts(): List<AttemptEntity>
+
+    @Query("UPDATE attempts SET syncedAt = :syncedAt WHERE id = :id")
+    suspend fun markSynced(id: Long, syncedAt: Long)
+
+    @Query("UPDATE attempts SET externalId = :externalId WHERE id = :id")
+    suspend fun setExternalId(id: Long, externalId: String)
+
     @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId")
     suspend fun getAttemptsCount(userId: Int): Int
+
+    @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId AND disciplineId = :disciplineId")
+    suspend fun getAttemptsCountForSubject(userId: Int, disciplineId: Int): Int
 
     @Query("SELECT COUNT(DISTINCT disciplineId) FROM attempts WHERE userId = :userId AND score >= :passScore")
     suspend fun getPassedDisciplinesCount(userId: Int, passScore: Int): Int

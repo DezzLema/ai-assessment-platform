@@ -22,7 +22,10 @@ import ru.ritg.assessmentritg.data.local.SubjectDao
 import ru.ritg.assessmentritg.data.model.ExamState
 import ru.ritg.assessmentritg.data.model.Question
 import ru.ritg.assessmentritg.data.model.QuestionResult
+import ru.ritg.assessmentritg.data.repository.AttemptQuestionSnapshot
 import ru.ritg.assessmentritg.data.repository.EvaluationResult
+import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
+import ru.ritg.assessmentritg.data.repository.RemoteResult
 import javax.inject.Inject
 
 @HiltViewModel
@@ -32,7 +35,8 @@ class ExamViewModel @Inject constructor(
     private val attemptDao: AttemptDao,
     private val sessionManager: SessionManager,
     private val aiSettingsRepository: AiSettingsRepository,
-    private val aiModelRegistry: AiModelRegistry
+    private val aiModelRegistry: AiModelRegistry,
+    private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ExamState())
@@ -52,9 +56,15 @@ class ExamViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val subjectId = disciplineId.toIntOrNull() ?: 0
-                val subject = subjectDao.getSubjectById(subjectId)
+                var dbQuestions = subjectDao.getQuestionsForSubject(subjectId)
 
-                val dbQuestions = subjectDao.getQuestionsForSubject(subjectId)
+                // Свежие вопросы с сервера (например, добавленные в веб-админке).
+                if (dbQuestions.isEmpty()) {
+                    mobileSync.refresh()
+                    dbQuestions = subjectDao.getQuestionsForSubject(subjectId)
+                }
+
+                val subject = subjectDao.getSubjectById(subjectId)
 
                 val allQuestions = dbQuestions.map {
                     Question(id = it.id.toString(), text = it.text, maxScore = it.maxScore)
@@ -195,15 +205,30 @@ class ExamViewModel @Inject constructor(
                 val earnedScore = results.sumOf { it.score }.coerceIn(0, maxScore)
                 val score = (earnedScore * 100) / maxScore
 
-                attemptDao.insertAttempt(
+                // Попытка сначала сохраняется локально, затем уходит на сервер: результат
+                // виден даже без сети, а refresh() досылает попытку при следующем запуске.
+                val attemptId = mobileSync.saveAttempt(
                     AttemptEntity(
                         userId = userId,
                         disciplineId = currentDisciplineId.toIntOrNull() ?: 0,
                         score = score,
                         questionsTotal = snapshot.questions.size,
                         questionsAnswered = answers.values.count { it.isNotBlank() },
-                        startedAt = examStartedAt
-                    )
+                        startedAt = examStartedAt,
+                        finishedAt = System.currentTimeMillis()
+                    ),
+                    snapshot.questions.map { question ->
+                        val answer = answers[question.id]?.trim().orEmpty()
+                        val result = results.firstOrNull { it.questionId == question.id }
+                        AttemptQuestionSnapshot(
+                            questionId = question.id.toIntOrNull() ?: 0,
+                            text = question.text,
+                            maxScore = question.maxScore,
+                            answer = answer,
+                            score = result?.score ?: 0,
+                            feedback = result?.feedback.orEmpty()
+                        )
+                    }
                 )
 
                 _state.update {
@@ -213,6 +238,12 @@ class ExamViewModel @Inject constructor(
                         score = score,
                         results = results
                     )
+                }
+
+                // Отправка в фоне: при отмене (уход с экрана) попытка останется
+                // несинхронизированной и уйдёт при следующем refresh().
+                if (attemptId is RemoteResult.Success) {
+                    viewModelScope.launch { mobileSync.uploadAttempt(attemptId.value) }
                 }
             } catch (e: Exception) {
 

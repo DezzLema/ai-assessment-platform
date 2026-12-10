@@ -13,9 +13,12 @@ import ru.ritg.assessmentritg.data.ai.AiModelInfo
 import ru.ritg.assessmentritg.data.ai.AiModelRegistry
 import ru.ritg.assessmentritg.data.ai.AiSettingsRepository
 import ru.ritg.assessmentritg.data.local.*
+import ru.ritg.assessmentritg.data.remote.MobileApi
+import ru.ritg.assessmentritg.data.remote.MobileApiFactory
+import ru.ritg.assessmentritg.data.remote.TokenStore
+import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import ru.ritg.assessmentritg.data.repository.MockAiEvaluator
 import ru.ritg.assessmentritg.data.repository.MockQuestionGenerator
-import ru.ritg.assessmentritg.data.repository.MockRepository
 import javax.inject.Singleton
 
 @Module
@@ -61,9 +64,33 @@ object AppModule {
         }
     }
 
-    @Provides
-    @Singleton
-    fun provideMockRepository(): MockRepository = MockRepository()
+    /**
+     * v7 → v8: аддитивная миграция под синхронизацию с Laravel-бэкендом.
+     *
+     * Добавляются только новые колонки/таблица — существующие данные пользователя
+     * (учётки, аттестации, вопросы, попытки, материалы, журнал диалога) сохраняются.
+     * `externalId` — UUID сервера, локальные целочисленные ключи остаются как были.
+     */
+    private val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `users` ADD COLUMN `externalId` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `subjects` ADD COLUMN `externalId` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `questions` ADD COLUMN `externalId` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `attempts` ADD COLUMN `externalId` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `materials` ADD COLUMN `externalId` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `attempts` ADD COLUMN `syncedAt` INTEGER")
+            db.execSQL("ALTER TABLE `attempts` ADD COLUMN `resultJson` TEXT NOT NULL DEFAULT ''")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `directions` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`externalId` TEXT NOT NULL, " +
+                    "`code` TEXT NOT NULL, " +
+                    "`title` TEXT NOT NULL, " +
+                    "`sortOrder` INTEGER NOT NULL, " +
+                    "`isActive` INTEGER NOT NULL)"
+            )
+        }
+    }
 
     @Provides
     @Singleton
@@ -71,6 +98,9 @@ object AppModule {
         val questionGenerator = MockQuestionGenerator()
         val answerEvaluator = MockAiEvaluator()
 
+        // TODO(ai): после переноса настроек ИИ на сервер здесь должны появиться серверные
+        // модели; сейчас генерация/проверка работают на локальных заглушках, а настройки
+        // ИИ из веб-админки в app-ritg не приезжают.
         return AiModelRegistry(
             generationModels = listOf(
                 AiModelInfo(
@@ -110,8 +140,8 @@ object AppModule {
             AppDatabase::class.java,
             "assessment_database"
         )
-            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
-            .fallbackToDestructiveMigration(dropAllTables = true)
+            // Только аддитивные миграции: данные пользователя не стираются.
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
             .build()
     }
 
@@ -135,4 +165,44 @@ object AppModule {
     fun provideAttemptDao(db: AppDatabase): AttemptDao = db.attemptDao()
     @Provides
     fun provideMaterialDao(db: AppDatabase): MaterialDao = db.materialDao()
+    @Provides
+    fun provideDirectionDao(db: AppDatabase): DirectionDao = db.directionDao()
+
+    // --- Сеть ---
+
+    @Provides
+    @Singleton
+    fun provideTokenStore(@ApplicationContext context: Context): TokenStore =
+        TokenStore(context)
+
+    @Provides
+    @Singleton
+    fun provideMobileApi(tokenStore: TokenStore): MobileApi =
+        MobileApiFactory(tokenStore).create()
+
+    @Provides
+    @Singleton
+    fun provideMobileSyncRepository(
+        mobileApi: MobileApi,
+        tokenStore: TokenStore,
+        sessionManager: SessionManager,
+        userDao: UserDao,
+        directionDao: DirectionDao,
+        subjectDao: SubjectDao,
+        attemptDao: AttemptDao,
+        materialDao: MaterialDao,
+        dialogLogDao: DialogLogDao,
+        materialStorage: MaterialStorage
+    ): MobileSyncRepository = MobileSyncRepository(
+        api = mobileApi,
+        tokenStore = tokenStore,
+        sessionManager = sessionManager,
+        userDao = userDao,
+        directionDao = directionDao,
+        subjectDao = subjectDao,
+        attemptDao = attemptDao,
+        materialDao = materialDao,
+        dialogLogDao = dialogLogDao,
+        materialStorage = materialStorage
+    )
 }

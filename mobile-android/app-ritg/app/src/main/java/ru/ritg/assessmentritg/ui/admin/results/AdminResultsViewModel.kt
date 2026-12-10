@@ -12,6 +12,7 @@ import ru.ritg.assessmentritg.data.local.AttemptDao
 import ru.ritg.assessmentritg.data.local.AttemptResult
 import ru.ritg.assessmentritg.data.local.SubjectDao
 import ru.ritg.assessmentritg.data.local.SubjectEntity
+import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import javax.inject.Inject
 
 data class AdminResultsState(
@@ -42,37 +43,52 @@ data class AdminResultsState(
 @HiltViewModel
 class AdminResultsViewModel @Inject constructor(
     private val attemptDao: AttemptDao,
-    private val subjectDao: SubjectDao
+    private val subjectDao: SubjectDao,
+    private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AdminResultsState())
     val state: StateFlow<AdminResultsState> = _state.asStateFlow()
 
+    /**
+     * Кнопка «Обновить» в панели результатов: сначала показываем кэш, затем досылаем
+     * неподтверждённые попытки и обновляем серверные данные, после чего перечитываем Room.
+     */
     fun load() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
-            try {
-                val attempts = attemptDao.getAttemptResults()
-                val subjects = subjectDao.getAllSubjects()
-                val directions = attempts
-                    .map { it.userDirection?.takeIf { direction -> direction.isNotBlank() } }
-                    .map { it ?: ResultsAggregator.UNKNOWN_DIRECTION }
-                    .distinct()
-                    .sorted()
+            emitState()
 
-                _state.update {
-                    it.copy(
-                        isLoading = false,
-                        error = null,
-                        attempts = attempts,
-                        subjects = subjects,
-                        directions = directions
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(isLoading = false, error = e.message ?: "Ошибка загрузки результатов")
-                }
+            mobileSync.refresh()
+            emitState()
+        }
+    }
+
+    private suspend fun emitState() {
+        try {
+            val attempts = attemptDao.getAttemptResults()
+            val subjects = subjectDao.getAllSubjects()
+            val directions = attempts
+                .map { it.userDirection?.takeIf { direction -> direction.isNotBlank() } }
+                .map { it ?: ResultsAggregator.UNKNOWN_DIRECTION }
+                .distinct()
+                .sorted()
+
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    error = null,
+                    attempts = attempts,
+                    subjects = subjects,
+                    directions = directions
+                )
+            }
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    error = e.message ?: "Ошибка загрузки результатов"
+                )
             }
         }
     }
