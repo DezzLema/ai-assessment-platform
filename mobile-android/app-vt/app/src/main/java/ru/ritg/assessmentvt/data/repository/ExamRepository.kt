@@ -547,11 +547,20 @@ class ExamRepository(
             )
         )
 
-        // Результат уходит в веб-админку; при отсутствии сети останется
-        // syncedAt = null и будет дослан при следующем запуске.
-        mobileSync?.uploadAttempt(attemptId)
+        // Результат уходит в веб-админку; при отсутствии сети попытка останется
+        // syncedAt = null и будет дослана при следующем запуске.
+        // Баллы авторитетны только после ответа сервера: он пересчитывает снимок
+        // ответов сам (docs/exam-flow.md §5.2). Пока ответа нет — «ожидает проверки».
+        val upload = mobileSync?.uploadAttempt(attemptId)
+        val finalAttempt = if (upload is RemoteResult.Success) {
+            attemptDao.attemptById(attemptId) ?: finished
+        } else {
+            val flagged = finished.copy(needsReview = true, updatedAt = nowMillis())
+            attemptDao.updateAttempt(flagged)
+            flagged
+        }
 
-        return FinishExamOutcome.Success(finished, outcomes)
+        return FinishExamOutcome.Success(finalAttempt, outcomes)
     }
 
     suspend fun storedOutcomes(attemptId: String): List<AnswerOutcome> {

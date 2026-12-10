@@ -214,6 +214,9 @@ data class MaterialResponse(val data: MaterialDto)
 data class MaterialsResponse(val data: List<MaterialDto> = emptyList())
 
 @Serializable
+data class MessagesResponse(val data: List<AttemptMessageDto> = emptyList())
+
+@Serializable
 data class AttemptResponse(val data: AttemptDto)
 
 @Serializable

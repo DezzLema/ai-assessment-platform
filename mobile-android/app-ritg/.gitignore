@@ -1,4 +1,4 @@
-# Android Studio / IntelliJ
+﻿# Android Studio / IntelliJ
 *.iml
 .idea/
 .gradle/
@@ -20,3 +20,6 @@ local.properties
 # Артефакты ручного тестирования (скриншоты, выгруженная БД)
 artifacts/
 .kotlin/
+
+# Ключи подписи релиза (см. keystore.properties.example)
+keystore.properties

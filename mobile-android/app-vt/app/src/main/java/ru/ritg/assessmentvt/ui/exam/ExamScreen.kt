@@ -73,18 +73,14 @@ fun ExamScreen(
         viewModel.loadExam(disciplineId)
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { isGranted -> /* Логика */ }
-    )
-
     val voiceManager = remember {
         VoiceManager(
             context = context,
             onSpeechResult = { recognizedText ->
-                val currentQ = state.questions.getOrNull(state.currentQuestionIndex)
+                val snapshot = viewModel.state.value
+                val currentQ = snapshot.questions.getOrNull(snapshot.currentQuestionIndex)
                 if (currentQ != null) {
-                    val currentAns = state.answers[currentQ.id] ?: ""
+                    val currentAns = snapshot.answers[currentQ.id] ?: ""
                     viewModel.updateAnswer("$currentAns $recognizedText".trim())
                 }
             },
@@ -94,6 +90,70 @@ fun ExamScreen(
 
     DisposableEffect(Unit) {
         onDispose { voiceManager.destroy() }
+    }
+
+    // Разрешение на микрофон: сначала объясняем, зачем оно, затем системный запрос.
+    // Как только доступ выдан — сразу начинаем запись, второе нажатие не нужно.
+    var showMicRationale by remember { mutableStateOf(false) }
+    val activity = context as? android.app.Activity
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { isGranted ->
+            if (isGranted) {
+                voiceManager.startListening()
+            }
+        }
+    )
+    val requestVoice: () -> Unit = {
+        when {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED -> voiceManager.startListening()
+
+            activity?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) ==
+                true -> showMicRationale = true
+
+            else -> permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    if (showMicRationale) {
+        AlertDialog(
+            onDismissRequest = { showMicRationale = false },
+            title = { Text("Доступ к микрофону") },
+            text = {
+                Text(androidx.compose.ui.res.stringResource(ru.ritg.assessmentvt.R.string.mic_permission_rationale))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showMicRationale = false
+                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                ) {
+                    Text("Разрешить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMicRationale = false }) { Text("Не сейчас") }
+            }
+        )
+    }
+
+    var showDialogLog by remember { mutableStateOf(false) }
+    val dialogLog by viewModel.dialogLog.collectAsState()
+
+    if (showDialogLog) {
+        ru.ritg.assessmentvt.ui.components.DialogLogDialog(
+            title = "Журнал диалога",
+            subtitle = state.disciplineTitle.ifBlank { "Попытка" },
+            messages = dialogLog,
+            onDismiss = {
+                showDialogLog = false
+                viewModel.clearDialogLog()
+            }
+        )
     }
 
     var showExitConfirmation by remember { mutableStateOf(false) }
@@ -255,12 +315,24 @@ fun ExamScreen(
             Text("Тест завершен!", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = textColor)
             Spacer(modifier = Modifier.height(20.dp))
             Box(
-                modifier = Modifier.size(140.dp).clip(CircleShape).background(primaryBlue),
+                modifier = Modifier.size(140.dp).clip(CircleShape).background(
+                    if (state.needsReview) MaterialTheme.colorScheme.tertiary else primaryBlue
+                ),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${state.score}%", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("Результат", fontSize = 14.sp, color = Color.White.copy(alpha = 0.8f))
+                    Text(
+                        text = if (state.needsReview) "—" else "${state.score}%",
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (state.needsReview) "Ожидает проверки" else "Результат",
+                        fontSize = 14.sp,
+                        color = Color.White.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
@@ -270,7 +342,43 @@ fun ExamScreen(
                 color = textSecondaryColor,
                 textAlign = TextAlign.Center
             )
-            Text("Ответы проверены ИИ", fontSize = 12.sp, color = textSecondaryColor)
+            Text(
+                text = when {
+                    state.needsReview ->
+                        "Баллы появятся, когда сервер проверит ответы. Пока попытка «ожидает проверки»."
+
+                    state.gradeCode != null ->
+                        "Оценка: ${state.gradeCode} · результат рассчитан сервером"
+
+                    else -> "Результат рассчитан сервером"
+                },
+                fontSize = 12.sp,
+                color = textSecondaryColor,
+                textAlign = TextAlign.Center
+            )
+
+            if (state.earnedPoints != null && state.maxPoints != null && state.maxPoints!! > 0.0) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Баллы: ${formatScore(state.earnedPoints!!)} из ${formatScore(state.maxPoints!!)}",
+                    fontSize = 12.sp,
+                    color = textSecondaryColor
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = {
+                    viewModel.loadDialogLog(state.attemptId)
+                    showDialogLog = true
+                },
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, primaryBlue),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryBlue)
+            ) {
+                Text("Журнал диалога", fontSize = 14.sp)
+            }
 
             state.errorMessage?.let { message ->
                 Spacer(modifier = Modifier.height(8.dp))
@@ -285,10 +393,16 @@ fun ExamScreen(
             if (state.results.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(24.dp))
                 Text(
-                    text = "Результаты по вопросам",
+                    text = "Разбор ответов",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = textColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Комментарии по вопросам — от локальной модели; итоговый балл считает сервер.",
+                    fontSize = 11.sp,
+                    color = textSecondaryColor,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -473,13 +587,7 @@ fun ExamScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 OutlinedButton(
-                    onClick = {
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            voiceManager.startListening()
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
+                    onClick = requestVoice,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(1.dp, primaryBlue),

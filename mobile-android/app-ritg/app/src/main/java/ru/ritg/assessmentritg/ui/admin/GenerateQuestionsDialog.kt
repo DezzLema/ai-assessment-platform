@@ -50,7 +50,8 @@ fun GenerateQuestionsDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Вопросы создаются по прикреплённым материалам аттестации и сохраняются в банк.",
+                    text = "Вопросы создаёт сервер (ai-agent) по прикреплённым материалам " +
+                        "и сохраняет их в общий банк с ключевыми пунктами.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

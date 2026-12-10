@@ -93,7 +93,7 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
                     text = "Модель запускается в Ollama на компьютере или сервере. " +
                         "Вопросы строятся по тексту прикреплённых PDF, DOCX, PPTX и TXT, " +
                         "ответы проверяются по ключевым пунктам с цитатами из материала. " +
-                        "Заглушка (Mock) оставлена для демонстрации без модели.",
+                        "Итоговые баллы попытки считает сервер после загрузки ответов.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

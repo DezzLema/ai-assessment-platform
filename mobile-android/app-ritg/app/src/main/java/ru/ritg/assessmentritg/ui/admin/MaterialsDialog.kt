@@ -8,12 +8,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -23,6 +25,7 @@ import ru.ritg.assessmentritg.ui.components.MaterialRow
 import ru.ritg.assessmentritg.ui.viewmodels.AdminViewModel
 import ru.ritg.assessmentritg.utils.formatFileSize
 import ru.ritg.assessmentritg.utils.materialTypeLabel
+import ru.ritg.assessmentritg.utils.openMaterial
 
 private val MATERIAL_MIME_TYPES = arrayOf(
     "application/pdf",
@@ -40,6 +43,7 @@ fun MaterialsDialog(
     onClose: () -> Unit
 ) {
     val state by viewModel.materialsState.collectAsState()
+    val context = LocalContext.current
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -110,12 +114,26 @@ fun MaterialsDialog(
                                 details = "${materialTypeLabel(material.mimeType, material.originalName)} • " +
                                     formatFileSize(material.sizeBytes),
                                 trailing = {
-                                    IconButton(onClick = { viewModel.deleteMaterial(material) }) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = "Удалить файл",
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = {
+                                            // Материал из веб-админки скачиваем и открываем.
+                                            viewModel.downloadMaterial(material) { ready ->
+                                                openMaterial(context, ready)
+                                            }
+                                        }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Download,
+                                                contentDescription = "Скачать и открыть",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        IconButton(onClick = { viewModel.deleteMaterial(material) }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Удалить файл",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
                                     }
                                 }
                             )

@@ -9,11 +9,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.local.AssessmentEntity
+import ru.ritg.assessmentvt.data.local.AssessmentStatus
 import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.MaterialDao
 import ru.ritg.assessmentvt.data.local.MaterialEntity
+import ru.ritg.assessmentvt.data.local.MaterialStorage
 import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.local.SubjectDao
+import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
+import ru.ritg.assessmentvt.data.repository.RemoteResult
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -43,11 +47,17 @@ class DisciplineDetailViewModel @Inject constructor(
     private val subjectDao: SubjectDao,
     private val attemptDao: AttemptDao,
     private val materialDao: MaterialDao,
-    private val sessionManager: SessionManager
+    private val materialStorage: MaterialStorage,
+    private val sessionManager: SessionManager,
+    private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<DisciplineDetailUiState>(DisciplineDetailUiState.Loading)
     val state: StateFlow<DisciplineDetailUiState> = _state.asStateFlow()
+
+    /** Ошибка скачивания материала (показывается под списком файлов). */
+    private val _materialError = MutableStateFlow<String?>(null)
+    val materialError: StateFlow<String?> = _materialError.asStateFlow()
 
     fun load(disciplineId: String) {
         viewModelScope.launch {
@@ -62,6 +72,12 @@ class DisciplineDetailViewModel @Inject constructor(
                 if (subject == null) {
                     _state.value = DisciplineDetailUiState.Error("Дисциплина не найдена")
                     return@launch
+                }
+
+                // Материалы студент видит только у доступной дисциплины: опубликована
+                // и текущее время внутри окна «доступ с / доступ до».
+                if (isAvailable(assessment)) {
+                    mobileSync.pullSubjectMaterials(subject.id)
                 }
 
                 val availableQuestions = subjectDao.countQuestions(subject.id)
@@ -85,5 +101,33 @@ class DisciplineDetailViewModel @Inject constructor(
                 _state.value = DisciplineDetailUiState.Error(e.message ?: "Ошибка загрузки")
             }
         }
+    }
+
+    /**
+     * Открывает материал: если файл ещё не скачан, сначала загружает его с сервера
+     * (материалы, добавленные через веб-админку, лежат только там).
+     */
+    fun prepareMaterial(material: MaterialEntity, onReady: (MaterialEntity) -> Unit) {
+        viewModelScope.launch {
+            _materialError.value = null
+            if (materialStorage.fileFor(material).exists()) {
+                onReady(material)
+                return@launch
+            }
+
+            when (val result = mobileSync.downloadMaterial(material)) {
+                is RemoteResult.Success -> onReady(materialDao.byId(material.id) ?: material)
+                is RemoteResult.Failure -> _materialError.value = result.message
+                is RemoteResult.Skipped -> _materialError.value = "Нет связи с сервером"
+            }
+        }
+    }
+
+    private fun isAvailable(assessment: AssessmentEntity): Boolean {
+        if (assessment.status != AssessmentStatus.PUBLISHED) return false
+        val now = System.currentTimeMillis()
+        val notStarted = assessment.availableFrom?.let { now < it } ?: false
+        val expired = assessment.availableUntil?.let { now > it } ?: false
+        return !notStarted && !expired
     }
 }

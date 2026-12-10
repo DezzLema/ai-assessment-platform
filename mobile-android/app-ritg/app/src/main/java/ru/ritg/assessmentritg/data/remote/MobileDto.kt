@@ -154,6 +154,19 @@ data class AttemptMessageDto(
     val createdAt: String? = null
 )
 
+/** Вопрос внутри попытки (ответ сервера на старт/завершение/ответ, docs §4.1–4.4). */
+@Serializable
+data class AttemptQuestionDto(
+    val position: Int = 0,
+    val id: String? = null,
+    val text: String = "",
+    val maxScore: Double = 1.0,
+    val status: String = "not_answered",
+    val answer: String? = null,
+    val score: Double? = null,
+    val feedback: String? = null
+)
+
 @Serializable
 data class AttemptDto(
     val id: String,
@@ -175,7 +188,12 @@ data class AttemptDto(
     val gradeCode: String? = null,
     val needsReview: Boolean = false,
     val source: String = "android",
+    val questionsCount: Int = 0,
+    val answeredCount: Int = 0,
+    val skippedCount: Int = 0,
+    val unansweredCount: Int = 0,
     val result: kotlinx.serialization.json.JsonObject? = null,
+    val questions: List<AttemptQuestionDto> = emptyList(),
     val messages: List<AttemptMessageDto> = emptyList()
 )
 
@@ -212,6 +230,9 @@ data class MaterialResponse(val data: MaterialDto)
 
 @Serializable
 data class MaterialsResponse(val data: List<MaterialDto> = emptyList())
+
+@Serializable
+data class MessagesResponse(val data: List<AttemptMessageDto> = emptyList())
 
 @Serializable
 data class AttemptResponse(val data: AttemptDto)

@@ -17,7 +17,14 @@ data class ExamState(
     /** ID начатой попытки в БД. */
     val attemptId: String? = null,
     /** Причина, по которой тест не удалось начать или завершить. */
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    /** Сервер ещё не подтвердил баллы: показываем «ожидает проверки», а не оценку. */
+    val needsReview: Boolean = false,
+    /** Оценка с сервера (5/4/3/2) — показывается вместо локального расчёта. */
+    val gradeCode: String? = null,
+    /** Авторитетные баллы из ответа сервера. */
+    val earnedPoints: Double? = null,
+    val maxPoints: Double? = null
 )
 
 /** Результат проверки одного вопроса ИИ после завершения теста. */

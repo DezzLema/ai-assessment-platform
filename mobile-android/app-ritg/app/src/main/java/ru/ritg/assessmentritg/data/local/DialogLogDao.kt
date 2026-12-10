@@ -23,6 +23,32 @@ interface DialogLogDao {
     )
     suspend fun getForAttempt(userId: Int, disciplineId: String, since: Long): List<DialogLog>
 
+    /** Журнал диалога конкретной попытки (по её локальному id, см. attempts.id). */
+    @Query(
+        "SELECT * FROM dialog_logs WHERE userId = :userId AND disciplineId = :disciplineId " +
+            "AND timestamp >= :since AND timestamp <= :until ORDER BY timestamp ASC, id ASC"
+    )
+    suspend fun getForWindow(
+        userId: Int,
+        disciplineId: String,
+        since: Long,
+        until: Long
+    ): List<DialogLog>
+
+    /** Обновляет комментарий модели к вопросу (после проверки на сервере). */
+    @Query(
+        "UPDATE dialog_logs SET modelFeedback = :feedback " +
+            "WHERE userId = :userId AND disciplineId = :disciplineId " +
+            "AND timestamp >= :since AND questionId = :questionId"
+    )
+    suspend fun updateFeedback(
+        userId: Int,
+        disciplineId: String,
+        since: Long,
+        questionId: String,
+        feedback: String
+    )
+
     @Query("DELETE FROM dialog_logs")
     suspend fun clearAllLogs()
 }

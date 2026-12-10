@@ -1,6 +1,7 @@
 package ru.ritg.assessmentritg.ui.admin.results
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +68,15 @@ fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
 
     // Результаты попыток могли пополниться с других клиентов — обновляем на каждом resume.
     OnResume { viewModel.load() }
+
+    val details = state.details
+    if (details != null || state.detailsLoading) {
+        AttemptDetailsDialog(
+            details = details,
+            isLoading = state.detailsLoading && details == null,
+            onDismiss = viewModel::closeDetails
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -169,7 +179,7 @@ fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
                             is GroupedResults.BySubject -> items(
                                 items = groupedResults.groups,
                                 key = { it.subjectId }
-                            ) { SubjectResultCard(it) }
+                            ) { SubjectResultCard(it, viewModel::openDetailsFor) }
 
                             is GroupedResults.ByDirection -> items(
                                 items = groupedResults.groups,
@@ -179,7 +189,7 @@ fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
                             is GroupedResults.ByStudent -> items(
                                 items = groupedResults.groups,
                                 key = { it.userId }
-                            ) { StudentResultCard(it) }
+                            ) { StudentResultCard(it, viewModel::openDetailsFor) }
                         }
                     }
                 }
@@ -419,7 +429,10 @@ private fun ErrorState(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun SubjectResultCard(group: SubjectResults) {
+private fun SubjectResultCard(
+    group: SubjectResults,
+    onOpenDetails: (Int, Int) -> Unit
+) {
     BrandCard {
         Text(
             text = group.subjectTitle,
@@ -456,6 +469,7 @@ private fun SubjectResultCard(group: SubjectResults) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onOpenDetails(student.userId, group.subjectId) }
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -477,6 +491,13 @@ private fun SubjectResultCard(group: SubjectResults) {
                     )
                 }
                 Spacer(Modifier.width(8.dp))
+                if (student.needsReview) {
+                    StatusPill(
+                        text = "Ожидает проверки",
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     text = "${student.bestScore}%",
                     style = MaterialTheme.typography.bodyMedium,
@@ -565,7 +586,10 @@ private fun DirectionResultCard(group: DirectionResults) {
 }
 
 @Composable
-private fun StudentResultCard(group: StudentResults) {
+private fun StudentResultCard(
+    group: StudentResults,
+    onOpenDetails: (Int, Int) -> Unit
+) {
     BrandCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(
@@ -618,6 +642,7 @@ private fun StudentResultCard(group: StudentResults) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onOpenDetails(group.userId, discipline.subjectId) }
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -636,6 +661,13 @@ private fun StudentResultCard(group: StudentResults) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (discipline.needsReview) {
+                    StatusPill(
+                        text = "Ожидает проверки",
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    Spacer(Modifier.width(8.dp))
                 }
                 Text(
                     text = "${discipline.bestScore}%",

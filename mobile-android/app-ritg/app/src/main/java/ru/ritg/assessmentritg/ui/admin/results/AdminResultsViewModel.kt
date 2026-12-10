@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentritg.data.local.AttemptDao
 import ru.ritg.assessmentritg.data.local.AttemptResult
+import ru.ritg.assessmentritg.data.local.DialogLogDao
 import ru.ritg.assessmentritg.data.local.SubjectDao
 import ru.ritg.assessmentritg.data.local.SubjectEntity
+import ru.ritg.assessmentritg.data.local.UserDao
 import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import javax.inject.Inject
 
@@ -23,7 +25,10 @@ data class AdminResultsState(
     val directions: List<String> = emptyList(),
     val groupBy: ResultsGroupBy = ResultsGroupBy.DISCIPLINE,
     val subjectFilterId: Int? = null,
-    val directionFilter: String? = null
+    val directionFilter: String? = null,
+    /** Разбор выбранной попытки: ответы сотрудника, комментарии модели, журнал диалога. */
+    val details: AttemptDetails? = null,
+    val detailsLoading: Boolean = false
 ) {
     val hasFilters: Boolean
         get() = subjectFilterId != null || directionFilter != null
@@ -44,6 +49,8 @@ data class AdminResultsState(
 class AdminResultsViewModel @Inject constructor(
     private val attemptDao: AttemptDao,
     private val subjectDao: SubjectDao,
+    private val userDao: UserDao,
+    private val dialogLogDao: DialogLogDao,
     private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
@@ -107,5 +114,48 @@ class AdminResultsViewModel @Inject constructor(
 
     fun resetFilters() {
         _state.update { it.copy(subjectFilterId = null, directionFilter = null) }
+    }
+
+    /**
+     * Разбор последней попытки сотрудника по аттестации: ответы, баллы и комментарии модели
+     * из снимка попытки + журнал диалога. Ошибки чтения не роняют экран — показываем то,
+     * что удалось прочитать.
+     */
+    fun openDetailsFor(userId: Int, subjectId: Int) {
+        viewModelScope.launch {
+            _state.update { it.copy(detailsLoading = true) }
+            val attempt = runCatching {
+                attemptDao.getAttemptsForUser(userId)
+                    .filter { it.disciplineId == subjectId }
+                    .maxByOrNull { it.finishedAt }
+            }.getOrNull()
+
+            if (attempt == null) {
+                _state.update { it.copy(detailsLoading = false) }
+                return@launch
+            }
+
+            val user = runCatching { userDao.getUserById(userId) }.getOrNull()
+            val subject = runCatching { subjectDao.getSubjectById(subjectId) }.getOrNull()
+            val dialog = runCatching {
+                dialogLogDao.getForAttempt(userId, subjectId.toString(), attempt.startedAt)
+            }.getOrDefault(emptyList())
+
+            _state.update {
+                it.copy(
+                    details = AttemptDetailsParser.details(
+                        attempt = attempt,
+                        studentName = user?.fullName,
+                        subjectTitle = subject?.title,
+                        dialog = dialog
+                    ),
+                    detailsLoading = false
+                )
+            }
+        }
+    }
+
+    fun closeDetails() {
+        _state.update { it.copy(details = null, detailsLoading = false) }
     }
 }

@@ -2,11 +2,19 @@ package ru.ritg.assessmentritg.data.ai
 
 import ru.ritg.assessmentritg.data.repository.AnswerEvaluator
 
+/**
+ * Список моделей ИИ для экрана настроек.
+ *
+ * В app-ritg генерация вопросов и проверка ответов выполняются сервером (ai-agent),
+ * поэтому здесь регистрируются только описания («серверная модель»), а локальных
+ * реализаций нет. Классы-заглушки (Mock*) остаются в коде как образец, но в DI не
+ * подключаются и в интерфейсе не появляются.
+ */
 class AiModelRegistry(
     val generationModels: List<AiModelInfo>,
-    private val generators: Map<String, QuestionGenerator>,
+    private val generators: Map<String, QuestionGenerator> = emptyMap(),
     val evaluationModels: List<AiModelInfo>,
-    private val evaluators: Map<String, AnswerEvaluator>
+    private val evaluators: Map<String, AnswerEvaluator> = emptyMap()
 ) {
     val defaultGenerationModelId: String = generationModels.first().id
     val defaultEvaluationModelId: String = evaluationModels.first().id
@@ -14,12 +22,6 @@ class AiModelRegistry(
     init {
         require(generationModels.isNotEmpty()) { "Нужна хотя бы одна модель генерации" }
         require(evaluationModels.isNotEmpty()) { "Нужна хотя бы одна модель проверки" }
-        require(generators.containsKey(defaultGenerationModelId)) {
-            "Для модели генерации ${defaultGenerationModelId} нет реализации"
-        }
-        require(evaluators.containsKey(defaultEvaluationModelId)) {
-            "Для модели проверки ${defaultEvaluationModelId} нет реализации"
-        }
     }
 
     fun questionGenerator(id: String): QuestionGenerator =

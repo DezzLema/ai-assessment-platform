@@ -29,6 +29,7 @@ import ru.ritg.assessmentvt.data.local.UserRole
 import ru.ritg.assessmentvt.data.local.nowMillis
 import ru.ritg.assessmentvt.data.auth.PasswordHasher
 import ru.ritg.assessmentvt.data.model.DirectionsCatalog
+import java.util.UUID
 
 /**
  * Наполнение БД при первом запуске (docs/database-schema.md §9).
@@ -292,10 +293,13 @@ class DatabaseSeeder(
     private suspend fun ensureFirstAdmin() {
         if (userDao.countAll() > 0) return
         val now = nowMillis()
+        // Локальная учётная запись без пароля в открытом виде: в git не попадает ни один
+        // известный пароль, а вход в рабочем контуре идёт через сервер (общая учётка с веб).
+        // Случайный пароль делает офлайн-вход по этой записи невозможным.
         userDao.insert(
             UserEntity(
                 email = FIRST_ADMIN_EMAIL,
-                passwordHash = passwordHasher.hash(FIRST_ADMIN_PASSWORD),
+                passwordHash = passwordHasher.hash(UUID.randomUUID().toString()),
                 fullName = "Администратор кафедры ВТ",
                 role = UserRole.ADMIN,
                 emailVerifiedAt = now,
@@ -312,9 +316,9 @@ class DatabaseSeeder(
 
         /**
          * Первый администратор создаётся сидом, а не публичной регистрацией (docs §9).
-         * Пароль нужно сменить после первого входа.
+         * Пароль не задаётся: учётная запись нужна только как локальная заглушка,
+         * реальный вход выполняет сервер (`/api/mobile/auth/login`).
          */
         const val FIRST_ADMIN_EMAIL = "admin@ulstu.ru"
-        const val FIRST_ADMIN_PASSWORD = "Vt#Admin2026"
     }
 }

@@ -24,7 +24,9 @@ data class StudentBestResult(
     val direction: String,
     val bestScore: Int,
     val attemptsCount: Int,
-    val lastAttemptAt: Long
+    val lastAttemptAt: Long,
+    /** Хотя бы одна попытка ещё не подтверждена сервером. */
+    val needsReview: Boolean = false
 ) {
     val grade: Grade get() = Grading.gradeFor(bestScore)
 }
@@ -61,7 +63,8 @@ data class StudentDisciplineResults(
     val subjectTitle: String,
     val bestScore: Int,
     val attemptsCount: Int,
-    val lastAttemptAt: Long
+    val lastAttemptAt: Long,
+    val needsReview: Boolean = false
 ) {
     val grade: Grade get() = Grading.gradeFor(bestScore)
 }
@@ -159,7 +162,8 @@ object ResultsAggregator {
                             subjectTitle = subjectTitle(subjectRows),
                             bestScore = subjectRows.maxOf { it.score },
                             attemptsCount = subjectRows.size,
-                            lastAttemptAt = subjectRows.maxOf { it.finishedAt }
+                            lastAttemptAt = subjectRows.maxOf { it.finishedAt },
+                            needsReview = subjectRows.any { it.needsReview }
                         )
                     }
                     .sortedBy { it.subjectTitle.lowercase() }
@@ -189,7 +193,8 @@ object ResultsAggregator {
             direction = rows.first().directionOrUnknown(),
             bestScore = rows.maxOf { it.score },
             attemptsCount = rows.size,
-            lastAttemptAt = rows.maxOf { it.finishedAt }
+            lastAttemptAt = rows.maxOf { it.finishedAt },
+            needsReview = rows.any { it.needsReview }
         )
 
     private fun average(values: Collection<Int>): Int =

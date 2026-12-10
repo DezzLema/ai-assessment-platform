@@ -8,14 +8,33 @@
     <!-- Разрешение на запись аудио (для распознавания речи и голосового ввода) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Микрофон нужен только для голосового ввода: приложение работает и без него -->
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
+    <!--
+        Android 11+ (API 30) требует явно объявлять пакеты, к которым обращаемся:
+        системный синтез речи и сервис распознавания речи. Иначе TTS/STT
+        не видны приложению и голосовой ввод молча не работает.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <!-- Опционально: для работы с внешним хранилищем, если будешь сохранять PDF/DOCX -->
     <!-- <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" /> -->
 
     <application
         android:name=".AssessmentApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

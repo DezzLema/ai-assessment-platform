@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentvt.data.local.AttemptDao
 import ru.ritg.assessmentvt.data.local.AttemptResult
+import ru.ritg.assessmentvt.data.local.DialogDao
+import ru.ritg.assessmentvt.data.local.DialogMessageEntity
 import ru.ritg.assessmentvt.data.local.EvaluationDao
 import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.data.local.SubjectDao
@@ -26,7 +28,9 @@ data class AdminResultsState(
     val directionFilter: String? = null,
     val answersTarget: AnswersTarget? = null,
     val answers: List<AttemptAnswers> = emptyList(),
-    val answersLoading: Boolean = false
+    val answersLoading: Boolean = false,
+    /** Лог диалога по каждой попытке: question → answer → feedback. */
+    val dialogByAttempt: Map<String, List<DialogMessageEntity>> = emptyMap()
 ) {
     val hasFilters: Boolean
         get() = subjectFilterId != null || directionFilter != null
@@ -47,7 +51,8 @@ data class AdminResultsState(
 class AdminResultsViewModel @Inject constructor(
     private val attemptDao: AttemptDao,
     private val subjectDao: SubjectDao,
-    private val evaluationDao: EvaluationDao
+    private val evaluationDao: EvaluationDao,
+    private val dialogDao: DialogDao
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AdminResultsState())
@@ -119,6 +124,12 @@ class AdminResultsViewModel @Inject constructor(
             val attempts = _state.value.attempts
                 .filter { it.userId == userId && it.disciplineId == subjectId }
 
+            // Журнал диалога хранится по попыткам: вопрос, ответ, комментарий модели.
+            val dialogues = attempts.associate { attempt ->
+                attempt.id to runCatching { dialogDao.forAttempt(attempt.id) }
+                    .getOrDefault(emptyList())
+            }
+
             _state.update {
                 // Пока грузили, администратор мог закрыть окно или открыть другого студента.
                 if (it.answersTarget?.userId != userId || it.answersTarget?.subjectId != subjectId) {
@@ -126,6 +137,7 @@ class AdminResultsViewModel @Inject constructor(
                 } else {
                     it.copy(
                         answers = AnswerReviewsAggregator.byAttempts(reviews, attempts, points),
+                        dialogByAttempt = dialogues,
                         answersLoading = false
                     )
                 }
@@ -134,6 +146,13 @@ class AdminResultsViewModel @Inject constructor(
     }
 
     fun closeAnswers() {
-        _state.update { it.copy(answersTarget = null, answers = emptyList(), answersLoading = false) }
+        _state.update {
+            it.copy(
+                answersTarget = null,
+                answers = emptyList(),
+                dialogByAttempt = emptyMap(),
+                answersLoading = false
+            )
+        }
     }
 }

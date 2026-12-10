@@ -63,6 +63,7 @@ import ru.ritg.assessmentritg.data.local.QuestionEntity
 import ru.ritg.assessmentritg.data.local.SubjectEntity
 import ru.ritg.assessmentritg.data.local.UserEntity
 import ru.ritg.assessmentritg.data.model.Directions
+import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import ru.ritg.assessmentritg.ui.admin.results.AdminResultsTab
 import ru.ritg.assessmentritg.ui.components.BrandCard
 import ru.ritg.assessmentritg.ui.components.BrandFieldLabel
@@ -84,7 +85,17 @@ fun AdminPanelScreen(
     viewModel: AdminViewModel = hiltViewModel()
 ) {
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("Сотрудники", "Аттестации", "Вопросы", "Результаты", "ИИ")
+    val currentRole by viewModel.currentRole.collectAsState()
+    // Преподаватель (TEACHER) не управляет пользователями и не создаёт/удаляет аттестации:
+    // сервер такие действия отклонит, поэтому вкладки и кнопки ему не показываем.
+    val isAdmin = currentRole == null || currentRole == MobileSyncRepository.ROLE_ADMIN
+    val tabs = remember(isAdmin) {
+        if (isAdmin) {
+            listOf("Сотрудники", "Аттестации", "Вопросы", "Результаты", "ИИ")
+        } else {
+            listOf("Аттестации", "Вопросы", "Результаты", "ИИ")
+        }
+    }
 
     val users by viewModel.users.collectAsState()
     val subjects by viewModel.subjects.collectAsState()
@@ -145,8 +156,18 @@ fun AdminPanelScreen(
             }
 
             when (selectedTab) {
-                0 -> UsersTab(users, viewModel)
-                1 -> SubjectsTab(subjects, viewModel)
+                0 -> if (isAdmin) {
+                    UsersTab(users, viewModel, canManageUsers = true)
+                } else {
+                    SubjectsTab(subjects, viewModel, canCreateOrDelete = false)
+                }
+
+                1 -> SubjectsTab(
+                    subjects = subjects,
+                    viewModel = viewModel,
+                    canCreateOrDelete = isAdmin
+                )
+
                 2 -> QuestionsTab(subjects, viewModel)
                 3 -> AdminResultsTab()
                 4 -> AiSettingsTab()
@@ -255,7 +276,11 @@ private fun AddPillButton(
 }
 
 @Composable
-fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
+fun UsersTab(
+    users: List<UserEntity>,
+    viewModel: AdminViewModel,
+    canManageUsers: Boolean = true
+) {
     var showAddForm by remember { mutableStateOf(false) }
     val directionTitles by viewModel.directionTitles.collectAsState()
 
@@ -278,11 +303,27 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
                         color = MaterialTheme.colorScheme.onBackground
                     )
                 }
-                AddPillButton(expanded = showAddForm, onClick = { showAddForm = !showAddForm })
+                if (canManageUsers) {
+                    AddPillButton(
+                        expanded = showAddForm,
+                        onClick = { showAddForm = !showAddForm }
+                    )
+                }
             }
         }
 
-        if (showAddForm) {
+        if (!canManageUsers) {
+            item {
+                Text(
+                    text = "Список сотрудников. Создание и удаление учётных записей доступно " +
+                        "только администратору.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (showAddForm && canManageUsers) {
             item {
                 AddUserForm(
                     // Названия направлений приходят с сервера; локальный список — офлайн-фолбэк.
@@ -323,12 +364,14 @@ fun UsersTab(users: List<UserEntity>, viewModel: AdminViewModel) {
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    IconButton(onClick = { viewModel.deleteUser(user.id) }) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Удалить",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    if (canManageUsers) {
+                        IconButton(onClick = { viewModel.deleteUser(user.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Удалить",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -474,7 +517,11 @@ private fun RoleChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
+fun SubjectsTab(
+    subjects: List<SubjectEntity>,
+    viewModel: AdminViewModel,
+    canCreateOrDelete: Boolean = true
+) {
     var showAddForm by remember { mutableStateOf(false) }
     var editingSubject by remember { mutableStateOf<SubjectEntity?>(null) }
     val materialsState by viewModel.materialsState.collectAsState()
@@ -500,11 +547,27 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     }
-                    AddPillButton(expanded = showAddForm, onClick = { showAddForm = !showAddForm })
+                    if (canCreateOrDelete) {
+                        AddPillButton(
+                            expanded = showAddForm,
+                            onClick = { showAddForm = !showAddForm }
+                        )
+                    }
                 }
             }
 
-            if (showAddForm) {
+            if (!canCreateOrDelete) {
+                item {
+                    Text(
+                        text = "Настройки и материалы аттестаций. Создание и удаление доступно " +
+                            "только администратору.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (showAddForm && canCreateOrDelete) {
                 item {
                     AddSubjectForm(onAdd = { title, desc, deadline, time, count ->
                         viewModel.addSubject(title, desc, deadline, time, count)
@@ -524,8 +587,14 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Срок: ${subject.deadline.ifBlank { "не задан" }} · " +
-                                    "вопросов: ${subject.questionsCount} · ${subject.timeLimitMinutes} мин",
+                                text = buildString {
+                                    if (subject.availableFrom.isNotBlank()) {
+                                        append("С ${subject.availableFrom} · ")
+                                    }
+                                    append("Срок: ${subject.deadline.ifBlank { "не задан" }}")
+                                    append(" · вопросов: ${subject.questionsCount}")
+                                    append(" · ${subject.timeLimitMinutes} мин")
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -544,12 +613,14 @@ fun SubjectsTab(subjects: List<SubjectEntity>, viewModel: AdminViewModel) {
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { viewModel.deleteSubject(subject) }) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Удалить",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (canCreateOrDelete) {
+                            IconButton(onClick = { viewModel.deleteSubject(subject) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Удалить",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }

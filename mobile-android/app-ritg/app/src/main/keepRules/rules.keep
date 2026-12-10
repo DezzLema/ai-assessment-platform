@@ -1,1 +1,16 @@
+# Дополнительные правила R8 для app-ritg.
+# AGP объединяет все файлы из src/main/keepRules и передаёт их в R8.
 
+# Hilt/Dagger генерируют код, который создаётся на этапе компиляции и не должен
+# вырезаться оптимизатором: точки входа приложения и фабрики ViewModel.
+-keep class ru.ritg.assessmentritg.AssessmentApplication { *; }
+-keep class ru.ritg.assessmentritg.MainActivity { *; }
+-keep class ru.ritg.assessmentritg.di.** { *; }
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+
+# Room-сущности сериализуются в JSON снимков попыток: имена полей должны сохраниться.
+-keepclassmembers class ru.ritg.assessmentritg.data.local.** {
+    <fields>;
+}

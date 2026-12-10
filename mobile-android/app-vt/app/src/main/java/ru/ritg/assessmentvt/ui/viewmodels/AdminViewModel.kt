@@ -112,6 +112,28 @@ class AdminViewModel @Inject constructor(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    /**
+     * Роль текущего пользователя: панель скрывает недоступные преподавателю действия
+     * (создание/удаление пользователей и предметов). Проверку всё равно делает сервер.
+     */
+    private val _currentRole = MutableStateFlow<UserRole?>(null)
+    val currentRole: StateFlow<UserRole?> = _currentRole.asStateFlow()
+
+    init {
+        viewModelScope.launch { _currentRole.value = resolveCurrentRole() }
+    }
+
+    private suspend fun resolveCurrentRole(): UserRole? {
+        val id = sessionManager.userId.first()
+        val email = sessionManager.userEmail.first()
+        val user = when {
+            id.isNotBlank() -> userDao.getById(id)
+            email.isNotBlank() -> userDao.findByEmail(email.lowercase())
+            else -> null
+        }
+        return user?.role
+    }
+
     val generationModelTitle: StateFlow<String> = aiSettingsRepository.generationModelId
         .map { modelId -> aiModelRegistry.generationModelTitle(modelId) }
         .stateIn(
@@ -601,11 +623,25 @@ class AdminViewModel @Inject constructor(
         _materialsState.value = MaterialsUiState(subjectId = subjectId, isLoading = true)
         viewModelScope.launch {
             try {
-                val materials = materialDao.getForSubject(subjectId)
-                _materialsState.update { it.copy(isLoading = false, materials = materials) }
+                val cached = materialDao.getForSubject(subjectId)
+                _materialsState.update { it.copy(isLoading = false, materials = cached) }
+
+                // Материалы, загруженные через веб-админку или другим клиентом.
+                when (val remote = mobileSync.pullSubjectMaterials(subjectId)) {
+                    is RemoteResult.Failure ->
+                        _materialsState.update { it.copy(error = remote.message) }
+
+                    else -> Unit
+                }
+                _materialsState.update {
+                    it.copy(materials = materialDao.getForSubject(subjectId))
+                }
             } catch (e: Exception) {
                 _materialsState.update {
-                    it.copy(isLoading = false, error = e.message ?: "Ошибка загрузки материалов")
+                    it.copy(
+                        isLoading = false,
+                        error = e.message ?: "Ошибка загрузки материалов"
+                    )
                 }
             }
         }
@@ -699,6 +735,26 @@ class AdminViewModel @Inject constructor(
                 _materialsState.update {
                     it.copy(error = e.message ?: "Не удалось удалить файл")
                 }
+            }
+        }
+    }
+
+    /**
+     * Скачивает материал (в том числе загруженный через веб-админку) и отдаёт его в UI
+     * для открытия через FileProvider.
+     */
+    fun downloadMaterial(material: MaterialEntity, onReady: (MaterialEntity) -> Unit) {
+        viewModelScope.launch {
+            _materialsState.update { it.copy(error = null) }
+            when (val result = mobileSync.downloadMaterial(material)) {
+                is RemoteResult.Success ->
+                    onReady(materialDao.byId(material.id) ?: material)
+
+                is RemoteResult.Failure ->
+                    _materialsState.update { it.copy(error = result.message) }
+
+                is RemoteResult.Skipped ->
+                    _materialsState.update { it.copy(error = "Нет связи с сервером") }
             }
         }
     }

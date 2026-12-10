@@ -160,4 +160,117 @@ class MobileApiTest {
         assertEquals(2, response.data.messages.size)
         assertEquals("Ответ", response.data.messages[1].content)
     }
+
+    @Test
+    fun `attempt upload exposes server authoritative grading`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": {
+                    "id": "a-1",
+                    "status": "graded",
+                    "earnedPoints": 7.5,
+                    "maxPoints": 10.0,
+                    "percent": 75.0,
+                    "gradeCode": "4",
+                    "needsReview": false
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val data = api.uploadAttempt(buildJsonObject { put("id", "a-1") }).data
+
+        assertEquals(7.5, data.earnedPoints)
+        assertEquals(10.0, data.maxPoints)
+        assertEquals(75.0, data.percent)
+        assertEquals("4", data.gradeCode)
+        assertEquals(false, data.needsReview)
+    }
+
+    @Test
+    fun `missing server grading means needs review`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"data": {"id": "a-1", "status": "graded", "needsReview": true}}"""
+            )
+        )
+
+        val data = api.uploadAttempt(buildJsonObject { put("id", "a-1") }).data
+
+        assertEquals(true, data.needsReview)
+        assertEquals(null, data.percent)
+    }
+
+    @Test
+    fun `subject materials are parsed`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": [
+                    {
+                      "id": "m-1",
+                      "subjectId": "s-1",
+                      "originalName": "Инструкция.pdf",
+                      "mimeType": "application/pdf",
+                      "sizeBytes": 1024,
+                      "checksumSha256": "abc",
+                      "createdAt": "2026-12-10T10:00:00Z",
+                      "downloadUrl": "/api/mobile/materials/m-1/download"
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+
+        val material = api.subjectMaterials("s-1").data.single()
+
+        assertEquals("m-1", material.id)
+        assertEquals("Инструкция.pdf", material.originalName)
+        assertEquals(1024L, material.sizeBytes)
+        assertEquals("/api/mobile/materials/m-1/download", material.downloadUrl)
+        assertEquals("/api/mobile/subjects/s-1/materials", server.takeRequest().path)
+    }
+
+    @Test
+    fun `account deletion posts to auth endpoint`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"message": "Аккаунт удалён"}""")
+        )
+
+        val response = api.deleteAccount(buildJsonObject { })
+
+        assertEquals("Аккаунт удалён", response.message)
+        val request = server.takeRequest()
+        assertEquals("/api/mobile/auth/delete-account", request.path)
+        assertEquals("POST", request.method)
+    }
+
+    @Test
+    fun `attempt dialogue messages endpoint is parsed`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": [
+                    {"sequence": 1, "role": "assistant", "messageType": "question", "content": "Вопрос"},
+                    {"sequence": 2, "role": "user", "messageType": "answer", "content": "Ответ"},
+                    {"sequence": 3, "role": "assistant", "messageType": "feedback", "content": "Комментарий"}
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+
+        val messages = api.attemptMessages("a-1").data
+
+        assertEquals(3, messages.size)
+        assertEquals("feedback", messages[2].messageType)
+        assertEquals("Комментарий", messages[2].content)
+        assertEquals("/api/mobile/attempts/a-1/messages", server.takeRequest().path)
+    }
 }

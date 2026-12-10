@@ -26,6 +26,31 @@ interface AttemptDao {
     @Query("UPDATE attempts SET externalId = :externalId WHERE id = :id")
     suspend fun setExternalId(id: Long, externalId: String)
 
+    /**
+     * Сохраняет авторитетный результат сервера: процент, оценку и баллы.
+     * [score] в локальной шкале — округлённый процент, чтобы статистика не расходилась.
+     */
+    @Query(
+        "UPDATE attempts SET score = :score, percent = :percent, gradeCode = :gradeCode, " +
+            "earnedPoints = :earnedPoints, maxPoints = :maxPoints, needsReview = :needsReview, " +
+            "syncedAt = :syncedAt, resultJson = :resultJson WHERE id = :id"
+    )
+    suspend fun applyServerGrading(
+        id: Long,
+        score: Int,
+        percent: Double?,
+        gradeCode: String?,
+        earnedPoints: Double?,
+        maxPoints: Double?,
+        needsReview: Boolean,
+        syncedAt: Long?,
+        resultJson: String
+    )
+
+    /** Попытка проверена локально, но сервер её ещё не подтвердил. */
+    @Query("UPDATE attempts SET needsReview = 1, syncedAt = NULL WHERE id = :id")
+    suspend fun markNeedsReview(id: Long)
+
     @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId")
     suspend fun getAttemptsCount(userId: Int): Int
 
@@ -60,7 +85,8 @@ interface AttemptDao {
                u.fullName AS userName,
                u.email AS userEmail,
                u.direction AS userDirection,
-               s.title AS subjectTitle
+               s.title AS subjectTitle,
+               a.needsReview AS needsReview
         FROM attempts a
         LEFT JOIN users u ON u.id = a.userId
         LEFT JOIN subjects s ON s.id = a.disciplineId

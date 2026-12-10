@@ -73,15 +73,19 @@ class ProfileViewModel @Inject constructor(
     fun deleteAccount(onDeleted: () -> Unit) {
         viewModelScope.launch {
             val user = authRepository.currentUser() ?: return@launch
-            val deleted = authRepository.requestAccountDeletion(user.id, reason = null)
-            if (deleted) {
-                _state.value = ProfileUiState.Deleted
-                onDeleted()
-            } else {
-                _state.value = ProfileUiState.Error(
-                    "Не удалось удалить аккаунт. Обратитесь к администратору."
-                )
-            }
+            val result = authRepository.requestAccountDeletion(user.id, reason = null)
+            result.fold(
+                onSuccess = {
+                    _state.value = ProfileUiState.Deleted
+                    onDeleted()
+                },
+                onFailure = { error ->
+                    // Сервер не подтвердил удаление — аккаунт остаётся, показываем причину.
+                    _state.value = ProfileUiState.Error(
+                        error.message ?: "Не удалось удалить аккаунт. Попробуйте позже."
+                    )
+                }
+            )
         }
     }
 }

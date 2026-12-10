@@ -79,6 +79,13 @@ class MaterialStorage(private val context: Context) {
     fun fileFor(material: MaterialEntity): File =
         File(context.filesDir, "materials/${material.subjectId}/${material.storedFileName}")
 
+    /** Новый файл под материал, скачанный с сервера (уникальное имя в каталоге аттестации). */
+    fun newFileFor(subjectId: Int, originalName: String): File {
+        val safeName = sanitizeFileName(originalName)
+        val directory = File(context.filesDir, "materials/$subjectId").apply { mkdirs() }
+        return File(directory, "${UUID.randomUUID()}_$safeName")
+    }
+
     fun delete(material: MaterialEntity) {
         fileFor(material).delete()
     }

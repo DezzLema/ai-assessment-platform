@@ -1,3 +1,9 @@
 <resources>
-    <string name="app_name">AssessmentAppVt</string>
+    <string name="app_name">ВТ · Аттестация</string>
+
+    <string name="brand_short">ВТ</string>
+    <string name="brand_portal">Кафедра ВТ УлГТУ</string>
+    <string name="brand_tagline">Аттестация студентов</string>
+
+    <string name="mic_permission_rationale">Микрофон нужен для голосового ввода ответа и озвучивания вопросов.</string>
 </resources>

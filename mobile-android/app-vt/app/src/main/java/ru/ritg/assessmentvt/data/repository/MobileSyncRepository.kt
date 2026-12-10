@@ -1,6 +1,8 @@
 package ru.ritg.assessmentvt.data.repository
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -32,6 +34,7 @@ import ru.ritg.assessmentvt.data.local.EvaluationDao
 import ru.ritg.assessmentvt.data.local.GradeScaleDao
 import ru.ritg.assessmentvt.data.local.MaterialDao
 import ru.ritg.assessmentvt.data.local.MaterialEntity
+import ru.ritg.assessmentvt.data.local.MaterialStatus
 import ru.ritg.assessmentvt.data.local.MaterialStorage
 import ru.ritg.assessmentvt.data.local.PromptTemplateEntity
 import ru.ritg.assessmentvt.data.local.PromptVersionEntity
@@ -82,6 +85,19 @@ sealed interface RemoteResult<out T> {
 data class RegistrationCode(
     val debugCode: String?,
     val message: String
+)
+
+/**
+ * Авторитетный результат попытки, который вернул сервер после загрузки снимка.
+ * Бэкенд пересчитывает баллы сам (docs/exam-flow.md §5.2), клиент обязан показать
+ * именно эти значения, а не собственные.
+ */
+data class ServerGrading(
+    val percent: Double?,
+    val gradeCode: String?,
+    val earnedPoints: Double?,
+    val maxPoints: Double?,
+    val needsReview: Boolean
 )
 
 /**
@@ -181,6 +197,81 @@ class MobileSyncRepository(
         runCatching { api.logout() }
         tokenStore.clear()
     }
+
+    /**
+     * Удаление аккаунта: сначала сервер, потом локальная очистка.
+     * Если сервер недоступен или отказал, аккаунт остаётся — клиент не «удаляет» его
+     * только у себя, иначе данные разъедутся с остальными клиентами.
+     */
+    suspend fun deleteAccount(): RemoteResult<Unit> = authorizedCall {
+        api.deleteAccount(buildJsonObject { })
+        Unit
+    }
+
+    /** Материалы предмета с сервера (только для доступного студенту предмета). */
+    suspend fun pullSubjectMaterials(subjectId: String): RemoteResult<Unit> = authorizedCall {
+        val materials = api.subjectMaterials(subjectId).data
+        val now = nowMillis()
+        val local = materialDao.getForSubject(subjectId)
+        materials.forEach { dto ->
+            val existing = materialDao.byId(dto.id)
+            // Материал, загруженный с этого же устройства, уже лежит в Room с локальным id:
+            // не создаём дубль по имени и размеру.
+            val duplicate = local.any {
+                it.id != dto.id &&
+                    it.originalName == dto.originalName &&
+                    it.sizeBytes == dto.sizeBytes
+            }
+            if (duplicate) return@forEach
+
+            materialDao.upsert(
+                MaterialEntity(
+                    id = dto.id,
+                    subjectId = subjectId,
+                    uploadedBy = existing?.uploadedBy,
+                    originalName = dto.originalName.ifBlank { "material" },
+                    storageDisk = existing?.storageDisk ?: "server",
+                    storageKey = existing?.storageKey ?: SERVER_MATERIAL_PREFIX + dto.id,
+                    mimeType = dto.mimeType.ifBlank { "application/octet-stream" },
+                    sizeBytes = dto.sizeBytes,
+                    checksumSha256 = dto.checksumSha256,
+                    status = MaterialStatus.READY,
+                    createdAt = RemoteTime.toMillis(dto.createdAt) ?: existing?.createdAt ?: now,
+                    updatedAt = now,
+                    deletedAt = null
+                )
+            )
+        }
+        Unit
+    }
+
+    /**
+     * Скачивает материал с сервера в приватное хранилище приложения.
+     * Возвращает файл, готовый к открытию через FileProvider.
+     */
+    suspend fun downloadMaterial(material: MaterialEntity): RemoteResult<java.io.File> =
+        authorizedCall {
+            val target = materialStorage.newFileFor(material.subjectId, material.originalName)
+            val body = api.downloadMaterial(material.id)
+            withContext(Dispatchers.IO) {
+                body.byteStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            if (!target.exists() || target.length() <= 0L) {
+                throw IllegalStateException("Сервер вернул пустой файл")
+            }
+            materialDao.upsert(
+                material.copy(
+                    storageDisk = "local",
+                    storageKey = target.relativeTo(materialStorage.filesDir).path,
+                    sizeBytes = target.length(),
+                    status = MaterialStatus.READY,
+                    updatedAt = nowMillis()
+                )
+            )
+            target
+        }
 
     /** Вызывается при старте: подтянуть серверные данные и дослать попытки. */
     suspend fun refresh(): RemoteResult<Unit> {
@@ -634,7 +725,7 @@ class MobileSyncRepository(
 
     // --- Попытки ---
 
-    suspend fun uploadAttempt(attemptId: String): RemoteResult<Unit> {
+    suspend fun uploadAttempt(attemptId: String): RemoteResult<ServerGrading> {
         if (!tokenStore.hasToken()) return RemoteResult.Skipped()
 
         val attempt = attemptDao.attemptById(attemptId)
@@ -674,9 +765,29 @@ class MobileSyncRepository(
         }
 
         return authorizedCall {
-            api.uploadAttempt(payload)
-            attemptDao.markSynced(attemptId, nowMillis())
-            Unit
+            val response = api.uploadAttempt(payload).data
+            val grading = ServerGrading(
+                percent = response.percent,
+                gradeCode = response.gradeCode,
+                earnedPoints = response.earnedPoints,
+                maxPoints = response.maxPoints,
+                needsReview = response.needsReview
+            )
+            // Сервер пересчитал баллы сам (docs/exam-flow.md §5.2): сохраняем его цифры,
+            // а локальные оставляем только если сервер их не прислал.
+            val now = nowMillis()
+            attemptDao.updateAttempt(
+                attempt.copy(
+                    percent = grading.percent ?: attempt.percent,
+                    gradeCode = grading.gradeCode ?: attempt.gradeCode,
+                    earnedPoints = grading.earnedPoints ?: attempt.earnedPoints,
+                    maxPoints = grading.maxPoints ?: attempt.maxPoints,
+                    needsReview = attempt.needsReview || grading.needsReview,
+                    syncedAt = now,
+                    updatedAt = now
+                )
+            )
+            grading
         }
     }
 
@@ -828,6 +939,9 @@ class MobileSyncRepository(
 
     companion object {
         private const val REMOTE_PASSWORD_PLACEHOLDER = "server-account"
+
+        /** Ключ-заглушка для материала, который ещё не скачан с сервера. */
+        private const val SERVER_MATERIAL_PREFIX = "materials/server/"
     }
 }
 

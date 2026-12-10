@@ -333,12 +333,29 @@ class AuthRepository(
     }
 
     /**
-     * Удаление аккаунта (требование App Store/Google Play): аккаунт сразу скрывается,
-     * данные удаляются/анонимизируются по расписанию не раньше `purgeAfter`.
+     * Удаление аккаунта (требование App Store/Google Play).
+     *
+     * Сначала сервер: без его подтверждения аккаунт не «удаляется» только на телефоне,
+     * иначе данные разъедутся с веб-версией и другими клиентами. При ошибке сервера
+     * возвращаем её в UI и оставляем аккаунт. После успеха чистим локальный кэш:
+     * аккаунт сразу скрывается, данные удаляются/анонимизируются не раньше `purgeAfter`.
      */
-    suspend fun requestAccountDeletion(userId: String, reason: String?): Boolean {
-        val user = userDao.getById(userId) ?: return false
-        if (user.isProtected) return false
+    suspend fun requestAccountDeletion(userId: String, reason: String?): Result<Unit> {
+        val user = userDao.getById(userId)
+            ?: return Result.failure(IllegalStateException("Профиль не найден"))
+        if (user.isProtected) {
+            return Result.failure(
+                IllegalStateException("Защищённую учётную запись удалить нельзя")
+            )
+        }
+
+        when (val remote = mobileSync?.deleteAccount()) {
+            is RemoteResult.Success -> Unit
+            is RemoteResult.Failure -> return Result.failure(IllegalStateException(remote.message))
+            else -> return Result.failure(
+                IllegalStateException("Нет связи с сервером. Аккаунт не удалён — повторите позже.")
+            )
+        }
 
         val now = nowMillis()
         val purgeAfter = now + DELETION_GRACE_DAYS * 24L * 60L * 60L * 1000L
@@ -364,8 +381,9 @@ class AuthRepository(
             before = auditRepository.snapshot("email" to user.email),
             after = auditRepository.snapshot("purgeAfter" to purgeAfter, "self" to true)
         )
+        mobileSync?.logout()
         sessionManager.clearSession()
-        return true
+        return Result.success(Unit)
     }
 
     private suspend fun issueCode(user: UserEntity, purpose: VerificationPurpose): String? {

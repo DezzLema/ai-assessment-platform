@@ -33,9 +33,6 @@ import ru.ritg.assessmentvt.data.repository.AuditRepository
 import ru.ritg.assessmentvt.data.repository.AuthRepository
 import ru.ritg.assessmentvt.data.repository.ExamRepository
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
-import ru.ritg.assessmentvt.data.repository.MockAiEvaluator
-import ru.ritg.assessmentvt.data.repository.MockQuestionGenerator
-import ru.ritg.assessmentvt.data.repository.MockRepository
 import ru.ritg.assessmentvt.data.repository.UserAdminRepository
 import javax.inject.Singleton
 
@@ -350,10 +347,6 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideMockRepository(): MockRepository = MockRepository()
-
-    @Provides
-    @Singleton
     fun provideOllamaClient(): OllamaClient = OllamaClient()
 
     @Provides
@@ -367,6 +360,10 @@ object AppModule {
     /**
      * Здесь регистрируются все доступные ИИ-модели.
      * Первая модель в списке используется по умолчанию.
+     *
+     * В боевых путях только Ollama: классы-заглушки (MockRepository, MockQuestionGenerator,
+     * MockAiEvaluator) остаются в коде как образец для тестов, но в DI не подключаются,
+     * поэтому пользователь не может выбрать «демо-модель».
      */
     @Provides
     @Singleton
@@ -376,8 +373,6 @@ object AppModule {
         materialTextExtractor: MaterialTextExtractor,
         promptRepository: PromptRepository
     ): AiModelRegistry {
-        val mockGenerator = MockQuestionGenerator()
-        val mockEvaluator = MockAiEvaluator()
         val ollamaGenerator = OllamaQuestionGenerator(
             client = ollamaClient,
             settingsRepository = aiSettingsRepository,
@@ -396,32 +391,20 @@ object AppModule {
                     id = ollamaGenerator.modelId,
                     title = ollamaGenerator.modelTitle,
                     description = "Пишет вопросы по материалам через локальную Ollama"
-                ),
-                AiModelInfo(
-                    id = mockGenerator.modelId,
-                    title = mockGenerator.modelTitle,
-                    description = "Генерирует вопросы по названиям материалов (временная заглушка)"
                 )
             ),
             generators = mapOf(
-                ollamaGenerator.modelId to ollamaGenerator,
-                mockGenerator.modelId to mockGenerator
+                ollamaGenerator.modelId to ollamaGenerator
             ),
             evaluationModels = listOf(
                 AiModelInfo(
                     id = ollamaEvaluator.modelId,
                     title = ollamaEvaluator.modelTitle,
                     description = "Проверяет ответы по ключевым пунктам через локальную Ollama"
-                ),
-                AiModelInfo(
-                    id = mockEvaluator.modelId,
-                    title = mockEvaluator.modelTitle,
-                    description = "Простая проверка длины ответа (временная заглушка)"
                 )
             ),
             evaluators = mapOf(
-                ollamaEvaluator.modelId to ollamaEvaluator,
-                mockEvaluator.modelId to mockEvaluator
+                ollamaEvaluator.modelId to ollamaEvaluator
             )
         )
     }

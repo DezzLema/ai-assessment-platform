@@ -3,6 +3,7 @@ package ru.ritg.assessmentvt.data.remote
 import kotlinx.serialization.json.JsonObject
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -12,6 +13,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
+import retrofit2.http.Streaming
 
 /**
  * Контракт мобильного API (docs/integration-api.md в веб-ветке).
@@ -34,8 +36,28 @@ interface MobileApi {
     @POST("api/mobile/auth/logout")
     suspend fun logout(): MessageResponse
 
+    /**
+     * Удаление своего аккаунта (требование Google Play). Сервер скрывает учётную запись
+     * и запускает удаление данных; клиент очищает локальный кэш только после успеха.
+     */
+    @POST("api/mobile/auth/delete-account")
+    suspend fun deleteAccount(@Body body: JsonObject): MessageResponse
+
     @GET("api/mobile/bootstrap")
     suspend fun bootstrap(): BootstrapResponse
+
+    /** Материалы предмета, доступные студенту (только опубликованный активный предмет). */
+    @GET("api/mobile/subjects/{id}/materials")
+    suspend fun subjectMaterials(@Path("id") subjectId: String): MaterialsResponse
+
+    /** Скачивание файла материала: студенту — только материалы доступных предметов. */
+    @Streaming
+    @GET("api/mobile/materials/{id}/download")
+    suspend fun downloadMaterial(@Path("id") materialId: String): ResponseBody
+
+    /** Лог диалога попытки с сервера (вопрос → ответ → комментарий модели). */
+    @GET("api/mobile/attempts/{id}/messages")
+    suspend fun attemptMessages(@Path("id") attemptId: String): MessagesResponse
 
     @GET("api/mobile/admin/users")
     suspend fun adminUsers(): UsersResponse

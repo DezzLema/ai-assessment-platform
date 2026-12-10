@@ -14,6 +14,7 @@ import ru.ritg.assessmentritg.data.local.UserDao
 import ru.ritg.assessmentritg.data.local.UserEntity
 import ru.ritg.assessmentritg.data.model.Grading
 import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
+import ru.ritg.assessmentritg.data.repository.RemoteResult
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -27,6 +28,9 @@ sealed interface ProfileUiState {
     data object Loading : ProfileUiState
     data class Success(val user: UserEntity, val stats: ProfileStats) : ProfileUiState
     data class Error(val message: String) : ProfileUiState
+
+    /** Аккаунт удалён по запросу сотрудника. */
+    data object Deleted : ProfileUiState
 }
 
 @HiltViewModel
@@ -93,6 +97,31 @@ class ProfileViewModel @Inject constructor(
             savedId > 0 -> userDao.getUserById(savedId)
             savedEmail.isNotBlank() -> userDao.getUserByEmail(savedEmail)
             else -> null
+        }
+    }
+
+    /**
+     * Удаление аккаунта: сначала сервер (он скрывает учётную запись и запускает удаление
+     * данных), затем локальная очистка сессии и кэша. Если сервер отказал или недоступен,
+     * показываем ошибку и оставляем аккаунт — данные не должны разъезжаться с веб-версией.
+     */
+    fun deleteAccount(onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            _state.value = ProfileUiState.Loading
+            when (val remote = mobileSync.deleteAccount()) {
+                is RemoteResult.Success -> {
+                    mobileSync.logout()
+                    sessionManager.clearSession()
+                    _state.value = ProfileUiState.Deleted
+                    onDeleted()
+                }
+
+                is RemoteResult.Failure -> _state.value = ProfileUiState.Error(remote.message)
+
+                is RemoteResult.Skipped -> _state.value = ProfileUiState.Error(
+                    "Нет связи с сервером. Аккаунт не удалён — повторите позже."
+                )
+            }
         }
     }
 }

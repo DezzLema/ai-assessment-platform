@@ -36,6 +36,7 @@ fun DisciplineDetailScreen(
     viewModel: DisciplineDetailViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
+    val materialError by viewModel.materialError.collectAsState()
     val context = LocalContext.current
 
     LaunchedEffect(disciplineId) {
@@ -241,9 +242,23 @@ fun DisciplineDetailScreen(
                                 name = material.originalName,
                                 details = "${materialTypeLabel(material.mimeType, material.originalName)} • " +
                                     formatFileSize(material.sizeBytes),
-                                onClick = { openMaterial(context, material) }
+                                onClick = {
+                                    // Файл из веб-админки сначала скачивается, затем открывается.
+                                    viewModel.prepareMaterial(material) { ready ->
+                                        openMaterial(context, ready)
+                                    }
+                                }
                             )
                         }
+                    }
+
+                    materialError?.let { message ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = message,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(24.dp))

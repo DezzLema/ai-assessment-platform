@@ -181,7 +181,8 @@ interface AttemptDao {
                u.fullName AS userName,
                u.email AS userEmail,
                d.title AS userDirection,
-               s.title AS subjectTitle
+               s.title AS subjectTitle,
+               a.needsReview AS needsReview
         FROM attempts a
         LEFT JOIN users u ON u.id = a.userId
         LEFT JOIN directions d ON d.id = u.directionId
@@ -211,7 +212,8 @@ interface AttemptDao {
                u.fullName AS userName,
                u.email AS userEmail,
                d.title AS userDirection,
-               s.title AS subjectTitle
+               s.title AS subjectTitle,
+               a.needsReview AS needsReview
         FROM attempts a
         LEFT JOIN users u ON u.id = a.userId
         LEFT JOIN directions d ON d.id = u.directionId

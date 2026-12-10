@@ -52,6 +52,7 @@ import ru.ritg.assessmentritg.ui.components.InfoPill
 import ru.ritg.assessmentritg.ui.components.MaterialRow
 import ru.ritg.assessmentritg.ui.theme.gradeColor
 import ru.ritg.assessmentritg.utils.formatFileSize
+import ru.ritg.assessmentritg.utils.isAvailableFromInFuture
 import ru.ritg.assessmentritg.utils.isDeadlinePassed
 import ru.ritg.assessmentritg.utils.materialTypeLabel
 import ru.ritg.assessmentritg.utils.openMaterial
@@ -65,6 +66,7 @@ fun DisciplineDetailScreen(
     viewModel: DisciplineDetailViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
+    val materialError by viewModel.materialError.collectAsState()
     val context = LocalContext.current
 
     LaunchedEffect(disciplineId) {
@@ -73,7 +75,10 @@ fun DisciplineDetailScreen(
 
     val successState = state as? DisciplineDetailUiState.Success
     val deadlinePassed = successState?.subject?.deadline?.let { isDeadlinePassed(it) } ?: false
-    val canStart = successState != null && !deadlinePassed && successState.questionsToPass > 0
+    val notStarted = successState?.subject?.availableFrom
+        ?.let { isAvailableFromInFuture(it) } ?: false
+    val canStart = successState != null && !deadlinePassed && !notStarted &&
+        successState.questionsToPass > 0
 
     Scaffold(
         topBar = {
@@ -108,6 +113,7 @@ fun DisciplineDetailScreen(
                             successState == null -> "Начать аттестацию"
                             successState.questionsToPass == 0 -> "Вопросы не добавлены"
                             deadlinePassed -> "Срок прохождения истёк"
+                            notStarted -> "Доступ ещё не открыт"
                             else -> "Начать аттестацию"
                         },
                         onClick = onStartTest,
@@ -227,6 +233,7 @@ fun DisciplineDetailScreen(
                             Text(
                                 text = when {
                                     deadlinePassed -> "Срок истёк — доступ к аттестации закрыт"
+                                    notStarted -> "Доступ откроется ${subject.availableFrom}"
                                     subject.deadline.isBlank() -> "Срок сдачи не установлен"
                                     else -> "Срок сдачи до: ${subject.deadline}"
                                 },
@@ -267,9 +274,21 @@ fun DisciplineDetailScreen(
                                 name = material.originalName,
                                 details = "${materialTypeLabel(material.mimeType, material.originalName)} • " +
                                     formatFileSize(material.sizeBytes),
-                                onClick = { openMaterial(context, material) }
+                                onClick = {
+                                    // Файл из веб-админки сначала скачивается, затем открывается.
+                                    viewModel.prepareMaterial(material) { ready ->
+                                        openMaterial(context, ready)
+                                    }
+                                }
                             )
                             Spacer(Modifier.height(8.dp))
+                        }
+                        materialError?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
 

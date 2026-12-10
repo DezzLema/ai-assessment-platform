@@ -37,7 +37,17 @@ fun AdminPanelScreen(
     viewModel: AdminViewModel = hiltViewModel()
 ) {
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("Пользователи", "Предметы", "Вопросы", "Результаты", "ИИ")
+    val currentRole by viewModel.currentRole.collectAsState()
+    val isAdmin = currentRole == null || currentRole == UserRole.ADMIN
+    // Преподавателю недоступны «Пользователи» и создание/удаление предметов:
+    // сервер такие действия отклонит, поэтому UI их не предлагает.
+    val tabs = remember(isAdmin) {
+        if (isAdmin) {
+            listOf("Пользователи", "Предметы", "Вопросы", "Результаты", "ИИ")
+        } else {
+            listOf("Предметы", "Вопросы", "Результаты", "ИИ")
+        }
+    }
 
     val users by viewModel.users.collectAsState()
     val subjects by viewModel.subjects.collectAsState()
@@ -114,8 +124,18 @@ fun AdminPanelScreen(
             }
 
             when (selectedTab) {
-                0 -> UsersTab(users, directions, viewModel)
-                1 -> SubjectsTab(subjects, viewModel)
+                0 -> if (isAdmin) {
+                    UsersTab(users, directions, viewModel, canManageUsers = true)
+                } else {
+                    SubjectsTab(subjects, viewModel, canCreateOrDelete = false)
+                }
+
+                1 -> SubjectsTab(
+                    subjects = subjects,
+                    viewModel = viewModel,
+                    canCreateOrDelete = isAdmin
+                )
+
                 2 -> QuestionsTab(subjects, viewModel)
                 3 -> AdminResultsTab()
                 4 -> AiSettingsTab()
@@ -128,20 +148,30 @@ fun AdminPanelScreen(
 fun UsersTab(
     users: List<UserRow>,
     directions: List<DirectionEntity>,
-    viewModel: AdminViewModel
+    viewModel: AdminViewModel,
+    canManageUsers: Boolean = true
 ) {
     var showAddForm by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(if (showAddForm) "Скрыть форму" else "Добавить пользователя")
-        }
-        if (showAddForm) {
-            AddUserForm(directions = directions, onAdd = { name, email, pass, role, directionId ->
-                viewModel.addUser(name, email, pass, role, directionId)
-                showAddForm = false
-            })
+        if (canManageUsers) {
+            Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (showAddForm) "Скрыть форму" else "Добавить пользователя")
+            }
+            if (showAddForm) {
+                AddUserForm(directions = directions, onAdd = { name, email, pass, role, directionId ->
+                    viewModel.addUser(name, email, pass, role, directionId)
+                    showAddForm = false
+                })
+            }
+        } else {
+            Text(
+                text = "Список сотрудников. Создание и удаление учётных записей доступно " +
+                    "только администратору.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         Spacer(modifier = Modifier.height(16.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,12 +189,14 @@ fun UsersTab(
                                 Text(user.directionTitle, fontSize = 12.sp)
                             }
                         }
-                        IconButton(onClick = { viewModel.deleteUser(user.id) }) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Удалить",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (canManageUsers) {
+                            IconButton(onClick = { viewModel.deleteUser(user.id) }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Удалить",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -261,23 +293,36 @@ fun AddUserForm(
 }
 
 @Composable
-fun SubjectsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
+fun SubjectsTab(
+    subjects: List<SubjectCard>,
+    viewModel: AdminViewModel,
+    canCreateOrDelete: Boolean = true
+) {
     var showAddForm by remember { mutableStateOf(false) }
     var editingSubject by remember { mutableStateOf<SubjectCard?>(null) }
     val materialsState by viewModel.materialsState.collectAsState()
     val materialSubject = subjects.firstOrNull { it.subjectId == materialsState.subjectId }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(if (showAddForm) "Скрыть форму" else "Добавить предмет")
-        }
-        if (showAddForm) {
-            AddSubjectForm(onAdd = { title, desc, deadline, time, count ->
-                viewModel.addSubject(title, desc, deadline, time, count)
-                showAddForm = false
-            })
+        if (canCreateOrDelete) {
+            Button(onClick = { showAddForm = !showAddForm }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (showAddForm) "Скрыть форму" else "Добавить предмет")
+            }
+            if (showAddForm) {
+                AddSubjectForm(onAdd = { title, desc, deadline, time, count ->
+                    viewModel.addSubject(title, desc, deadline, time, count)
+                    showAddForm = false
+                })
+            }
+        } else {
+            Text(
+                text = "Предметы и их настройки. Создание и удаление предметов доступно " +
+                    "только администратору.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         Spacer(modifier = Modifier.height(16.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -310,12 +355,14 @@ fun SubjectsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { viewModel.deleteSubject(subject) }) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Удалить",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (canCreateOrDelete) {
+                            IconButton(onClick = { viewModel.deleteSubject(subject) }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Удалить",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }

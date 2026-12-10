@@ -1,4 +1,4 @@
-# Android Studio / IntelliJ
+﻿# Android Studio / IntelliJ
 *.iml
 .idea/
 .gradle/
@@ -23,3 +23,6 @@ artifacts/
 
 # Kotlin build cache
 .kotlin/
+
+# Ключи подписи релиза (см. keystore.properties.example)
+keystore.properties

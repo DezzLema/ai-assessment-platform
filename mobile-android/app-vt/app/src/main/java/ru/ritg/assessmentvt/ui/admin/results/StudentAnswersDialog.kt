@@ -20,6 +20,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import ru.ritg.assessmentvt.data.local.DialogMessageEntity
+import ru.ritg.assessmentvt.data.local.MessageRole
+import ru.ritg.assessmentvt.data.local.MessageType
 import ru.ritg.assessmentvt.data.model.Grade
 import ru.ritg.assessmentvt.data.model.Grading
 import ru.ritg.assessmentvt.utils.formatDateTime
@@ -34,6 +37,7 @@ import ru.ritg.assessmentvt.utils.initialsOf
 fun StudentAnswersDialog(
     target: AnswersTarget,
     attempts: List<AttemptAnswers>,
+    dialogByAttempt: Map<String, List<DialogMessageEntity>> = emptyMap(),
     isLoading: Boolean,
     onDismiss: () -> Unit
 ) {
@@ -125,7 +129,10 @@ fun StudentAnswersDialog(
                             item(key = "no-saved-answers") { NoSavedAnswersBanner() }
                         }
                         items(items = attempts, key = { it.attemptId }) { attempt ->
-                            AttemptAnswersCard(attempt)
+                            AttemptAnswersCard(
+                                attempt = attempt,
+                                dialog = dialogByAttempt[attempt.attemptId].orEmpty()
+                            )
                         }
                     }
                 }
@@ -180,7 +187,10 @@ private fun ColumnScope.NoAnswersState() {
 }
 
 @Composable
-private fun AttemptAnswersCard(attempt: AttemptAnswers) {
+private fun AttemptAnswersCard(
+    attempt: AttemptAnswers,
+    dialog: List<DialogMessageEntity> = emptyList()
+) {
     val grade = Grading.gradeFor(attempt.score)
 
     Card(
@@ -244,7 +254,58 @@ private fun AttemptAnswersCard(attempt: AttemptAnswers) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            if (dialog.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Журнал диалога",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                dialog.forEach { message ->
+                    DialogMessageLine(message)
+                }
+            }
         }
+    }
+}
+
+/**
+ * Строка журнала диалога попытки: вопрос ассистента, ответ студента, комментарий модели.
+ * Только чтение — журнал формируется при проверке попытки.
+ */
+@Composable
+private fun DialogMessageLine(message: DialogMessageEntity) {
+    val label = when {
+        message.messageType == MessageType.QUESTION -> "Вопрос"
+        message.messageType == MessageType.ANSWER -> "Ответ"
+        message.messageType == MessageType.FEEDBACK -> "Модель"
+        else -> "Система"
+    }
+    val accent = when (message.role) {
+        MessageRole.USER -> MaterialTheme.colorScheme.tertiary
+        MessageRole.ASSISTANT -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Column(modifier = Modifier.padding(vertical = 3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "$label · ${formatDateTime(message.createdAt)}",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = accent
+            )
+        }
+        Text(
+            text = message.content.ifBlank { "—" },
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

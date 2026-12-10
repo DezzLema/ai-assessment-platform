@@ -17,9 +17,11 @@ import ru.ritg.assessmentritg.data.remote.MobileApi
 import ru.ritg.assessmentritg.data.remote.MobileApiFactory
 import ru.ritg.assessmentritg.data.remote.TokenStore
 import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
-import ru.ritg.assessmentritg.data.repository.MockAiEvaluator
-import ru.ritg.assessmentritg.data.repository.MockQuestionGenerator
 import javax.inject.Singleton
+
+/** Коды серверных моделей: локальных реализаций у них нет (см. provideAiModelRegistry). */
+private const val SERVER_GENERATION_MODEL = "server-generator"
+private const val SERVER_EVALUATION_MODEL = "server-evaluator"
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -92,34 +94,31 @@ object AppModule {
         }
     }
 
+    /**
+     * Генерация вопросов и проверка ответов в app-ritg выполняются сервером (ai-agent),
+     * поэтому локальные реализации не регистрируются: только описания моделей для
+     * экрана настроек. Заглушки Mock* остаются в коде, но в DI не подключаются.
+     */
     @Provides
     @Singleton
-    fun provideAiModelRegistry(): AiModelRegistry {
-        val questionGenerator = MockQuestionGenerator()
-        val answerEvaluator = MockAiEvaluator()
-
-        // TODO(ai): после переноса настроек ИИ на сервер здесь должны появиться серверные
-        // модели; сейчас генерация/проверка работают на локальных заглушках, а настройки
-        // ИИ из веб-админки в app-ritg не приезжают.
-        return AiModelRegistry(
-            generationModels = listOf(
-                AiModelInfo(
-                    id = questionGenerator.modelId,
-                    title = questionGenerator.modelTitle,
-                    description = "Генерирует вопросы по материалам аттестации (временная заглушка)"
-                )
-            ),
-            generators = mapOf(questionGenerator.modelId to questionGenerator),
-            evaluationModels = listOf(
-                AiModelInfo(
-                    id = answerEvaluator.modelId,
-                    title = answerEvaluator.modelTitle,
-                    description = "Проверяет ответы после завершения аттестации (временная заглушка)"
-                )
-            ),
-            evaluators = mapOf(answerEvaluator.modelId to answerEvaluator)
-        )
-    }
+    fun provideAiModelRegistry(): AiModelRegistry = AiModelRegistry(
+        generationModels = listOf(
+            AiModelInfo(
+                id = SERVER_GENERATION_MODEL,
+                title = "Серверная генерация (ai-agent)",
+                description = "Создаёт вопросы по материалам аттестации на сервере; банк общий с веб-админкой"
+            )
+        ),
+        generators = emptyMap(),
+        evaluationModels = listOf(
+            AiModelInfo(
+                id = SERVER_EVALUATION_MODEL,
+                title = "Серверная проверка (ai-agent)",
+                description = "Проверяет ответы по ключевым пунктам при загрузке попытки"
+            )
+        ),
+        evaluators = emptyMap()
+    )
 
     @Provides
     @Singleton
@@ -132,6 +131,38 @@ object AppModule {
         defaultEvaluationModelId = aiModelRegistry.defaultEvaluationModelId
     )
 
+    /**
+     * v8 → v9: прогресс попытки в Room, комментарий модели в журнале диалога,
+     * «доступ с» у аттестации и авторитетные баллы сервера у попытки.
+     * Миграция аддитивная: существующие данные не теряются.
+     */
+    private val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `exam_progress` (" +
+                    "`subjectId` INTEGER NOT NULL, " +
+                    "`attemptExternalId` TEXT NOT NULL, " +
+                    "`questionsJson` TEXT NOT NULL, " +
+                    "`answersJson` TEXT NOT NULL, " +
+                    "`skippedJson` TEXT NOT NULL, " +
+                    "`visitedJson` TEXT NOT NULL, " +
+                    "`currentIndex` INTEGER NOT NULL, " +
+                    "`startedAt` INTEGER NOT NULL, " +
+                    "`expiresAt` INTEGER NOT NULL, " +
+                    "`updatedAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`subjectId`))"
+            )
+            db.execSQL("ALTER TABLE `dialog_logs` ADD COLUMN `modelFeedback` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `dialog_logs` ADD COLUMN `skipped` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `subjects` ADD COLUMN `availableFrom` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `attempts` ADD COLUMN `percent` REAL")
+            db.execSQL("ALTER TABLE `attempts` ADD COLUMN `gradeCode` TEXT")
+            db.execSQL("ALTER TABLE `attempts` ADD COLUMN `earnedPoints` REAL")
+            db.execSQL("ALTER TABLE `attempts` ADD COLUMN `maxPoints` REAL")
+            db.execSQL("ALTER TABLE `attempts` ADD COLUMN `needsReview` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase {
@@ -141,7 +172,7 @@ object AppModule {
             "assessment_database"
         )
             // Только аддитивные миграции: данные пользователя не стираются.
-            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
             .build()
     }
 
@@ -167,6 +198,8 @@ object AppModule {
     fun provideMaterialDao(db: AppDatabase): MaterialDao = db.materialDao()
     @Provides
     fun provideDirectionDao(db: AppDatabase): DirectionDao = db.directionDao()
+    @Provides
+    fun provideExamProgressDao(db: AppDatabase): ExamProgressDao = db.examProgressDao()
 
     // --- Сеть ---
 

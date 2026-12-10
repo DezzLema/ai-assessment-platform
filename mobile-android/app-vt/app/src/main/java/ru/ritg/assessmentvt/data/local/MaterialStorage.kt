@@ -98,6 +98,20 @@ class MaterialStorage(private val context: Context) {
 
     fun fileFor(material: MaterialEntity): File = File(context.filesDir, material.storageKey)
 
+    /** Корень приватного хранилища: нужен, чтобы получить относительный ключ файла. */
+    val filesDir: File get() = context.filesDir
+
+    /**
+     * Новый файл под материал, скачанный с сервера: уникальное имя в каталоге предмета.
+     * Ключ хранилища строится так же, как при загрузке (см. [save]).
+     */
+    fun newFileFor(subjectId: String, originalName: String): File {
+        val safeName = sanitizeFileName(originalName)
+        val target = File(context.filesDir, "materials/$subjectId/${UUID.randomUUID()}_$safeName")
+        target.parentFile?.mkdirs()
+        return target
+    }
+
     fun delete(material: MaterialEntity) {
         fileFor(material).delete()
     }

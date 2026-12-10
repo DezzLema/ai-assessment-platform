@@ -156,6 +156,7 @@ fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
         StudentAnswersDialog(
             target = answersTarget,
             attempts = state.answers,
+            dialogByAttempt = state.dialogByAttempt,
             isLoading = state.answersLoading,
             onDismiss = viewModel::closeAnswers
         )
@@ -458,6 +459,10 @@ private fun SubjectResultCard(
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
+                    if (student.needsReview) {
+                        ReviewPill()
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     Text(
                         text = "${student.bestScore}%",
                         fontSize = 14.sp,
@@ -653,6 +658,10 @@ private fun StudentResultCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (discipline.needsReview) {
+                        ReviewPill()
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     Text(
                         text = "${discipline.bestScore}%",
                         fontSize = 14.sp,
@@ -670,6 +679,22 @@ private fun StudentResultCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReviewPill() {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Text(
+            text = "Ожидает проверки",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
     }
 }
 

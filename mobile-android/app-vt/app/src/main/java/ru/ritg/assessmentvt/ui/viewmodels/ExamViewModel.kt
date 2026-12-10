@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.local.DialogDao
+import ru.ritg.assessmentvt.data.local.DialogMessageEntity
 import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.model.ExamState
 import ru.ritg.assessmentvt.data.model.Question
@@ -32,11 +34,16 @@ import kotlin.math.roundToInt
 @HiltViewModel
 class ExamViewModel @Inject constructor(
     private val examRepository: ExamRepository,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val dialogDao: DialogDao
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ExamState())
     val state: StateFlow<ExamState> = _state.asStateFlow()
+
+    /** Лог диалога текущей попытки для экрана результатов (только чтение). */
+    private val _dialogLog = MutableStateFlow<List<DialogMessageEntity>>(emptyList())
+    val dialogLog: StateFlow<List<DialogMessageEntity>> = _dialogLog.asStateFlow()
 
     private var timerJob: Job? = null
     private var saveJob: Job? = null
@@ -213,13 +220,22 @@ class ExamViewModel @Inject constructor(
                             )
                         }
                         val score = outcome.attempt.percent?.roundToInt() ?: 0
+                        // Баллы авторитетны, только когда их подтвердил сервер:
+                        // иначе попытка остаётся «ожидает проверки» без итоговой оценки.
+                        val needsReview = outcome.attempt.needsReview ||
+                            outcome.attempt.percent == null
                         _state.update {
                             it.copy(
                                 isFinished = true,
                                 isChecking = false,
                                 checkedCount = results.size,
                                 score = score,
-                                results = results
+                                gradeCode = outcome.attempt.gradeCode,
+                                earnedPoints = outcome.attempt.earnedPoints,
+                                maxPoints = outcome.attempt.maxPoints,
+                                needsReview = needsReview,
+                                results = results,
+                                attemptId = outcome.attempt.id
                             )
                         }
                     }
@@ -243,6 +259,18 @@ class ExamViewModel @Inject constructor(
         super.onCleared()
         timerJob?.cancel()
         saveJob?.cancel()
+    }
+
+    /** Подгружает журнал диалога попытки: вопрос, ответ пользователя, комментарий модели. */
+    fun loadDialogLog(attemptId: String? = _state.value.attemptId) {
+        val id = attemptId ?: return
+        viewModelScope.launch {
+            _dialogLog.value = runCatching { dialogDao.forAttempt(id) }.getOrDefault(emptyList())
+        }
+    }
+
+    fun clearDialogLog() {
+        _dialogLog.value = emptyList()
     }
 
     private companion object {

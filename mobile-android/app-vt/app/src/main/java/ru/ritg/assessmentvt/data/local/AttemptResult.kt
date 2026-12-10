@@ -17,5 +17,7 @@ data class AttemptResult(
     val userName: String?,
     val userEmail: String?,
     val userDirection: String?,
-    val subjectTitle: String?
+    val subjectTitle: String?,
+    /** Сервер ещё не подтвердил баллы — в статистике показываем «ожидает проверки». */
+    val needsReview: Boolean = false
 )

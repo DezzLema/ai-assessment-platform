@@ -29,6 +29,7 @@ fun EditSubjectDialog(
     var title by remember(subject.id) { mutableStateOf(subject.title) }
     var description by remember(subject.id) { mutableStateOf(subject.description) }
     var deadline by remember(subject.id) { mutableStateOf(subject.deadline) }
+    var availableFrom by remember(subject.id) { mutableStateOf(subject.availableFrom) }
     var timeLimit by remember(subject.id) { mutableStateOf(subject.timeLimitMinutes.toString()) }
     var questionsCount by remember(subject.id) { mutableStateOf(subject.questionsCount.toString()) }
 
@@ -76,6 +77,23 @@ fun EditSubjectDialog(
                     colors = brandFieldColors()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = availableFrom,
+                    onValueChange = { availableFrom = it },
+                    label = { Text("Доступ с (ДД.ММ.ГГГГ)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = brandFieldColors()
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Дата «доступ с» уходит на сервер: до неё сотрудник не сможет начать аттестацию. " +
+                        "Пустое поле — доступ без ограничения.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -116,6 +134,7 @@ fun EditSubjectDialog(
                             title = title.trim(),
                             description = description.trim(),
                             deadline = deadline.trim(),
+                            availableFrom = availableFrom.trim(),
                             timeLimitMinutes = timeLimit.toIntOrNull()?.coerceAtLeast(1)
                                 ?: subject.timeLimitMinutes,
                             questionsCount = questionsCount.toIntOrNull()?.coerceAtLeast(0)

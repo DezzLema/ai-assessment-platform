@@ -3,6 +3,7 @@ package ru.ritg.assessmentritg.data.remote
 import kotlinx.serialization.json.JsonObject
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -12,6 +13,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
+import retrofit2.http.Streaming
 
 /**
  * Контракт мобильного API (docs/integration-api.md в веб-ветке).
@@ -37,8 +39,29 @@ interface MobileApi {
     @POST("api/mobile/auth/logout")
     suspend fun logout(): MessageResponse
 
+    /** Удаление своего аккаунта: сервер скрывает учётную запись, клиент чистит кэш. */
+    @POST("api/mobile/auth/delete-account")
+    suspend fun deleteAccount(@Body body: JsonObject): MessageResponse
+
     @GET("api/mobile/bootstrap")
     suspend fun bootstrap(): BootstrapResponse
+
+    /** Вопросы предмета для прохождения аттестации (без правильных ответов). */
+    @GET("api/mobile/subjects/{id}/questions")
+    suspend fun subjectQuestionsForExam(@Path("id") subjectId: String): QuestionsResponse
+
+    /** Материалы предмета, доступные сотруднику. */
+    @GET("api/mobile/subjects/{id}/materials")
+    suspend fun subjectMaterials(@Path("id") subjectId: String): MaterialsResponse
+
+    /** Скачивание файла материала (только материалы доступных предметов). */
+    @Streaming
+    @GET("api/mobile/materials/{id}/download")
+    suspend fun downloadMaterial(@Path("id") materialId: String): ResponseBody
+
+    /** Лог диалога попытки с сервера. */
+    @GET("api/mobile/attempts/{id}/messages")
+    suspend fun attemptMessages(@Path("id") attemptId: String): MessagesResponse
 
     @GET("api/mobile/admin/users")
     suspend fun adminUsers(): UsersResponse
@@ -72,6 +95,16 @@ interface MobileApi {
         @Path("id") subjectId: String,
         @Body body: JsonObject
     ): QuestionResponse
+
+    /**
+     * Генерация вопросов по материалам предмета на сервере (ai-agent).
+     * Доступно администратору и преподавателю; созданные вопросы сохраняются в банк.
+     */
+    @POST("api/mobile/admin/subjects/{id}/questions/generate")
+    suspend fun generateQuestions(
+        @Path("id") subjectId: String,
+        @Body body: JsonObject
+    ): QuestionsResponse
 
     @PATCH("api/mobile/admin/subjects/{id}/questions/{questionId}")
     suspend fun updateQuestion(

@@ -86,12 +86,13 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Overline("Подключение моделей", color = MaterialTheme.colorScheme.primary)
+                Overline("Как это работает", color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Сейчас используется заглушка. Реализуйте QuestionGenerator " +
-                        "или AnswerEvaluator и добавьте модель в AiModelRegistry — она появится " +
-                        "в этих списках автоматически.",
+                    text = "Генерация вопросов и проверка ответов выполняются на сервере " +
+                        "(ai-agent + Ollama). Модели и промпты настраиваются в веб-админке; " +
+                        "здесь показаны модели, которые применяет сервер. Локальных заглушек " +
+                        "в рабочем приложении нет.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )

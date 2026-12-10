@@ -15,13 +15,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ritg.assessmentritg.data.ai.AiModelRegistry
 import ru.ritg.assessmentritg.data.ai.AiSettingsRepository
-import ru.ritg.assessmentritg.data.ai.MaterialSource
-import ru.ritg.assessmentritg.data.ai.QuestionGenerationRequest
 import ru.ritg.assessmentritg.data.local.DirectionDao
 import ru.ritg.assessmentritg.data.local.MaterialDao
 import ru.ritg.assessmentritg.data.local.MaterialEntity
 import ru.ritg.assessmentritg.data.local.MaterialStorage
 import ru.ritg.assessmentritg.data.local.QuestionEntity
+import ru.ritg.assessmentritg.data.local.SessionManager
 import ru.ritg.assessmentritg.data.local.SubjectDao
 import ru.ritg.assessmentritg.data.local.SubjectEntity
 import ru.ritg.assessmentritg.data.local.UserDao
@@ -59,11 +58,35 @@ class AdminViewModel @Inject constructor(
     private val materialStorage: MaterialStorage,
     private val aiSettingsRepository: AiSettingsRepository,
     private val aiModelRegistry: AiModelRegistry,
+    private val sessionManager: SessionManager,
     private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _users = MutableStateFlow<List<UserEntity>>(emptyList())
     val users: StateFlow<List<UserEntity>> = _users
+
+    /**
+     * Роль текущего пользователя: преподавателю недоступны создание/удаление
+     * пользователей и аттестаций. Сервер проверяет права сам, UI лишь не предлагает
+     * запрещённые действия.
+     */
+    private val _currentRole = MutableStateFlow<String?>(null)
+    val currentRole: StateFlow<String?> = _currentRole.asStateFlow()
+
+    init {
+        viewModelScope.launch { _currentRole.value = resolveCurrentRole() }
+    }
+
+    private suspend fun resolveCurrentRole(): String? {
+        val id = sessionManager.userId.first()
+        val email = sessionManager.userEmail.first()
+        val user = when {
+            id > 0 -> userDao.getUserById(id)
+            email.isNotBlank() -> userDao.getUserByEmail(email)
+            else -> null
+        }
+        return user?.role
+    }
 
     /**
      * Направления из серверного справочника: именно их названия принимает API.
@@ -361,81 +384,42 @@ class AdminViewModel @Inject constructor(
         _generationState.value = QuestionGenerationState.Idle
     }
 
+    /**
+     * Генерация вопросов по материалам аттестации — на сервере (ai-agent).
+     * Сервер сохраняет вопросы в банк, поэтому веб-админка сразу видит тот же набор.
+     */
     fun generateQuestions(subjectId: Int, count: Int) {
         viewModelScope.launch {
             _generationState.value = QuestionGenerationState.Loading
-            try {
-                val subject = subjectDao.getSubjectById(subjectId)
-                    ?: throw IllegalStateException("Аттестация не найдена")
-
-                if (subject.externalId.isBlank()) {
-                    _generationState.value = QuestionGenerationState.Error(
-                        "Аттестация не сохранена на сервере — вопросы некуда сохранить"
-                    )
-                    return@launch
-                }
-
-                val materials = materialDao.getForSubject(subjectId)
-                if (materials.isEmpty()) {
-                    _generationState.value = QuestionGenerationState.Error(
-                        "Сначала прикрепите материалы к аттестации"
-                    )
-                    return@launch
-                }
-
-                val modelId = aiSettingsRepository.generationModelId.first()
-                val generator = aiModelRegistry.questionGenerator(modelId)
-
-                val generated = generator.generate(
-                    QuestionGenerationRequest(
-                        subjectTitle = subject.title,
-                        subjectDescription = subject.description,
-                        materials = materials.map { material ->
-                            MaterialSource(
-                                fileName = material.originalName,
-                                mimeType = material.mimeType,
-                                filePath = materialStorage.fileFor(material).absolutePath
-                            )
-                        },
-                        count = count.coerceIn(1, MAX_GENERATED_QUESTIONS)
-                    )
-                )
-
-                // Сгенерированные вопросы тоже сохраняем через сервер, чтобы веб-админка
-                // видела тот же банк вопросов.
-                var saved = 0
-                for (text in generated) {
-                    val question = QuestionEntity(
-                        subjectId = subjectId,
-                        text = text,
-                        isGenerated = true
-                    )
-
-                    when (val remote = mobileSync.createQuestion(subject, question)) {
-                        is RemoteResult.Success -> {
-                            subjectDao.insertQuestion(question.copy(externalId = remote.value))
-                            saved++
-                        }
-
-                        is RemoteResult.Failure -> {
-                            _generationState.value = QuestionGenerationState.Error(remote.message)
-                            loadQuestionsForSubject(subjectId)
-                            return@launch
-                        }
-
-                        is RemoteResult.Skipped -> {
-                            subjectDao.insertQuestion(question)
-                            saved++
-                        }
-                    }
-                }
-
-                _generationState.value = QuestionGenerationState.Success(saved)
-                loadQuestionsForSubject(subjectId)
-            } catch (e: Exception) {
+            val subject = subjectDao.getSubjectById(subjectId)
+            if (subject == null) {
+                _generationState.value = QuestionGenerationState.Error("Аттестация не найдена")
+                return@launch
+            }
+            if (subject.externalId.isBlank()) {
                 _generationState.value = QuestionGenerationState.Error(
-                    e.message ?: "Не удалось сгенерировать вопросы"
+                    "Аттестация не сохранена на сервере — вопросы некуда сохранить"
                 )
+                return@launch
+            }
+            if (count <= 0) {
+                _generationState.value = QuestionGenerationState.Error(
+                    "Укажите, сколько вопросов создать"
+                )
+                return@launch
+            }
+
+            when (val remote = mobileSync.generateQuestions(subject, count)) {
+                is RemoteResult.Success -> {
+                    _generationState.value = QuestionGenerationState.Success(remote.value)
+                    loadQuestionsForSubject(subjectId)
+                }
+
+                is RemoteResult.Failure -> _generationState.value =
+                    QuestionGenerationState.Error(remote.message)
+
+                is RemoteResult.Skipped -> _generationState.value =
+                    QuestionGenerationState.Error("Нет связи с сервером. Повторите позже.")
             }
         }
     }
@@ -444,8 +428,22 @@ class AdminViewModel @Inject constructor(
         _materialsState.value = MaterialsUiState(subjectId = subjectId, isLoading = true)
         viewModelScope.launch {
             try {
-                val materials = materialDao.getForSubject(subjectId)
-                _materialsState.update { it.copy(isLoading = false, materials = materials) }
+                val cached = materialDao.getForSubject(subjectId)
+                _materialsState.update { it.copy(isLoading = false, materials = cached) }
+
+                // Материалы, загруженные через веб-админку или другим клиентом.
+                val subject = subjectDao.getSubjectById(subjectId)
+                if (subject != null && subject.externalId.isNotBlank()) {
+                    when (val remote = mobileSync.pullSubjectMaterials(subject)) {
+                        is RemoteResult.Failure ->
+                            _materialsState.update { it.copy(error = remote.message) }
+
+                        else -> Unit
+                    }
+                    _materialsState.update {
+                        it.copy(materials = materialDao.getForSubject(subjectId))
+                    }
+                }
             } catch (e: Exception) {
                 _materialsState.update {
                     it.copy(
@@ -453,6 +451,25 @@ class AdminViewModel @Inject constructor(
                         error = e.message ?: "Ошибка загрузки материалов"
                     )
                 }
+            }
+        }
+    }
+
+    /** Скачивает материал с сервера и отдаёт файл в UI для открытия. */
+    fun downloadMaterial(material: MaterialEntity, onReady: (MaterialEntity) -> Unit) {
+        viewModelScope.launch {
+            _materialsState.update { it.copy(error = null) }
+            when (val remote = mobileSync.downloadMaterial(material)) {
+                is RemoteResult.Success -> {
+                    val updated = materialDao.getByExternalId(material.externalId) ?: material
+                    onReady(updated)
+                }
+
+                is RemoteResult.Failure ->
+                    _materialsState.update { it.copy(error = remote.message) }
+
+                is RemoteResult.Skipped ->
+                    _materialsState.update { it.copy(error = "Нет связи с сервером") }
             }
         }
     }
@@ -530,7 +547,6 @@ class AdminViewModel @Inject constructor(
     }
 
     private companion object {
-        const val MAX_GENERATED_QUESTIONS = 100
         const val MIN_PASSWORD_LENGTH = 8
         val EMAIL_PATTERN = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$")
     }

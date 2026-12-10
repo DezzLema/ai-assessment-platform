@@ -10,6 +10,20 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
+    <!--
+        Android 11+ (API 30) требует явно объявлять пакеты, к которым обращаемся:
+        системный синтез речи и сервис распознавания речи. Иначе TTS/STT
+        не видны приложению и голосовой ввод молча не работает.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:name=".AssessmentApplication"
         android:allowBackup="false"

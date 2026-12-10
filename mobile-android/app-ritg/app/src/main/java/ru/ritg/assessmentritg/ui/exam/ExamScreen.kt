@@ -99,11 +99,6 @@ fun ExamScreen(
         viewModel.loadExam(disciplineId)
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { isGranted -> }
-    )
-
     val voiceManager = remember {
         VoiceManager(
             context = context,
@@ -116,6 +111,81 @@ fun ExamScreen(
                 }
             },
             onSpeechError = { error -> println("Voice Error: $error") }
+        )
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { isGranted ->
+            if (isGranted) {
+                voiceManager.startListening()
+            }
+        }
+    )
+
+    // Объясняем, зачем микрофон, и только потом показываем системный запрос.
+    // После выдачи разрешения запись начинается сразу — второе нажатие не нужно.
+    var showMicRationale by remember { mutableStateOf(false) }
+    val activity = context as? android.app.Activity
+    val requestVoice: () -> Unit = {
+        when {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED -> voiceManager.startListening()
+
+            activity?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) ==
+                true -> showMicRationale = true
+
+            else -> permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    if (showMicRationale) {
+        AlertDialog(
+            onDismissRequest = { showMicRationale = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("Доступ к микрофону") },
+            text = {
+                Text(
+                    text = androidx.compose.ui.res.stringResource(
+                        ru.ritg.assessmentritg.R.string.mic_permission_rationale
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showMicRationale = false
+                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                ) {
+                    Text("Разрешить", color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMicRationale = false }) {
+                    Text("Не сейчас", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    var showDialogLog by remember { mutableStateOf(false) }
+    val dialogLogs by viewModel.dialogLogs.collectAsState()
+
+    if (showDialogLog) {
+        ru.ritg.assessmentritg.ui.components.DialogLogDialog(
+            title = "Журнал диалога",
+            subtitle = state.disciplineTitle.ifBlank { "Аттестация" },
+            logs = dialogLogs,
+            onDismiss = {
+                showDialogLog = false
+                viewModel.clearDialogLog()
+            }
         )
     }
 
@@ -174,7 +244,14 @@ fun ExamScreen(
         when {
             state.isLoading -> LoadingView()
 
-        state.isFinished -> ResultView(state = state, onFinish = onFinish)
+        state.isFinished -> ResultView(
+            state = state,
+            onFinish = onFinish,
+            onOpenDialogLog = {
+                viewModel.loadDialogLog()
+                showDialogLog = true
+            }
+        )
 
         state.isChecking -> CheckingView(
             checkedCount = state.checkedCount,
@@ -234,17 +311,7 @@ fun ExamScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            onClick = {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
-                                    voiceManager.startListening()
-                                } else {
-                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            },
+                            onClick = requestVoice,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                         ) {
@@ -285,7 +352,7 @@ fun ExamScreen(
                     Spacer(Modifier.height(8.dp))
 
                     Text(
-                        text = "Ответы проверит ИИ после завершения аттестации. " +
+                        text = "Ответы проверит сервер после завершения аттестации. " +
                             "Вопрос можно пропустить и вернуться к нему позже.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -387,7 +454,7 @@ private fun CheckingView(checkedCount: Int, totalToCheck: Int) {
         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(24.dp))
         Text(
-            text = "ИИ проверяет ответы",
+            text = "Сервер проверяет ответы",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
@@ -412,9 +479,14 @@ private fun CheckingView(checkedCount: Int, totalToCheck: Int) {
 }
 
 @Composable
-private fun ResultView(state: ExamState, onFinish: () -> Unit) {
+private fun ResultView(
+    state: ExamState,
+    onFinish: () -> Unit,
+    onOpenDialogLog: () -> Unit
+) {
     val score = state.score ?: 0
     val grade = Grading.gradeFor(score)
+    val skippedCount = state.skippedQuestionIds.size
 
     Column(
         modifier = Modifier
@@ -429,7 +501,11 @@ private fun ResultView(state: ExamState, onFinish: () -> Unit) {
         Icon(
             imageVector = Icons.Filled.Verified,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = if (state.needsReview) {
+                MaterialTheme.colorScheme.tertiary
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
             modifier = Modifier.size(64.dp)
         )
 
@@ -444,37 +520,83 @@ private fun ResultView(state: ExamState, onFinish: () -> Unit) {
 
         Spacer(Modifier.height(8.dp))
 
-        Text(
-            text = "Итоговый балл: $score%",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(4.dp))
-
-        Text(
-            text = "Уровень ${grade.shortLabel} · ${grade.label}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
+        if (state.needsReview) {
+            // Баллы не подтверждены сервером: оценку не показываем.
+            Text(
+                text = "Ожидает проверки",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.tertiary,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (state.isOffline) {
+                    "Нет связи с сервером: попытка сохранена на устройстве и будет отправлена " +
+                        "при следующем запуске."
+                } else {
+                    "Сервер ещё не вернул баллы. Результат появится после проверки."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        } else {
+            Text(
+                text = "Итоговый балл: $score%",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Уровень ${state.gradeCode ?: grade.shortLabel} · ${grade.label}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            if (state.earnedPoints != null && state.maxPoints != null && state.maxPoints!! > 0.0) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Баллы: ${state.earnedPoints} из ${state.maxPoints} (рассчитано сервером)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
 
         Spacer(Modifier.height(10.dp))
 
         Text(
-            text = "Отвечено ${state.answers.count { it.value.isNotBlank() }} из ${state.questions.size} вопросов. " +
-                "Ответы проверены ИИ.",
+            text = "Отвечено ${state.answers.count { it.value.isNotBlank() }} из ${state.questions.size} вопросов" +
+                if (skippedCount > 0) " · пропущено: $skippedCount" else "",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+
+        state.errorMessage?.let { message ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center
+            )
+        }
 
         if (state.results.isNotEmpty()) {
             Spacer(Modifier.height(26.dp))
             BrandSectionEyebrow(
                 text = "Разбор ответов",
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                text = "Комментарии по вопросам пришли с сервера.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
@@ -492,7 +614,8 @@ private fun ResultView(state: ExamState, onFinish: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Вопрос ${index + 1}",
+                            text = "Вопрос ${index + 1}" +
+                                if (result.skipped) " · пропущен" else "",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -509,12 +632,36 @@ private fun ResultView(state: ExamState, onFinish: () -> Unit) {
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = result.feedback,
+                        text = result.feedback.ifBlank { "Комментарий не сохранён" },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+        } else if (!state.needsReview && state.results.isEmpty()) {
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "Разбор по вопросам сервер не прислал — итоговый балл показан выше.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        Surface(
+            onClick = onOpenDialogLog,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        ) {
+            Text(
+                text = "Журнал диалога",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+            )
         }
 
         Spacer(Modifier.height(26.dp))
@@ -731,19 +878,23 @@ private fun QuestionNavigator(
                 itemsIndexed(state.questions) { index, question ->
                     val isSelected = index == state.currentQuestionIndex
                     val isAnswered = !state.answers[question.id].isNullOrBlank()
+                    val isSkipped = state.skippedQuestionIds.contains(question.id) && !isAnswered
 
                     val borderColor = when {
                         isSelected -> MaterialTheme.colorScheme.primary
+                        isSkipped -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
                         isAnswered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                         else -> MaterialTheme.colorScheme.outline
                     }
                     val containerColor = when {
                         isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        isSkipped -> MaterialTheme.colorScheme.error.copy(alpha = 0.08f)
                         isAnswered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
                         else -> MaterialTheme.colorScheme.surface
                     }
                     val textColor = when {
                         isSelected || isAnswered -> MaterialTheme.colorScheme.primary
+                        isSkipped -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
 
@@ -772,7 +923,8 @@ private fun QuestionNavigator(
             Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "Синий контур — текущий вопрос, заливка — ответ уже сохранён.",
+                text = "Синий контур — текущий вопрос, заливка — ответ сохранён, " +
+                    "красный — вопрос пропущен.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

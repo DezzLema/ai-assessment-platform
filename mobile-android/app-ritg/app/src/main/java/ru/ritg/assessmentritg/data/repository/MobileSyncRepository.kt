@@ -1,8 +1,10 @@
 package ru.ritg.assessmentritg.data.repository
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -34,6 +36,7 @@ import ru.ritg.assessmentritg.data.local.UserDao
 import ru.ritg.assessmentritg.data.local.UserEntity
 import ru.ritg.assessmentritg.data.model.Grading
 import ru.ritg.assessmentritg.data.remote.ApiErrorDto
+import ru.ritg.assessmentritg.data.remote.AttemptQuestionDto
 import ru.ritg.assessmentritg.data.remote.BootstrapDto
 import ru.ritg.assessmentritg.data.remote.DirectionDto
 import ru.ritg.assessmentritg.data.remote.MobileApi
@@ -48,6 +51,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /** Результат обращения к серверу. */
 sealed interface RemoteResult<out T> {
@@ -78,10 +82,32 @@ data class AttemptQuestionSnapshot(
     val maxScore: Int,
     val answer: String,
     val score: Int,
-    val feedback: String
+    val feedback: String,
+    val skipped: Boolean = false
 ) {
     val hasAnswer: Boolean get() = answer.isNotBlank()
 }
+
+/**
+ * Авторитетный результат, который вернул сервер после проверки снимка попытки
+ * (docs/exam-flow.md §5.2): именно эти цифры обязан показать клиент.
+ * [questions] — по вопросу, если сервер прислал разбор (балл и комментарий модели).
+ */
+data class ServerAttemptResult(
+    val percent: Double?,
+    val gradeCode: String?,
+    val earnedPoints: Double?,
+    val maxPoints: Double?,
+    val needsReview: Boolean,
+    val questions: List<AttemptQuestionDto> = emptyList()
+)
+
+/** Вопрос банка аттестации для прохождения (id — локальный ключ Room). */
+data class ExamBankQuestion(
+    val localId: Int,
+    val text: String,
+    val maxScore: Int
+)
 
 /**
  * Мост между Android и Laravel-бэкендом (`/api/mobile`).
@@ -192,6 +218,16 @@ class MobileSyncRepository(
     suspend fun logout() {
         runCatching { api.logout() }
         tokenStore.clear()
+    }
+
+    /**
+     * Удаление аккаунта: сначала сервер (он скрывает учётную запись и запускает удаление
+     * данных), затем локальная очистка. Ошибку сервера показываем как есть — аккаунт
+     * остаётся, чтобы данные не разъехались с веб-версией.
+     */
+    suspend fun deleteAccount(): RemoteResult<Unit> = authorizedCall {
+        api.deleteAccount(buildJsonObject { })
+        Unit
     }
 
     /** Изменение своего профиля (PATCH /me). */
@@ -318,6 +354,7 @@ class MobileSyncRepository(
     private suspend fun applySubject(dto: SubjectDto) {
         val existing = subjectDao.getSubjectByExternalId(dto.id)
         val deadline = dto.availableUntil?.let { RemoteTime.toMillis(it) }
+        val availableFrom = dto.availableFrom?.let { RemoteTime.toMillis(it) }
 
         val entity = SubjectEntity(
             id = existing?.id ?: 0,
@@ -327,6 +364,11 @@ class MobileSyncRepository(
                 RemoteTime.toDisplayDate(deadline)
             } else {
                 existing?.deadline.orEmpty()
+            },
+            availableFrom = if (availableFrom != null) {
+                RemoteTime.toDisplayDate(availableFrom)
+            } else {
+                existing?.availableFrom.orEmpty()
             },
             timeLimitMinutes = dto.durationMinutes.coerceAtLeast(1),
             questionsCount = dto.questionsCount.coerceAtLeast(1),
@@ -483,6 +525,8 @@ class MobileSyncRepository(
         }
         val deadline = RemoteTime.fromDisplayDate(subject.deadline)
         putNullable("available_until", deadline?.let(RemoteTime::toIso))
+        val availableFrom = RemoteTime.fromDisplayDate(subject.availableFrom)
+        putNullable("available_from", availableFrom?.let(RemoteTime::toIso))
     }
 
     suspend fun deleteSubject(subject: SubjectEntity): RemoteResult<Unit> = authorizedCall {
@@ -593,9 +637,96 @@ class MobileSyncRepository(
         Unit
     }
 
-    // TODO(materials): скачивание материалов, загруженных через веб-админку, не реализовано.
-    // В API есть только GET /api/mobile/materials/{id}/download — списка материалов для
-    // студента нет (см. отчёт), поэтому в app-ritg нечего показать и нечего скачивать.
+    /**
+     * Материалы аттестации с сервера: то, что загрузили через веб-админку или другой клиент.
+     * Сервер сам отдаёт только материалы доступных сотруднику аттестаций.
+     */
+    suspend fun pullSubjectMaterials(subject: SubjectEntity): RemoteResult<Unit> =
+        authorizedCall {
+            val externalId = requireExternalId(subject.externalId, subject.title)
+            val materials = api.subjectMaterials(externalId).data
+            val now = System.currentTimeMillis()
+            materials.forEach { dto ->
+                val existing = materialDao.getByExternalId(dto.id)
+                val entity = MaterialEntity(
+                    id = existing?.id ?: 0,
+                    subjectId = subject.id,
+                    originalName = dto.originalName.ifBlank { "material" },
+                    mimeType = dto.mimeType.ifBlank { "application/octet-stream" },
+                    sizeBytes = dto.sizeBytes,
+                    storedFileName = existing?.storedFileName.orEmpty(),
+                    addedAt = RemoteTime.toMillis(dto.createdAt) ?: existing?.addedAt ?: now,
+                    externalId = dto.id
+                )
+                if (existing == null) {
+                    materialDao.insert(entity)
+                } else {
+                    materialDao.update(entity)
+                }
+            }
+            Unit
+        }
+
+    /** Скачивает материал в приватное хранилище приложения; возвращает готовый файл. */
+    suspend fun downloadMaterial(material: MaterialEntity): RemoteResult<java.io.File> =
+        authorizedCall {
+            if (material.externalId.isBlank()) {
+                throw IllegalStateException("Материал ещё не сохранён на сервере")
+            }
+            val target = materialStorage.newFileFor(material.subjectId, material.originalName)
+            val body = api.downloadMaterial(material.externalId)
+            withContext(Dispatchers.IO) {
+                body.byteStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            if (!target.exists() || target.length() <= 0L) {
+                throw IllegalStateException("Сервер вернул пустой файл")
+            }
+            val updated = material.copy(
+                storedFileName = target.name,
+                sizeBytes = target.length()
+            )
+            materialDao.update(updated)
+            target
+        }
+
+    // --- Вопросы для экзамена и серверная генерация ---
+
+    /**
+     * Банк вопросов для прохождения аттестации с сервера (`GET /subjects/{id}/questions`).
+     * Вопросы апсертятся в Room, чтобы снимок попытки ссылался на локальные ключи.
+     */
+    suspend fun loadExamQuestions(subject: SubjectEntity): RemoteResult<List<ExamBankQuestion>> =
+        authorizedCall {
+            val externalId = requireExternalId(subject.externalId, subject.title)
+            val remote = api.subjectQuestionsForExam(externalId).data
+            remote.forEach { applyQuestion(it, subject.id) }
+
+            remote.mapNotNull { dto ->
+                val local = subjectDao.getQuestionByExternalId(subject.id, dto.id) ?: return@mapNotNull null
+                ExamBankQuestion(
+                    localId = local.id,
+                    text = local.text,
+                    maxScore = local.maxScore
+                )
+            }
+        }
+
+    /**
+     * Генерация вопросов по материалам на сервере (ai-agent). Доступно админу и
+     * преподавателю; сервер сохраняет вопросы в банк и возвращает созданные.
+     */
+    suspend fun generateQuestions(subject: SubjectEntity, count: Int): RemoteResult<Int> =
+        authorizedCall {
+            val externalId = requireExternalId(subject.externalId, subject.title)
+            val created = api.generateQuestions(
+                externalId,
+                buildJsonObject { put("count", count.coerceIn(1, MAX_GENERATED_QUESTIONS)) }
+            ).data
+            created.forEach { applyQuestion(it, subject.id) }
+            created.size
+        }
 
     // --- Попытки ---
 
@@ -642,7 +773,7 @@ class MobileSyncRepository(
         }
     }
 
-    suspend fun uploadAttempt(attemptId: Long): RemoteResult<Unit> {
+    suspend fun uploadAttempt(attemptId: Long): RemoteResult<ServerAttemptResult> {
         if (!tokenStore.hasToken()) return RemoteResult.Skipped()
 
         val attempt = attemptDao.attemptById(attemptId)
@@ -701,10 +832,83 @@ class MobileSyncRepository(
         }
 
         return authorizedCall {
-            api.uploadAttempt(payload)
-            attemptDao.markSynced(attempt.id, System.currentTimeMillis())
-            Unit
+            val response = api.uploadAttempt(payload).data
+            val serverQuestions = response.questions
+            val mergedResult = mergeServerGrading(parseResultJson(attempt.resultJson), serverQuestions)
+            val percent = response.percent
+            val needsReview = response.needsReview || percent == null
+            val now = System.currentTimeMillis()
+
+            // Баллы пришли от сервера: он пересчитал снимок ответов сам (docs §5.2).
+            attemptDao.applyServerGrading(
+                id = attempt.id,
+                score = percent?.roundToInt()?.coerceIn(0, 100) ?: attempt.score,
+                percent = percent,
+                gradeCode = response.gradeCode,
+                earnedPoints = response.earnedPoints,
+                maxPoints = response.maxPoints,
+                needsReview = needsReview,
+                syncedAt = now,
+                resultJson = mergedResult
+            )
+
+            ServerAttemptResult(
+                percent = percent,
+                gradeCode = response.gradeCode,
+                earnedPoints = response.earnedPoints,
+                maxPoints = response.maxPoints,
+                needsReview = needsReview,
+                questions = serverQuestions
+            )
         }
+    }
+
+    /**
+     * Подставляет в снимок попытки баллы и комментарии, которые вернул сервер.
+     * Позиция вопроса в ответе сервера совпадает с позицией в снимке.
+     */
+    private fun mergeServerGrading(
+        result: JsonObject?,
+        serverQuestions: List<AttemptQuestionDto>
+    ): String {
+        val base = result ?: return ""
+        val questionsArray = base["questions"] as? JsonArray ?: return base.toString()
+        if (serverQuestions.isEmpty()) return base.toString()
+
+        val byPosition = serverQuestions.associateBy { it.position }
+
+        val merged = buildJsonArray {
+            questionsArray.forEach { element ->
+                val question = runCatching { element.jsonObject }.getOrNull() ?: return@forEach
+                val position = jsonString(question["position"])?.toIntOrNull() ?: 0
+                val graded = byPosition[position]
+
+                add(
+                    buildJsonObject {
+                        question.forEach { (key, value) ->
+                            if (key !in GRADING_KEYS) put(key, value)
+                        }
+                        putNullable("score", graded?.score)
+                        putNullable("feedback", graded?.feedback)
+                        put(
+                            "answerStatus",
+                            graded?.status ?: jsonString(question["answerStatus"]) ?: "not_answered"
+                        )
+                        put(
+                            "needsReview",
+                            graded == null || graded.score == null || graded.feedback.isNullOrBlank()
+                        )
+                    }
+                )
+            }
+        }
+
+        return buildJsonObject {
+            base.forEach { (key, value) ->
+                if (key != "questions") put(key, value)
+            }
+            put("questions", merged)
+        }.toString()
     }
 
     private fun subjectSettingsJson(subject: SubjectEntity): JsonObject = buildJsonObject {
@@ -737,8 +941,13 @@ class MobileSyncRepository(
                             put("answer", snapshot.answer)
                             put(
                                 "answerStatus",
-                                if (snapshot.hasAnswer) "answered" else "not_answered"
+                                when {
+                                    snapshot.skipped && !snapshot.hasAnswer -> "skipped"
+                                    snapshot.hasAnswer -> "answered"
+                                    else -> "not_answered"
+                                }
                             )
+                            put("skipped", snapshot.skipped)
                             put("score", snapshot.score)
                             put("feedback", snapshot.feedback)
                             put("needsReview", false)
@@ -920,6 +1129,10 @@ class MobileSyncRepository(
         if (value == null) put(key, JsonNull) else put(key, value)
     }
 
+    private fun JsonObjectBuilder.putNullable(key: String, value: Double?) {
+        if (value == null) put(key, JsonNull) else put(key, value)
+    }
+
     private fun roleFromWire(role: String): String = when (role.lowercase()) {
         "admin" -> ROLE_ADMIN
         "teacher", "staff" -> ROLE_TEACHER
@@ -937,6 +1150,10 @@ class MobileSyncRepository(
     companion object {
         private const val REMOTE_PASSWORD_PLACEHOLDER = "server-account"
         private const val PASSING_SCORE = 60.0
+        private const val MAX_GENERATED_QUESTIONS = 50
+
+        /** Поля вопроса, которые перезаписываются результатом сервера. */
+        private val GRADING_KEYS = setOf("score", "feedback", "answerStatus", "needsReview")
 
         const val ROLE_STUDENT = "STUDENT"
         const val ROLE_TEACHER = "TEACHER"
