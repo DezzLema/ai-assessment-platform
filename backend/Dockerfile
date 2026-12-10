@@ -15,6 +15,8 @@ RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoload
     && mkdir -p storage/logs storage/framework/cache storage/framework/sessions storage/framework/views \
     && chmod -R 777 storage bootstrap/cache
 
+COPY docker/php.ini /usr/local/etc/php/conf.d/zz-app.ini
+
 EXPOSE 8000
 
 # Миграции и seed идемпотентны: повторный запуск не перезаписывает данные.
