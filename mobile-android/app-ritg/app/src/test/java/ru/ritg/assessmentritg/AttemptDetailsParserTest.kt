@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.ritg.assessmentritg.data.local.AttemptEntity
 import ru.ritg.assessmentritg.ui.admin.results.AttemptDetailsParser
 
 /**
@@ -88,5 +89,66 @@ class AttemptDetailsParserTest {
         assertEquals(1, questions.first().position)
         assertNull(questions.first().score)
         assertTrue(questions.first().hasAnswer)
+    }
+
+    @Test
+    fun `graded snapshot shows model comment instead of pending review`() {
+        // Так выглядит снимок после ответа сервера: комментарий модели и балл 0
+        // вместо локальной заглушки «Ожидает проверки».
+        val graded = AttemptDetailsParser.parse(
+            """
+            {
+              "questions": [
+                {
+                  "position": 1,
+                  "text": "Что такое нормализация?",
+                  "maxScore": 1,
+                  "answer": "",
+                  "answerStatus": "not_answered",
+                  "score": 0.0,
+                  "feedback": "Студент не ответил на вопрос по источнику «Нормальные формы».",
+                  "needsReview": false
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        assertEquals(1, graded.size)
+        assertEquals(
+            "Студент не ответил на вопрос по источнику «Нормальные формы».",
+            graded.single().feedback
+        )
+        assertEquals(0.0, graded.single().score!!, 0.0)
+        assertFalse(graded.single().hasAnswer)
+        assertFalse(graded.single().feedback.contains("Ожидает"))
+    }
+
+    @Test
+    fun `refreshed attempt is not marked as pending review`() {
+        val attempt = AttemptEntity(
+            id = 7,
+            userId = 1,
+            disciplineId = 2,
+            score = 0,
+            questionsTotal = 1,
+            questionsAnswered = 0,
+            startedAt = 0L,
+            finishedAt = 0L,
+            externalId = "2e8f85a8-62db-4ee7-80fe-1affcfc0e635",
+            percent = 0.0,
+            needsReview = false
+        )
+
+        val details = AttemptDetailsParser.details(
+            attempt = attempt,
+            studentName = "Демонстрационный Студент",
+            subjectTitle = "newmodeltest",
+            dialog = emptyList()
+        )
+
+        assertFalse(details.needsReview)
+        assertEquals(0, details.percent)
+        assertEquals("Демонстрационный Студент", details.studentName)
     }
 }

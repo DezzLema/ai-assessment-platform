@@ -63,6 +63,15 @@ interface MobileApi {
     @GET("api/mobile/attempts/{id}/messages")
     suspend fun attemptMessages(@Path("id") attemptId: String): MessagesResponse
 
+    /**
+     * Серверный снимок попытки: повторно читаем баллы и комментарии проверенных ответов.
+     *
+     * Нужно для попыток, которые сервер оценил уже после обрыва загрузки: клиент остался
+     * с локальной заглушкой «Ожидает проверки», а на сервере разбор уже готов.
+     */
+    @GET("api/mobile/attempts/{id}")
+    suspend fun attempt(@Path("id") attemptId: String): AttemptResponse
+
     @GET("api/mobile/admin/users")
     suspend fun adminUsers(): UsersResponse
 

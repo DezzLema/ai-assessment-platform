@@ -866,6 +866,40 @@ class MobileSyncRepository(
     }
 
     /**
+     * Перечитывает попытку с сервера: итог и комментарии модели по каждому ответу.
+     *
+     * Нужно для попыток, которые сервер проверил уже после обрыва загрузки (или после
+     * таймаута): локально осталась заглушка «Ожидает проверки», а серверный разбор готов.
+     * Пустой `questions` в ответе не затирает локальные данные.
+     */
+    suspend fun refreshAttemptFromServer(attemptId: String): RemoteResult<Unit> {
+        val attempt = attemptDao.attemptById(attemptId)
+            ?: return RemoteResult.Failure("Попытка не найдена локально")
+
+        return authorizedCall {
+            val response = api.attempt(attemptId).data
+            val now = nowMillis()
+
+            attemptDao.updateAttempt(
+                attempt.copy(
+                    percent = response.percent ?: attempt.percent,
+                    gradeCode = response.gradeCode ?: attempt.gradeCode,
+                    earnedPoints = response.earnedPoints ?: attempt.earnedPoints,
+                    maxPoints = response.maxPoints ?: attempt.maxPoints,
+                    // Сервер авторитетно говорит, нужна ли ручная проверка.
+                    needsReview = response.needsReview ||
+                        (response.percent == null && response.questions.isEmpty()),
+                    syncedAt = now,
+                    updatedAt = now
+                )
+            )
+            // Балл и комментарий по каждому вопросу: обновляем оценки и журнал диалога.
+            applyServerGrading(attemptId, response.questions)
+            Unit
+        }
+    }
+
+    /**
      * Переносит серверные баллы и комментарии в оценки ответов и журнал диалога.
      * Позиция вопроса в ответе сервера совпадает с позицией в снимке попытки.
      */

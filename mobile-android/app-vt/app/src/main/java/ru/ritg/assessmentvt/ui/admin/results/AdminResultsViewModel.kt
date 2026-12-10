@@ -15,6 +15,8 @@ import ru.ritg.assessmentvt.data.local.DialogMessageEntity
 import ru.ritg.assessmentvt.data.local.EvaluationDao
 import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.data.local.SubjectDao
+import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
+import ru.ritg.assessmentvt.data.repository.RemoteResult
 import javax.inject.Inject
 
 data class AdminResultsState(
@@ -52,39 +54,73 @@ class AdminResultsViewModel @Inject constructor(
     private val attemptDao: AttemptDao,
     private val subjectDao: SubjectDao,
     private val evaluationDao: EvaluationDao,
-    private val dialogDao: DialogDao
+    private val dialogDao: DialogDao,
+    private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AdminResultsState())
     val state: StateFlow<AdminResultsState> = _state.asStateFlow()
 
+    /**
+     * Открытие вкладки результатов: сначала отдаём кэш из Room, затем в фоне
+     * перечитываем с сервера попытки, которые ещё помечены «ожидают проверки»,
+     * и тихо обновляем экран. Ошибки сети не показываем — это фоновое обновление.
+     */
     fun load() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
-            try {
-                val attempts = attemptDao.attemptResults()
-                val subjects = subjectDao.subjectCards()
-                val directions = attempts
-                    .map { it.userDirection?.takeIf { direction -> direction.isNotBlank() } }
-                    .map { it ?: ResultsAggregator.UNKNOWN_DIRECTION }
-                    .distinct()
-                    .sorted()
+            emitState()
+            refreshAttemptsNeedingReview()
+        }
+    }
 
-                _state.update {
-                    it.copy(
-                        isLoading = false,
-                        error = null,
-                        attempts = attempts,
-                        subjects = subjects,
-                        directions = directions
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(isLoading = false, error = e.message ?: "Ошибка загрузки результатов")
-                }
+    private suspend fun emitState() {
+        try {
+            val attempts = attemptDao.attemptResults()
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    error = null,
+                    attempts = attempts,
+                    subjects = subjectDao.subjectCards(),
+                    directions = directionsOf(attempts)
+                )
+            }
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(isLoading = false, error = e.message ?: "Ошибка загрузки результатов")
             }
         }
+    }
+
+    private fun directionsOf(attempts: List<AttemptResult>): List<String> = attempts
+        .map { it.userDirection?.takeIf { direction -> direction.isNotBlank() } }
+        .map { it ?: ResultsAggregator.UNKNOWN_DIRECTION }
+        .distinct()
+        .sorted()
+
+    /**
+     * Перечитывает с сервера попытки, у которых уже может быть готовый разбор.
+     * Сервер проверяет ответы моделью несколько минут и сохраняет результат даже
+     * если клиент не дождался ответа — поэтому «Ожидает проверки» здесь не приговор.
+     */
+    private suspend fun refreshAttemptsNeedingReview() {
+        if (!mobileSync.hasSession()) return
+
+        val ids = _state.value.attempts
+            .filter { it.needsReview }
+            .map { it.id }
+            .take(MAX_REFRESHED_ATTEMPTS)
+        if (ids.isEmpty()) return
+
+        var changed = false
+        ids.forEach { attemptId ->
+            when (mobileSync.refreshAttemptFromServer(attemptId)) {
+                is RemoteResult.Success -> changed = true
+                else -> Unit
+            }
+        }
+        if (changed) emitState()
     }
 
     fun setGroupBy(groupBy: ResultsGroupBy) {
@@ -112,35 +148,65 @@ class AdminResultsViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
-            val reviews = runCatching {
-                evaluationDao.reviewRows(userId, subjectId)
-            }.getOrDefault(emptyList())
+            // Кэш показываем сразу, сервер подтягиваем следом.
+            publishAnswers(userId, subjectId, loading = false)
+            refreshAnswersFromServer(userId, subjectId)
+        }
+    }
 
-            val points = runCatching {
-                evaluationDao.evaluationPointRows(userId, subjectId)
-                    .groupBy { it.evaluationId }
-            }.getOrDefault(emptyMap())
+    /**
+     * Обновляет разбор по серверу: у попыток, проверенных после таймаута загрузки,
+     * локально остались заглушки «Ожидает проверки» и балл 0/1.
+     */
+    private suspend fun refreshAnswersFromServer(userId: String, subjectId: String) {
+        if (!mobileSync.hasSession()) return
 
-            val attempts = _state.value.attempts
-                .filter { it.userId == userId && it.disciplineId == subjectId }
+        val ids = _state.value.attempts
+            .filter { it.userId == userId && it.disciplineId == subjectId }
+            .map { it.id }
+            .take(MAX_REFRESHED_ATTEMPTS)
+        if (ids.isEmpty()) return
 
-            // Журнал диалога хранится по попыткам: вопрос, ответ, комментарий модели.
-            val dialogues = attempts.associate { attempt ->
-                attempt.id to runCatching { dialogDao.forAttempt(attempt.id) }
-                    .getOrDefault(emptyList())
+        var changed = false
+        ids.forEach { attemptId ->
+            when (mobileSync.refreshAttemptFromServer(attemptId)) {
+                is RemoteResult.Success -> changed = true
+                else -> Unit
             }
+        }
+        if (changed) emitState()
+        publishAnswers(userId, subjectId, loading = false)
+    }
 
-            _state.update {
-                // Пока грузили, администратор мог закрыть окно или открыть другого студента.
-                if (it.answersTarget?.userId != userId || it.answersTarget?.subjectId != subjectId) {
-                    it
-                } else {
-                    it.copy(
-                        answers = AnswerReviewsAggregator.byAttempts(reviews, attempts, points),
-                        dialogByAttempt = dialogues,
-                        answersLoading = false
-                    )
-                }
+    private suspend fun publishAnswers(userId: String, subjectId: String, loading: Boolean) {
+        val reviews = runCatching {
+            evaluationDao.reviewRows(userId, subjectId)
+        }.getOrDefault(emptyList())
+
+        val points = runCatching {
+            evaluationDao.evaluationPointRows(userId, subjectId)
+                .groupBy { it.evaluationId }
+        }.getOrDefault(emptyMap())
+
+        val attempts = _state.value.attempts
+            .filter { it.userId == userId && it.disciplineId == subjectId }
+
+        // Журнал диалога хранится по попыткам: вопрос, ответ, комментарий модели.
+        val dialogues = attempts.associate { attempt ->
+            attempt.id to runCatching { dialogDao.forAttempt(attempt.id) }
+                .getOrDefault(emptyList())
+        }
+
+        _state.update {
+            // Пока грузили, администратор мог закрыть окно или открыть другого студента.
+            if (it.answersTarget?.userId != userId || it.answersTarget?.subjectId != subjectId) {
+                it
+            } else {
+                it.copy(
+                    answers = AnswerReviewsAggregator.byAttempts(reviews, attempts, points),
+                    dialogByAttempt = dialogues,
+                    answersLoading = loading
+                )
             }
         }
     }
@@ -154,5 +220,10 @@ class AdminResultsViewModel @Inject constructor(
                 answersLoading = false
             )
         }
+    }
+
+    private companion object {
+        /** Сколько попыток обновляем за один заход: защита от лавины запросов. */
+        const val MAX_REFRESHED_ATTEMPTS = 20
     }
 }

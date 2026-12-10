@@ -398,6 +398,48 @@ class MobileApiTest {
     }
 
     @Test
+    fun `attempt refresh reads server grading`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "data": {
+                    "id": "a-1",
+                    "status": "graded",
+                    "percent": 0.0,
+                    "needsReview": false,
+                    "questions": [
+                      {
+                        "position": 1,
+                        "text": "Что такое нормализация?",
+                        "maxScore": 1.0,
+                        "status": "graded",
+                        "score": 0.0,
+                        "feedback": "Студент не ответил на вопрос по источнику «Нормальные формы»."
+                      }
+                    ],
+                    "messages": []
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val attempt = api.attempt("a-1").data
+
+        assertEquals("/api/mobile/attempts/a-1", server.takeRequest().path)
+        assertEquals("a-1", attempt.id)
+        assertEquals(0.0, attempt.percent!!, 0.001)
+        assertTrue(!attempt.needsReview)
+        assertEquals(1, attempt.questions.size)
+        assertEquals(
+            "Студент не ответил на вопрос по источнику «Нормальные формы».",
+            attempt.questions.single().feedback
+        )
+        assertEquals(0.0, attempt.questions.single().score!!, 0.001)
+    }
+
+    @Test
     fun `attempt upload parses per-question server feedback`() = runBlocking {
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(

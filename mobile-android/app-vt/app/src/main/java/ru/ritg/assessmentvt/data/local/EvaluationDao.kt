@@ -40,6 +40,7 @@ interface EvaluationDao {
                a.userId AS userId,
                a.assessmentId AS assessmentId,
                aq.questionId AS questionId,
+               aq.position AS position,
                aq.questionTextSnapshot AS questionText,
                COALESCE(an.answerText, '') AS userAnswer,
                e.score AS score,

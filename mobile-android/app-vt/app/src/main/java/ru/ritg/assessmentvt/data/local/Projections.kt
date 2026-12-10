@@ -53,6 +53,8 @@ data class AnswerReviewRow(
     val userId: String,
     val assessmentId: String,
     val questionId: String?,
+    /** Позиция вопроса в попытке: разбор показываем в порядке теста, а не проверки. */
+    val position: Int = 0,
     val questionText: String,
     val userAnswer: String,
     val score: Double?,

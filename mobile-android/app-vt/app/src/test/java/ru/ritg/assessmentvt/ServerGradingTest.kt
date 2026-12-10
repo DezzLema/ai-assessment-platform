@@ -109,4 +109,25 @@ class ServerGradingTest {
             ExamMessages.EMPTY_BANK
         )
     }
+
+    @Test
+    fun `server feedback for unanswered question replaces pending review`() {
+        // Сервер уже проверил попытку: по вопросу без ответа приходит комментарий
+        // и балл 0 — в разборе админа не должно остаться «Ожидает проверки».
+        val result = ServerQuestionGradingMapper.map(
+            server = AttemptQuestionDto(
+                position = 1,
+                score = 0.0,
+                feedback = "Студент не ответил на вопрос по источнику «...»."
+            ),
+            maxScore = 1.0,
+            skipped = false,
+            hasAnswer = false
+        )
+
+        assertEquals(0.0, result.score!!, 0.001)
+        assertEquals("Студент не ответил на вопрос по источнику «...».", result.feedback)
+        assertFalse(result.needsReview)
+        assertTrue(result.feedback != ExamMessages.PENDING_REVIEW)
+    }
 }

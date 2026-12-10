@@ -84,7 +84,9 @@ object AnswerReviewsAggregator {
             .map { attemptId ->
                 val attempt = attempts.firstOrNull { it.id == attemptId }
                 val rows = reviewsByAttempt[attemptId].orEmpty()
-                    .sortedWith(compareBy({ it.createdAt }, { it.evaluationId }))
+                    // Порядок теста: вопрос 1, 2, 3… — а не порядок, в котором модель
+                    // вернула проверку (иначе «Вопрос 1» мог оказаться пятым).
+                    .sortedWith(compareBy({ it.position }, { it.createdAt }, { it.evaluationId }))
 
                 AttemptAnswers(
                     attemptId = attemptId,

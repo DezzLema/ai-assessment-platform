@@ -20,6 +20,17 @@ interface AttemptDao {
     @Query("SELECT * FROM attempts WHERE syncedAt IS NULL ORDER BY finishedAt ASC")
     suspend fun pendingSyncAttempts(): List<AttemptEntity>
 
+    /**
+     * Попытки, по которым сервер ещё не подтвердил проверку. Нужны для фонового
+     * обновления из `GET /api/mobile/attempts/{id}`: сервер мог всё оценить,
+     * пока клиент ждал ответ или был закрыт.
+     */
+    @Query(
+        "SELECT * FROM attempts WHERE needsReview = 1 AND externalId != '' " +
+            "ORDER BY finishedAt DESC LIMIT :limit"
+    )
+    suspend fun attemptsNeedingReview(limit: Int): List<AttemptEntity>
+
     @Query("UPDATE attempts SET syncedAt = :syncedAt WHERE id = :id")
     suspend fun markSynced(id: Long, syncedAt: Long)
 

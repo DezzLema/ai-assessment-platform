@@ -933,6 +933,49 @@ class MobileSyncRepository(
     }
 
     /**
+     * Перечитывает попытку с сервера: итог и комментарии модели по каждому ответу.
+     *
+     * Нужно для попыток, которые сервер проверил уже после обрыва загрузки (или после
+     * таймаута): локально осталась заглушка «Ожидает проверки», а серверный разбор готов.
+     * Пустой `questions` в ответе не затирает локальный снимок.
+     */
+    suspend fun refreshAttemptFromServer(attemptId: Long): RemoteResult<Unit> {
+        if (!tokenStore.hasToken()) return RemoteResult.Skipped()
+
+        val attempt = attemptDao.attemptById(attemptId)
+            ?: return RemoteResult.Failure("Попытка не найдена локально")
+        val externalId = attempt.externalId.takeIf { it.isNotBlank() }
+            ?: return RemoteResult.Skipped("Попытка ещё не отправлена на сервер")
+
+        return authorizedCall {
+            val response = api.attempt(externalId).data
+            val percent = response.percent
+            val needsReview = response.needsReview ||
+                (percent == null && response.questions.isEmpty())
+            val now = System.currentTimeMillis()
+            val merged = if (response.questions.isEmpty()) {
+                attempt.resultJson
+            } else {
+                mergeServerGrading(parseResultJson(attempt.resultJson), response.questions)
+                    .ifBlank { attempt.resultJson }
+            }
+
+            attemptDao.applyServerGrading(
+                id = attempt.id,
+                score = percent?.roundToInt()?.coerceIn(0, 100) ?: attempt.score,
+                percent = percent ?: attempt.percent,
+                gradeCode = response.gradeCode ?: attempt.gradeCode,
+                earnedPoints = response.earnedPoints ?: attempt.earnedPoints,
+                maxPoints = response.maxPoints ?: attempt.maxPoints,
+                needsReview = needsReview,
+                syncedAt = now,
+                resultJson = merged
+            )
+            Unit
+        }
+    }
+
+    /**
      * Подставляет в снимок попытки баллы и комментарии, которые вернул сервер.
      * Позиция вопроса в ответе сервера совпадает с позицией в снимке.
      */

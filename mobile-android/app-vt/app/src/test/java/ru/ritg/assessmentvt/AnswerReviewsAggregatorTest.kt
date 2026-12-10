@@ -131,6 +131,21 @@ class AnswerReviewsAggregatorTest {
         assertEquals("", answer.feedback)
     }
 
+    @Test
+    fun `answers follow the test order even if grading arrived in another order`() {
+        val reviews = listOf(
+            review(evaluationId = "e3", attemptId = "1", userAnswer = "third", position = 3),
+            review(evaluationId = "e1", attemptId = "1", userAnswer = "first", position = 1),
+            review(evaluationId = "e2", attemptId = "1", userAnswer = "second", position = 2)
+        )
+
+        val answers = AnswerReviewsAggregator.byAttempts(reviews, emptyList())
+            .single()
+            .answers
+
+        assertEquals(listOf("first", "second", "third"), answers.map { it.userAnswer })
+    }
+
     private fun review(
         evaluationId: String,
         attemptId: String,
@@ -138,6 +153,7 @@ class AnswerReviewsAggregatorTest {
         feedback: String = "Комментарий",
         score: Double? = 1.0,
         maxScore: Double = 1.0,
+        position: Int = 0,
         createdAt: Long = 0
     ) = AnswerReviewRow(
         evaluationId = evaluationId,
@@ -145,6 +161,7 @@ class AnswerReviewsAggregatorTest {
         userId = "1",
         assessmentId = "1",
         questionId = "q1",
+        position = position,
         questionText = "Вопрос",
         userAnswer = userAnswer,
         score = score,
