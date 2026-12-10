@@ -29,6 +29,7 @@ class GenerationJob extends Model
         'user_id',
         'requested',
         'created_count',
+        'skipped_count',
         'status',
         'error',
     ];
@@ -36,6 +37,7 @@ class GenerationJob extends Model
     protected $casts = [
         'requested' => 'integer',
         'created_count' => 'integer',
+        'skipped_count' => 'integer',
     ];
 
     protected static function booted(): void

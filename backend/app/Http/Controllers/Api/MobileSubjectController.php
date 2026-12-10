@@ -403,6 +403,7 @@ class MobileSubjectController extends Controller
             'status' => $job->status,
             'requested' => $job->requested,
             'created' => $job->created_count,
+            'skipped' => $job->skipped_count,
             'error' => $job->error,
         ];
     }

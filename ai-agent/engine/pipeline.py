@@ -141,11 +141,39 @@ def is_statement(text):
     return not (TOPIC_START.match(stripped) and not VERB_HINT.search(stripped))
 
 
+def _focus_window(text, limit):
+    """Смысловое окно для одного вопроса: целые предложения, не больше limit.
+
+    Фрагменты в 1800 символов часто содержат несколько тем, и модель начинает
+    объединять их в один вопрос. Окно оставляет одну тему, а цитаты всё равно
+    проверяются по всему фрагменту.
+    """
+    text = text.strip()
+
+    if len(text) <= limit or limit <= 0:
+        return text
+
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    window = ""
+
+    for sentence in sentences:
+        candidate = (window + " " + sentence).strip()
+
+        if window and len(candidate) > limit:
+            break
+
+        window = candidate
+
+    return window or text[:limit]
+
+
 def generate_question(chunk, existing=(), model=None, prompt=None):
+    source = _focus_window(chunk, config.CHARS_PER_QUESTION)
+
     for _ in range(config.MAX_ATTEMPTS):
         try:
             raw = chat(
-                generation_messages(chunk, existing, prompt),
+                generation_messages(source, existing, prompt),
                 QUESTION_SCHEMA,
                 config.GENERATION,
                 model,

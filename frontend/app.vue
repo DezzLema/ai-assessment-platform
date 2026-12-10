@@ -149,6 +149,7 @@ const aiGenerateCount = ref(3)
 const aiGenerateNote = ref('')
 const generation = ref(null)
 const generationCollapsed = ref(false)
+const generationWarning = ref('')
 let generationTimer = null
 
 const generationActive = computed(() => {
@@ -563,6 +564,7 @@ async function pollGeneration() {
   try {
     const result = await apiRequest(`/api/mobile/admin/questions/generate/${job.jobId}`)
     generation.value = { ...result.data, subjectId: job.subjectId }
+    generationWarning.value = ''
 
     if (generationActive.value) {
       return
@@ -573,10 +575,22 @@ async function pollGeneration() {
 
     if (result.data.status === 'done') {
       const createdCount = Number(result.data.created || 0)
+      const skippedCount = Number(result.data.skipped || 0)
+      const requested = Number(result.data.requested || 0)
 
-      aiGenerateNote.value = createdCount > 0
-        ? `Готово: добавлено вопросов — ${createdCount}.`
+      let note = createdCount > 0
+        ? `Готово: добавлено ${createdCount} из ${requested}.`
         : (result.data.error || 'Новых вопросов не появилось.')
+
+      if (skippedCount > 0) {
+        note += ` ${skippedCount} уже были в банке.`
+      }
+
+      if (createdCount > 0 && result.data.error) {
+        note += ` ${result.data.error}`
+      }
+
+      aiGenerateNote.value = note
 
       if (questionsSubjectId.value === job.subjectId) {
         await loadQuestions(job.subjectId, { silent: true })
@@ -588,7 +602,9 @@ async function pollGeneration() {
         || 'Не удалось сгенерировать вопросы. Попробуйте ещё раз или добавьте вопрос вручную.'
     }
   } catch {
-    // Разовая сетевая ошибка: продолжаем опрос, задача всё равно идёт на сервере.
+    // Сеть моргнула — задача всё равно идёт на сервере, поэтому не показываем
+    // фатальную ошибку и продолжаем опрос.
+    generationWarning.value = 'Связь нестабильна — продолжаем ждать ответ сервера…'
   }
 }
 
@@ -3477,6 +3493,9 @@ onBeforeUnmount(() => {
                   {{ generationLabel }}. Генерация идёт на сервере: экран можно свернуть или уйти со
                   страницы — вопросы появятся в банке, когда модель закончит.
                 </p>
+                <p v-if="generationWarning" class="muted ai-generate__note ai-generate__warning">
+                  {{ generationWarning }}
+                </p>
                 <span v-else class="generation-chip">{{ generationLabel }}</span>
                 <button type="button" class="ghost" @click="generationCollapsed = !generationCollapsed">
                   {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
@@ -4563,6 +4582,10 @@ button:disabled {
   border-radius: 999px;
   background: linear-gradient(90deg, var(--primary), var(--accent));
   transition: width 0.4s ease;
+}
+
+.ai-generate__warning {
+  color: #a26a00;
 }
 
 .generation-chip {

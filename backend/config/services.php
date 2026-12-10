@@ -42,6 +42,7 @@ return [
         // Планирование генерации: те же значения, что в ai-agent/config.py.
         'questions_per_chunk' => (int) env('AI_QUESTIONS_PER_CHUNK', 3),
         'chars_per_question' => (int) env('AI_CHARS_PER_QUESTION', 600),
+        'workers' => (int) env('AI_WORKERS', 4),
     ],
 
 ];

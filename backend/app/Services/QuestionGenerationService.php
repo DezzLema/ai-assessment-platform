@@ -165,56 +165,76 @@ class QuestionGenerationService
             );
         }
 
-        $response = $this->aiAgent->generateBatch($items);
-        $results = $response['data']['results'] ?? null;
-
-        if (! is_array($results) || $results === []) {
-            throw ExamFlowException::aiUnavailable(
-                'ИИ-сервис не вернул результаты генерации. Попробуйте позже.'
-            );
-        }
-
-        $model = isset($response['data']['model']) && is_string($response['data']['model'])
-            ? $response['data']['model']
-            : null;
-
         $created = 0;
         $duplicates = 0;
         $errors = [];
 
-        foreach ($items as $index => $item) {
-            $result = $results[$index] ?? null;
+        /*
+         * Отправляем фрагменты небольшими группами (по числу воркеров) и
+         * сохраняем вопросы после каждой группы. Если очередная группа
+         * упадёт (таймаут, обрыв связи с моделью), уже созданные вопросы
+         * останутся в банке, а не пропадут вместе со всей задачей.
+         */
+        $groupSize = max(1, (int) config('services.ai_agent.workers', 4));
+        $groups = array_chunk($items, $groupSize, true);
 
-            if (! is_array($result)) {
+        foreach ($groups as $group) {
+            try {
+                $response = $this->aiAgent->generateBatch(array_values($group));
+                $results = $response['data']['results'] ?? null;
+
+                if (! is_array($results) || $results === []) {
+                    $errors[] = 'ИИ-сервис не вернул результаты генерации.';
+
+                    continue;
+                }
+            } catch (Throwable $exception) {
+                $errors[] = mb_substr($exception->getMessage(), 0, 300);
+
                 continue;
             }
 
-            if (($result['error'] ?? null) !== null) {
-                $errors[] = (string) $result['error'];
+            $model = isset($response['data']['model']) && is_string($response['data']['model'])
+                ? $response['data']['model']
+                : null;
 
-                continue;
-            }
+            foreach (array_values($group) as $index => $item) {
+                $result = $results[$index] ?? null;
 
-            foreach (($result['questions'] ?? []) as $raw) {
-                if (! is_array($raw)) {
+                if (! is_array($result)) {
                     continue;
                 }
 
-                $blueprint = $this->blueprintFromBatch($raw, $item['chunk'], $model);
+                if (($result['error'] ?? null) !== null) {
+                    $errors[] = (string) $result['error'];
 
-                if ($blueprint === null) {
                     continue;
                 }
 
-                if ($this->saveBlueprint($subject, $blueprint, $job->user_id) === null) {
-                    $duplicates++;
+                foreach (($result['questions'] ?? []) as $raw) {
+                    if (! is_array($raw)) {
+                        continue;
+                    }
 
-                    continue; // такой вопрос уже есть в банке
+                    $blueprint = $this->blueprintFromBatch($raw, $item['chunk'], $model);
+
+                    if ($blueprint === null) {
+                        continue;
+                    }
+
+                    if ($this->saveBlueprint($subject, $blueprint, $job->user_id) === null) {
+                        $duplicates++;
+
+                        continue; // такой вопрос уже есть в банке
+                    }
+
+                    $created++;
+
+                    $job->forceFill([
+                        'created_count' => $created,
+                        'skipped_count' => $duplicates,
+                    ])->save();
                 }
-
-                $created++;
-
-                $job->forceFill(['created_count' => $created])->save();
             }
         }
 
@@ -223,6 +243,8 @@ class QuestionGenerationService
                 'status' => $duplicates > 0
                     ? GenerationJob::STATUS_DONE
                     : GenerationJob::STATUS_FAILED,
+                'created_count' => 0,
+                'skipped_count' => $duplicates,
                 'error' => $duplicates > 0
                     ? 'Модель предложила только вопросы, которые уже есть в банке.'
                     : ($errors[0] ?? 'Модель не вернула ни одного корректного вопроса. Попробуйте ещё раз.'),
@@ -234,6 +256,10 @@ class QuestionGenerationService
         $job->forceFill([
             'status' => GenerationJob::STATUS_DONE,
             'created_count' => $created,
+            'skipped_count' => $duplicates,
+            'error' => $errors === []
+                ? null
+                : 'Часть вопросов не создана: '.mb_substr((string) $errors[0], 0, 300),
         ])->save();
     }
 
@@ -248,12 +274,13 @@ class QuestionGenerationService
     private function planQuotas(array $chunks, int $requested): array
     {
         $perChunk = max(1, (int) config('services.ai_agent.questions_per_chunk', 3));
-        $charsPerQuestion = max(1, (int) config('services.ai_agent.chars_per_question', 600));
 
         $caps = [];
 
         foreach ($chunks as $index => $text) {
-            $caps[$index] = max(1, min($perChunk, intdiv(mb_strlen($text), $charsPerQuestion)));
+            // Ограничение только по числу вопросов на фрагмент: иначе короткий
+            // фрагмент давал 1 вопрос, даже если просили два.
+            $caps[$index] = $perChunk;
         }
 
         $quota = array_fill(0, count($chunks), 0);

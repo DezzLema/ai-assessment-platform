@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AssessmentAttempt;
 use App\Models\AttemptQuestion;
 use App\Models\Direction;
+use App\Models\GenerationJob;
 use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Question;
@@ -688,6 +689,77 @@ class ExamFlowTest extends TestCase
     /**
      * @param  array<string, mixed>  $overrides
      */
+    public function test_generation_keeps_partial_results_when_later_group_fails(): void
+    {
+        config(['services.ai_agent.workers' => 1]);
+
+        $teacher = $this->createUser(User::ROLE_STAFF);
+        $subject = $this->createSubject();
+
+        MaterialChunk::create([
+            'subject_id' => $subject->id,
+            'chunk_index' => 0,
+            'text' => 'Фрагмент номер ноль. Нормализация устраняет избыточность данных.',
+            'eligible' => true,
+        ]);
+
+        MaterialChunk::create([
+            'subject_id' => $subject->id,
+            'chunk_index' => 1,
+            'text' => 'Фрагмент номер один. Индексирование ускоряет поиск записей.',
+            'eligible' => true,
+        ]);
+
+        $calls = 0;
+
+        $this->mock(AiAgentClient::class, function ($mock) use (&$calls): void {
+            $mock->shouldReceive('generateBatch')
+                ->twice()
+                ->andReturnUsing(function () use (&$calls): array {
+                    $calls++;
+
+                    if ($calls === 1) {
+                        return [
+                            'data' => [
+                                'model' => 'mock',
+                                'results' => [[
+                                    'questions' => [[
+                                        'question' => 'Что делает нормализация?',
+                                        'points' => [
+                                            ['text' => 'Устраняет избыточность', 'quote' => 'Фрагмент номер ноль'],
+                                            ['text' => 'Уменьшает дублирование', 'quote' => 'Нормализация устраняет'],
+                                        ],
+                                    ]],
+                                    'skipped' => false,
+                                    'error' => null,
+                                ]],
+                            ],
+                        ];
+                    }
+
+                    throw new \Illuminate\Http\Client\ConnectionException('connection lost');
+                });
+        });
+
+        $this->actingAs($teacher)
+            ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/questions/generate", [
+                'count' => 2,
+            ])
+            ->assertStatus(202);
+
+        // Первая группа успела сохраниться, несмотря на ошибку второй.
+        $this->assertDatabaseHas('questions', [
+            'subject_id' => $subject->id,
+            'text' => 'Что делает нормализация?',
+        ]);
+
+        $job = GenerationJob::firstOrFail();
+
+        $this->assertSame(GenerationJob::STATUS_DONE, $job->status);
+        $this->assertSame(1, $job->created_count);
+        $this->assertStringContainsString('Часть вопросов не создана', (string) $job->error);
+    }
+
     private function createSubject(array $overrides = []): Subject
     {
         return Subject::create(array_merge([
