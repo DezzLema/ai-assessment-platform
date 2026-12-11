@@ -193,6 +193,18 @@ class AttemptPresenter
             'feedback' => $question->feedback,
             'source' => $question->source,
             'needsReview' => $question->needsReview(),
+            'points' => is_array($question->points)
+                ? array_values(array_map(static function ($point, $index): array {
+                    $point = is_array($point) ? $point : [];
+
+                    return [
+                        'position' => (int) ($point['position'] ?? $index + 1),
+                        'text' => (string) ($point['text'] ?? ''),
+                        'quote' => isset($point['quote']) ? (string) $point['quote'] : null,
+                        'weight' => (float) ($point['weight'] ?? 1),
+                    ];
+                }, $question->points, array_keys($question->points)))
+                : [],
             'answeredAt' => MobilePresenter::date($question->answered_at),
             'skippedAt' => MobilePresenter::date($question->skipped_at),
             'visitedAt' => MobilePresenter::date($question->visited_at),

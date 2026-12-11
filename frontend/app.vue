@@ -267,9 +267,11 @@ const subjectForm = reactive({
   is_active: true,
   max_attempts: '',
   status: 'published',
+  available_from: '',
   available_until: '',
   duration_minutes: 20,
   questions_count: 10,
+  passing_score: 60,
 })
 
 const newUserForm = reactive({
@@ -290,6 +292,7 @@ const questionForm = reactive({
   max_score: 1,
   points: '',
 })
+const editingQuestionId = ref(null)
 
 const aiForm = reactive({
   generationModelCode: '',
@@ -1567,7 +1570,50 @@ function fromDateTimeLocal(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
-async function addQuestion() {
+function parsePointsInput(raw) {
+  return String(raw || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [text, quote, weight] = line.split('|').map((part) => part.trim())
+      const parsedWeight = Number(weight)
+
+      return {
+        text: text || '',
+        quote: quote || null,
+        weight: Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : 1,
+      }
+    })
+    .filter((point) => point.text !== '')
+}
+
+function resetQuestionForm() {
+  editingQuestionId.value = null
+  questionForm.text = ''
+  questionForm.points = ''
+  questionForm.max_score = 1
+}
+
+function startQuestionEdit(question) {
+  editingQuestionId.value = question.id
+  questionForm.text = question.text || ''
+  questionForm.max_score = Number(question.maxScore ?? question.max_score ?? 1)
+  questionForm.points = (question.points || [])
+    .map((point) => {
+      const weight = Number(point.weight ?? 1)
+      const suffix = weight !== 1 ? ` | ${weight}` : ''
+
+      return `${point.text} | ${point.quote || ''}${suffix}`
+    })
+    .join('\n')
+
+  if (typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+}
+
+async function submitQuestionForm() {
   if (!questionsSubjectId.value || !questionForm.text.trim() || busy.value) return
 
   busy.value = true
@@ -1575,29 +1621,28 @@ async function addQuestion() {
   message.value = ''
 
   try {
-    const points = questionForm.points
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [text, quote] = line.split('|').map((part) => part.trim())
-        return { text, quote: quote || null, weight: 1 }
+    const payload = {
+      text: questionForm.text.trim(),
+      max_score: Number(questionForm.max_score) || 1,
+      points: parsePointsInput(questionForm.points),
+    }
+
+    if (editingQuestionId.value) {
+      await apiRequest(
+        `/api/mobile/admin/subjects/${questionsSubjectId.value}/questions/${editingQuestionId.value}`,
+        { method: 'PATCH', body: payload },
+      )
+      message.value = 'Вопрос обновлён. Изменения уже видны в Android-приложении.'
+    } else {
+      await apiRequest(`/api/mobile/admin/subjects/${questionsSubjectId.value}/questions`, {
+        method: 'POST',
+        body: payload,
       })
+      message.value = 'Вопрос добавлен в общий банк.'
+    }
 
-    await apiRequest(`/api/mobile/admin/subjects/${questionsSubjectId.value}/questions`, {
-      method: 'POST',
-      body: {
-        text: questionForm.text.trim(),
-        max_score: Number(questionForm.max_score) || 1,
-        points,
-      },
-    })
-
-    questionForm.text = ''
-    questionForm.points = ''
-    questionForm.max_score = 1
+    resetQuestionForm()
     await loadQuestions(questionsSubjectId.value)
-    message.value = 'Вопрос добавлен в общий банк.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -1908,9 +1953,11 @@ function resetSubjectForm() {
   subjectForm.is_active = true
   subjectForm.max_attempts = ''
   subjectForm.status = 'published'
+  subjectForm.available_from = ''
   subjectForm.available_until = ''
   subjectForm.duration_minutes = 20
   subjectForm.questions_count = 10
+  subjectForm.passing_score = 60
 }
 
 function editSubject(subject) {
@@ -1920,9 +1967,11 @@ function editSubject(subject) {
   subjectForm.is_active = subject.is_active
   subjectForm.max_attempts = subject.max_attempts ?? ''
   subjectForm.status = subject.status || 'published'
+  subjectForm.available_from = toDateTimeLocal(subject.available_from)
   subjectForm.available_until = toDateTimeLocal(subject.available_until)
   subjectForm.duration_minutes = subject.duration_minutes ?? 20
   subjectForm.questions_count = subject.questions_count ?? 10
+  subjectForm.passing_score = subject.passing_score ?? 60
   message.value = ''
   errorMessage.value = ''
 }
@@ -1946,9 +1995,11 @@ async function saveSubject() {
     max_attempts:
       subjectForm.max_attempts === '' ? null : Number(subjectForm.max_attempts),
     status: subjectForm.status,
+    available_from: fromDateTimeLocal(subjectForm.available_from),
     available_until: fromDateTimeLocal(subjectForm.available_until),
     duration_minutes: Number(subjectForm.duration_minutes) || 20,
     questions_count: Number(subjectForm.questions_count) || 10,
+    passing_score: Number(subjectForm.passing_score) || 0,
   }
 
   try {
@@ -2306,6 +2357,16 @@ async function openDiscipline(subject) {
   } finally {
     disciplineLoading.value = false
   }
+}
+
+function subjectAttemptsCount(subjectId) {
+  return disciplineHistory(subjectId).length
+}
+
+function subjectPassed(subjectId) {
+  const best = disciplineBest(subjectId)
+
+  return best !== null && best >= Number(discipline.value?.passing_score ?? 60)
 }
 
 function disciplineHistory(subjectId) {
@@ -2754,6 +2815,23 @@ function attemptPercent(attempt) {
   return typeof percent === 'number' ? Math.round(percent) : null
 }
 
+function normalizeComparable(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[ё]/g, 'е')
+    .replace(/[^a-zа-я0-9]+/g, ' ')
+    .trim()
+}
+
+function pointIsHit(question, point) {
+  const answer = normalizeComparable(question?.answer)
+  const quote = normalizeComparable(point?.quote)
+
+  if (!answer || !quote || quote.length < 8) return false
+
+  return answer.includes(quote)
+}
+
 function attemptGrade(attempt) {
   return attempt?.grade_code || attempt?.gradeCode || attempt?.result?.gradeCode || null
 }
@@ -3169,6 +3247,7 @@ onBeforeUnmount(() => {
                   <span class="chip">
                     {{ question.score ?? 0 }} / {{ question.maxScore }}
                   </span>
+                  <span v-if="question.needsReview" class="chip chip--warning">на проверке</span>
                 </div>
                 <p class="exam-review-text">{{ question.text }}</p>
                 <p v-if="question.answer" class="exam-review-answer">
@@ -3176,6 +3255,21 @@ onBeforeUnmount(() => {
                 </p>
                 <p v-else class="muted">Ответ не дан.</p>
                 <p v-if="question.feedback" class="exam-feedback">{{ question.feedback }}</p>
+
+                <ul v-if="question.points?.length" class="exam-points">
+                  <li
+                    v-for="point in question.points"
+                    :key="point.position"
+                    class="exam-points__item"
+                    :class="{ hit: pointIsHit(question, point) }"
+                  >
+                    <span class="exam-points__mark" aria-hidden="true">
+                      {{ pointIsHit(question, point) ? '✓' : '·' }}
+                    </span>
+                    <span class="exam-points__text">{{ point.text }}</span>
+                    <span v-if="Number(point.weight) !== 1" class="chip chip--muted">×{{ point.weight }}</span>
+                  </li>
+                </ul>
               </article>
             </div>
           </section>
@@ -3285,7 +3379,18 @@ onBeforeUnmount(() => {
                   max="1440"
                 >
               </label>
+
+              <label>
+                Проходной балл, %
+                <input v-model.number="subjectForm.passing_score" type="number" min="0" max="100">
+              </label>
             </div>
+
+            <label>
+              Доступ с (необязательно)
+              <input v-model="subjectForm.available_from" type="datetime-local">
+              <small class="muted">Пустое поле — без ограничения начала доступа.</small>
+            </label>
 
             <label>
               Дедлайн (можно начать до)
@@ -3666,8 +3771,8 @@ onBeforeUnmount(() => {
             </label>
           </div>
 
-          <form v-if="questionsSubjectId" class="subject-form" @submit.prevent="addQuestion">
-            <h3>Добавить вопрос</h3>
+          <form v-if="questionsSubjectId" class="subject-form" @submit.prevent="submitQuestionForm">
+            <h3>{{ editingQuestionId ? 'Редактировать вопрос' : 'Добавить вопрос' }}</h3>
 
             <label>
               Текст вопроса
@@ -3681,14 +3786,24 @@ onBeforeUnmount(() => {
               </label>
 
               <label>
-                Ключевые пункты (по одному в строке, «пункт | цитата»)
-                <textarea v-model="questionForm.points" rows="3" />
+                Ключевые пункты: «пункт | цитата | вес» (вес необязателен)
+                <textarea v-model="questionForm.points" rows="4" />
               </label>
             </div>
 
-            <button :disabled="busy" type="submit">
-              {{ busy ? 'Сохраняем…' : 'Добавить в банк' }}
-            </button>
+            <div class="button-row">
+              <button :disabled="busy" type="submit">
+                {{ busy ? 'Сохраняем…' : editingQuestionId ? 'Сохранить изменения' : 'Добавить в банк' }}
+              </button>
+              <button
+                v-if="editingQuestionId"
+                type="button"
+                class="secondary-button"
+                @click="resetQuestionForm"
+              >
+                Отмена
+              </button>
+            </div>
           </form>
 
           <div v-if="questionsSubjectId" class="item">
@@ -3737,14 +3852,24 @@ onBeforeUnmount(() => {
                   · Статус: {{ question.status }}
                 </p>
               </div>
-              <button
-                class="danger-button"
-                type="button"
-                :disabled="busy"
-                @click="deleteQuestion(question)"
-              >
-                В архив
-              </button>
+              <div class="button-row">
+                <button
+                  class="secondary-button"
+                  type="button"
+                  :disabled="busy"
+                  @click="startQuestionEdit(question)"
+                >
+                  Изменить
+                </button>
+                <button
+                  class="danger-button"
+                  type="button"
+                  :disabled="busy"
+                  @click="deleteQuestion(question)"
+                >
+                  В архив
+                </button>
+              </div>
             </article>
           </div>
 
@@ -3940,6 +4065,15 @@ onBeforeUnmount(() => {
                 <p v-if="subject.description">{{ subject.description }}</p>
                 <p v-if="subject.max_attempts" class="muted">
                   Максимум попыток: {{ subject.max_attempts }}
+                </p>
+                <p class="subject-meta">
+                  <span v-if="disciplineBest(subject.id) !== null" class="chip chip--accent">
+                    лучший {{ disciplineBest(subject.id) }}%
+                  </span>
+                  <span class="chip chip--muted">попыток: {{ subjectAttemptsCount(subject.id) }}</span>
+                  <span v-if="subject.available_until" class="chip chip--muted">
+                    до {{ formatDate(subject.available_until) }}
+                  </span>
                 </p>
               </div>
               <div class="subject-actions">
@@ -4842,6 +4976,13 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.subject-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
 }
 
 .subject-actions {
@@ -5767,6 +5908,11 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   background: var(--surface-soft);
 }
 
+.chip--warning {
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+  color: var(--warning);
+}
+
 .chip--accent {
   color: var(--success);
   border-color: color-mix(in srgb, var(--success) 30%, var(--border));
@@ -5785,6 +5931,51 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   color: var(--primary);
   font-size: 13px;
   font-weight: 700;
+}
+
+.exam-points {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exam-points__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.exam-points__item.hit {
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
+  background: color-mix(in srgb, var(--success) 8%, var(--surface));
+  color: var(--text);
+}
+
+.exam-points__mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.exam-points__item.hit .exam-points__mark {
+  background: var(--success);
+  color: #fff;
 }
 
 .exam-feedback {
