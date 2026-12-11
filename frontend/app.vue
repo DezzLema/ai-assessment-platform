@@ -133,6 +133,7 @@ const busy = ref(false)
 const message = ref('')
 const errorMessage = ref('')
 const codeRequested = ref(false)
+const registrationDebugCode = ref('')
 const refreshing = ref(false)
 const lastSyncedAt = ref(null)
 const syncError = ref('')
@@ -932,6 +933,51 @@ function readPersistedExamId() {
   }
 }
 
+function draftStorageKey() {
+  return exam.attemptId ? `aiplat.exam.drafts.${exam.attemptId}` : null
+}
+
+function persistExamDrafts() {
+  try {
+    const key = draftStorageKey()
+
+    if (key) window.localStorage.setItem(key, JSON.stringify(exam.drafts))
+  } catch {
+    // localStorage может быть недоступен — черновики останутся в памяти
+  }
+}
+
+function restoreExamDrafts() {
+  try {
+    const key = draftStorageKey()
+    const raw = key ? window.localStorage.getItem(key) : null
+
+    if (!raw) return
+
+    const saved = JSON.parse(raw)
+
+    if (!saved || typeof saved !== 'object') return
+
+    for (const [position, value] of Object.entries(saved)) {
+      const empty = exam.drafts[position] === undefined || exam.drafts[position] === ''
+
+      if (empty) exam.drafts[position] = value
+    }
+  } catch {
+    // повреждённый кэш просто игнорируем
+  }
+}
+
+function clearExamDrafts() {
+  try {
+    const key = draftStorageKey()
+
+    if (key) window.localStorage.removeItem(key)
+  } catch {
+    // ignore
+  }
+}
+
 function seedDraft(position) {
   if (position === null || position === undefined) return
   if (Object.prototype.hasOwnProperty.call(exam.drafts, position)) return
@@ -1006,6 +1052,7 @@ function hydrateExam(attempt) {
 
   exam.position = target
   seedDraft(target)
+  restoreExamDrafts()
 
   const remaining = attempt.remainingSeconds ?? remainingFromExpiry(attempt.expiresAt)
   exam.hasTimer = remaining !== null && attempt.status === 'in_progress'
@@ -1142,6 +1189,7 @@ function goToQuestion(position) {
 function onDraftInput(event) {
   exam.drafts[exam.position] = event.target.value
   examTyping.value = true
+  persistExamDrafts()
 }
 
 function applyQuestionUpdate(payload, position) {
@@ -1283,6 +1331,7 @@ async function completeExam({ auto = false } = {}) {
     stopDictation()
     stopSpeaking()
     persistExamId(null)
+    clearExamDrafts()
 
     exam.note = auto
       ? 'Время вышло: ответы отправлены, сервер рассчитал результат.'
@@ -1376,11 +1425,25 @@ function attemptQueryString() {
   if (attemptFilters.from) params.set('from', `${attemptFilters.from}T00:00:00`)
   if (attemptFilters.to) params.set('to', `${attemptFilters.to}T23:59:59`)
 
+  if (attemptsMeta.currentPage > 1) {
+    params.set('page', String(attemptsMeta.currentPage))
+  }
+
   const query = params.toString()
   return query ? `?${query}` : ''
 }
 
+function goAttemptsPage(page) {
+  const target = Math.min(Math.max(1, Number(page) || 1), attemptsMeta.lastPage || 1)
+
+  if (target === attemptsMeta.currentPage) return
+
+  attemptsMeta.currentPage = target
+  loadAttempts()
+}
+
 function resetAttemptFilters() {
+  attemptsMeta.currentPage = 1
   attemptFilters.subject_id = ''
   attemptFilters.status = ''
   attemptFilters.user_id = ''
@@ -2214,6 +2277,7 @@ async function sendRegistrationCode(resend = false) {
     })
 
     codeRequested.value = true
+    registrationDebugCode.value = result.debugCode || ''
     message.value = result.message
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
@@ -2719,6 +2783,7 @@ function appendDictation(text) {
   const separator = current && !/\s$/.test(current) ? ' ' : ''
   exam.drafts[exam.position] = `${current}${separator}${text}`
   examTyping.value = true
+  persistExamDrafts()
 }
 
 function startDictation() {
@@ -4461,6 +4526,26 @@ onBeforeUnmount(() => {
                 · страница {{ attemptsMeta.currentPage }} из {{ attemptsMeta.lastPage }}
               </template>
             </p>
+
+            <div v-if="attemptsMeta.lastPage > 1" class="pagination">
+              <button
+                type="button"
+                class="secondary-button"
+                :disabled="attemptsMeta.currentPage <= 1 || attemptsLoading"
+                @click="goAttemptsPage(attemptsMeta.currentPage - 1)"
+              >
+                ← Назад
+              </button>
+              <span class="muted">Страница {{ attemptsMeta.currentPage }} из {{ attemptsMeta.lastPage }}</span>
+              <button
+                type="button"
+                class="secondary-button"
+                :disabled="attemptsMeta.currentPage >= attemptsMeta.lastPage || attemptsLoading"
+                @click="goAttemptsPage(attemptsMeta.currentPage + 1)"
+              >
+                Вперёд →
+              </button>
+            </div>
           </section>
         </div>
 
@@ -4753,6 +4838,9 @@ onBeforeUnmount(() => {
             </button>
 
             <template v-if="codeRequested">
+              <p v-if="registrationDebugCode" class="inline-note">
+                Почта не подключена: демо-код <strong>{{ registrationDebugCode }}</strong>
+              </p>
               <label>
                 Код из письма
                 <input

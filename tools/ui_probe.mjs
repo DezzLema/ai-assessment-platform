@@ -230,6 +230,54 @@ if (scenario === 'student-exam') {
   process.exit(0)
 }
 
+if (scenario === 'student-draft') {
+  const started = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => /^(Начать|Продолжить)/.test(item.textContent.trim()))
+
+    if (!button) return false
+
+    button.click()
+    return true
+  })()`)
+
+  await sleep(3500)
+
+  const typed = await evaluate(`(() => {
+    const textarea = document.querySelector('#exam-answer')
+
+    if (!textarea) return 'no textarea'
+
+    textarea.value = 'Черновик ответа 12345'
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+
+    const key = Object.keys(localStorage).find((item) => item.startsWith('aiplat.exam.drafts.'))
+
+    return { key: key || null, saved: key ? localStorage.getItem(key) : null }
+  })()`)
+
+  console.log('started:', started)
+  console.log('typed:', JSON.stringify(typed))
+
+  await send('Page.reload')
+  await sleep(4500)
+
+  const restored = await evaluate(`(() => {
+    const textarea = document.querySelector('#exam-answer')
+    return {
+      visible: Boolean(document.querySelector('#exam-shell')),
+      value: textarea?.value ?? null,
+    }
+  })()`)
+
+  console.log('after reload:', JSON.stringify(restored))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
 const screens = ['Обзор', 'Предметы', 'Вопросы и ИИ', 'Пользователи', 'Результаты', 'Профиль']
 
 for (const screen of screens) {

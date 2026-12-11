@@ -57,9 +57,15 @@ class RegistrationController extends Controller
             }
         );
 
-        return response()->json([
+        $response = [
             'message' => 'Если адрес подходит для регистрации, код подтверждения отправлен.',
-        ]);
+        ];
+
+        if (config('mobile.debug_verification_codes') && app()->environment(['local', 'testing'])) {
+            $response['debugCode'] = $code;
+        }
+
+        return response()->json($response);
     }
 
     public function verify(Request $request): JsonResponse
