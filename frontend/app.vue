@@ -166,6 +166,9 @@ const deleteAccountArmed = ref(false)
 
 // Карточка дисциплины: материалы и история по выбранному предмету.
 const generationHistory = ref([])
+const adminMaterialsMeta = ref({ chunks: 0 })
+const materialsMeta = ref({ chunks: 0 })
+const userSearch = ref('')
 const discipline = ref(null)
 const disciplineMaterials = ref([])
 const disciplineLoading = ref(false)
@@ -303,6 +306,18 @@ const aiForm = reactive({
   evaluationModelCode: '',
   promptCode: 'answer_evaluation',
   promptBody: '',
+})
+
+const filteredAdminUsers = computed(() => {
+  const query = userSearch.value.trim().toLowerCase()
+
+  if (!query) return adminUsers.value
+
+  return adminUsers.value.filter((account) => {
+    const haystack = `${account.name || ''} ${account.email || ''} ${account.role || ''}`.toLowerCase()
+
+    return haystack.includes(query)
+  })
 })
 
 const availableRoles = computed(() => [
@@ -732,6 +747,7 @@ async function loadMaterials(subjectId, { silent = false } = {}) {
       `/api/mobile/admin/subjects/${subjectId}/materials`,
     )
     adminMaterials.value = result.data
+    adminMaterialsMeta.value = { chunks: Number(result.meta?.chunksCount || 0) }
     return true
   } catch (error) {
     if (!silent) errorMessage.value = getErrorMessage(error)
@@ -2487,6 +2503,7 @@ async function openDiscipline(subject) {
   try {
     const result = await apiRequest(`/api/mobile/subjects/${subject.id}/materials`)
     disciplineMaterials.value = result.data || []
+    materialsMeta.value = { chunks: Number(result.meta?.chunksCount || 0) }
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -3688,6 +3705,11 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
+            <label class="search-field">
+              Поиск по ФИО, почте или роли
+              <input v-model="userSearch" type="search" placeholder="Например, студент или @ulstu.ru">
+            </label>
+
             <p v-if="userAccessDenied" class="role-note">
               Сервер не отдаёт список пользователей вашей роли (403). Раздел включится,
               когда backend разрешит просмотр преподавателю.
@@ -3767,7 +3789,7 @@ onBeforeUnmount(() => {
             </p>
 
             <article
-              v-for="account in adminUsers"
+              v-for="account in filteredAdminUsers"
               :key="account.id"
               class="item user-item"
             >
@@ -4041,6 +4063,7 @@ onBeforeUnmount(() => {
 
           <div v-if="materialsSubjectId" class="item">
             <h3>Материалы выбранного предмета</h3>
+            <p class="muted">Фрагментов для генерации: {{ adminMaterialsMeta.chunks }}</p>
             <p class="muted">
               Общий банк материалов: те же файлы видит и Android-приложение.
             </p>
@@ -4231,6 +4254,9 @@ onBeforeUnmount(() => {
                 <p v-if="subject.description">{{ subject.description }}</p>
                 <p v-if="subject.max_attempts" class="muted">
                   Максимум попыток: {{ subject.max_attempts }}
+                </p>
+                <p v-if="subject.available_from" class="subject-meta">
+                  <span class="chip chip--muted">доступ с {{ formatDate(subject.available_from) }}</span>
                 </p>
                 <p class="subject-meta">
                   <span v-if="disciplineBest(subject.id) !== null" class="chip chip--accent">
@@ -4634,6 +4660,7 @@ onBeforeUnmount(() => {
             <div class="discipline-grid">
               <article class="panel">
                 <h3>Материалы для подготовки</h3>
+                <p v-if="materialsMeta.chunks" class="muted">Фрагментов материала: {{ materialsMeta.chunks }}</p>
                 <p v-if="disciplineLoading" class="muted">Загружаем список…</p>
                 <p v-else-if="disciplineMaterials.length === 0" class="muted">
                   Преподаватель ещё не загрузил материалы по этой дисциплине.
@@ -5335,6 +5362,14 @@ button:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  font-size: 14px;
+}
+
+.search-field {
+  display: grid;
+  gap: 6px;
+  max-width: 420px;
+  margin: 0 0 14px;
   font-size: 14px;
 }
 

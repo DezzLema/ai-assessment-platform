@@ -310,6 +310,15 @@ for (const screen of screens) {
 
     console.log('stats cards:', JSON.stringify(cards))
   }
+
+  if (screen === 'Пользователи') {
+    const users = await evaluate(`(() => ({
+      search: document.body.innerText.includes('Поиск по ФИО'),
+      accounts: document.querySelectorAll('.user-management .item').length,
+    }))()`)
+
+    console.log('users screen:', JSON.stringify(users))
+  }
 }
 
 const detail = await evaluate(`(() => {

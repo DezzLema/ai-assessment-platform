@@ -36,6 +36,7 @@ class MobileMaterialController extends Controller
                 ->get()
                 ->map(fn (Material $material): array => MobilePresenter::material($material))
                 ->all(),
+            'meta' => $this->meta($subject),
         ]);
     }
 
@@ -59,6 +60,7 @@ class MobileMaterialController extends Controller
                 ->get()
                 ->map(fn (Material $material): array => MobilePresenter::material($material))
                 ->all(),
+            'meta' => $this->meta($subject),
         ]);
     }
 
@@ -66,6 +68,19 @@ class MobileMaterialController extends Controller
      * Веб-каталог отдаёт числовые id, мобильные клиенты — UUID. Принимаем оба,
      * чтобы один и тот же материал открывался и в вебе, и в приложении.
      */
+    /**
+     * Сколько фрагментов материала доступно генерации — видно в вебе и Android.
+     *
+     * @return array{chunksCount:int, materialsCount:int}
+     */
+    private function meta(Subject $subject): array
+    {
+        return [
+            'chunksCount' => $subject->materialChunks()->where('eligible', true)->count(),
+            'materialsCount' => $subject->materials()->whereNull('deleted_at')->count(),
+        ];
+    }
+
     private function resolveSubject(string $key): Subject
     {
         $query = Subject::query()->whereNull('deleted_at');
