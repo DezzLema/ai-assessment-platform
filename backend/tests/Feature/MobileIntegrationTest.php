@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AiModel;
 use App\Models\AiModelSetting;
+use App\Models\AuditLog;
 use App\Models\AssessmentAttempt;
 use App\Models\Direction;
 use App\Models\Material;
@@ -409,6 +410,12 @@ class MobileIntegrationTest extends TestCase
         $this->assertSame(
             'cloud-evaluator',
             AiModelSetting::where('purpose', 'evaluation')->where('is_active', true)->value('model_code')
+        );
+
+        // В аудите лежит код модели, а не UUID: колонка entity_id — строка.
+        $this->assertSame(
+            'cloud-evaluator',
+            AuditLog::where('action', 'mobile.ai.model_selected')->value('entity_id')
         );
 
         $this->assertSame(

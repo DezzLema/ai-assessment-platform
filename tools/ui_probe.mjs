@@ -141,6 +141,10 @@ console.log(JSON.stringify(apiStatuses))
 
 const scenario = process.argv[5] || ''
 
+const fs = await import('node:fs')
+const os = await import('node:os')
+const pathModule = await import('node:path')
+
 async function waitFor(expression, timeoutMs = 120000) {
   const started = Date.now()
 
@@ -751,6 +755,105 @@ if (scenario === 'admin-create') {
 
   console.log('\n=== admin-create ===')
   console.log(JSON.stringify({ subjectName, questionText, filled, created, subjectPresent, selected, questionFilled, questionCreated, questionPresent }, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+if (scenario === 'admin-upload') {
+  const fileName = `probe-material-${Date.now() % 100000}.txt`
+  const filePath = pathModule.join(os.tmpdir(), fileName)
+  fs.writeFileSync(filePath, 'Нормализация устраняет избыточность данных и уменьшает дублирование записей.')
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Вопросы и ИИ'))
+    button?.click()
+  })()`)
+  await sleep(1200)
+
+  await evaluate(`(() => {
+    const select = [...document.querySelectorAll('select')]
+      .find((item) => [...item.options].some((option) => option.textContent.includes('Демонстрационный предмет')))
+
+    if (!select) return false
+
+    const option = [...select.options].find((item) => item.textContent.includes('Демонстрационный предмет'))
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  })()`)
+  await sleep(2500)
+
+  await evaluate(`(() => {
+    const form = [...document.querySelectorAll('form.material-upload')]
+      .find((item) => item.textContent.includes('Добавить файл в общий банк'))
+
+    if (form) form.id = 'probe-bank-form'
+    return Boolean(form)
+  })()`)
+
+  const formContext = await evaluate(`(() => {
+    const form = document.querySelector('#probe-bank-form')
+    if (!form) return 'no form'
+    return {
+      section: form.closest('section')?.querySelector('h2, h3')?.textContent?.trim() || null,
+      label: form.querySelector('label')?.textContent?.trim().slice(0, 60) || null,
+      hidden: form.offsetParent === null,
+    }
+  })()`)
+
+  console.log('bank form:', JSON.stringify(formContext))
+
+  const documentNode = await send('DOM.getDocument')
+  const fileNode = await send('DOM.querySelector', {
+    nodeId: documentNode.root.nodeId,
+    selector: '#probe-bank-form input[type="file"]',
+  })
+
+  console.log('file input node:', fileNode.nodeId)
+
+  if (fileNode.nodeId) {
+    await send('DOM.setFileInputFiles', { files: [filePath], nodeId: fileNode.nodeId })
+  }
+
+  await sleep(700)
+
+  const uploadClicked = await evaluate(`(() => {
+    const form = document.querySelector('#probe-bank-form')
+    const button = form ? [...form.querySelectorAll('button')].find((item) => item.type === 'submit') : null
+
+    if (!button || button.disabled) return false
+
+    button.click()
+    return true
+  })()`)
+
+  await sleep(4000)
+
+  const materialPresent = await evaluate(`document.body.innerText.includes(${JSON.stringify(fileName)})`)
+
+  const aiSaved = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.includes('Сохранить модели'))
+
+    if (!button || button.disabled) return 'skipped'
+
+    button.click()
+    return 'clicked'
+  })()`)
+
+  await sleep(1500)
+
+  const aiNote = await evaluate(`(() => {
+    const node = [...document.querySelectorAll('.message, .error')].find((item) => item.textContent.trim())
+    return node ? node.textContent.trim().slice(0, 120) : null
+  })()`)
+
+  console.log('\n=== admin-upload ===')
+  console.log(JSON.stringify({ fileName: fileName, uploadClicked, materialPresent, aiSaved, aiNote }, null, 2))
 
   console.log('\n=== runtime errors ===')
   console.log(errors.length === 0 ? 'none' : errors.join('\n'))
