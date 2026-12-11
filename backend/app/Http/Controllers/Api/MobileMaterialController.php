@@ -27,7 +27,7 @@ class MobileMaterialController extends Controller
     {
         $this->ensureManager($request);
 
-        $subject = Subject::where('external_id', $subjectExternalId)->firstOrFail();
+        $subject = $this->resolveSubject($subjectExternalId);
 
         return response()->json([
             'data' => $subject->materials()
@@ -46,9 +46,7 @@ class MobileMaterialController extends Controller
      */
     public function indexForSubject(Request $request, string $subjectExternalId): JsonResponse
     {
-        $subject = Subject::where('external_id', $subjectExternalId)
-            ->whereNull('deleted_at')
-            ->firstOrFail();
+        $subject = $this->resolveSubject($subjectExternalId);
 
         if (! $request->user()?->isManager()) {
             abort_unless($subject->is_active && $subject->status === 'published', 404);
@@ -64,6 +62,23 @@ class MobileMaterialController extends Controller
         ]);
     }
 
+    /**
+     * Веб-каталог отдаёт числовые id, мобильные клиенты — UUID. Принимаем оба,
+     * чтобы один и тот же материал открывался и в вебе, и в приложении.
+     */
+    private function resolveSubject(string $key): Subject
+    {
+        $query = Subject::query()->whereNull('deleted_at');
+
+        if (ctype_digit($key)) {
+            $query->whereKey((int) $key);
+        } else {
+            $query->where('external_id', $key);
+        }
+
+        return $query->firstOrFail();
+    }
+
     public function store(
         Request $request,
         string $subjectExternalId,
@@ -72,7 +87,7 @@ class MobileMaterialController extends Controller
     ): JsonResponse {
         $this->ensureManager($request);
 
-        $subject = Subject::where('external_id', $subjectExternalId)->firstOrFail();
+        $subject = $this->resolveSubject($subjectExternalId);
 
         $validated = $request->validate([
             'id' => ['nullable', 'uuid'],

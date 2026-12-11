@@ -510,6 +510,12 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('data.0.id', $material->external_id)
             ->assertJsonPath('data.0.originalName', 'лекция.pdf');
 
+        // Веб-каталог отдаёт числовой id — материалы должны открываться и по нему.
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/mobile/subjects/{$subject->id}/materials")
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
         // Черновик студенту недоступен — как и в каталоге предметов.
         $draft = Subject::create([
             'name' => 'Черновик',
