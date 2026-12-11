@@ -912,6 +912,110 @@ if (scenario === 'admin-upload') {
   process.exit(0)
 }
 
+if (scenario === 'admin-misc') {
+  const email = `probe.user.${Date.now() % 1000000}@ulstu.ru`
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Пользователи'))
+    button?.click()
+  })()`)
+  await sleep(900)
+
+  const filled = await evaluate(`(() => {
+    const set = (element, value) => {
+      element.value = value
+      element.dispatchEvent(new Event('input', { bubbles: true }))
+      element.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+
+    const form = [...document.querySelectorAll('form.subject-form')]
+      .find((item) => item.textContent.includes('Новый пользователь'))
+
+    if (!form) return 'no user form'
+
+    const fields = [...form.querySelectorAll('label')]
+    const pick = (needle) => fields.find((label) => label.textContent.includes(needle))
+      ?.querySelector('input, select, textarea')
+
+    set(pick('ФИО'), 'Проверка Пользователь')
+    set(pick('Почта'), ${JSON.stringify(email)})
+    set(pick('Пароль'), 'ProbePass12345')
+
+    return 'filled'
+  })()`)
+
+  await sleep(400)
+
+  const created = await evaluate(`(() => {
+    const form = [...document.querySelectorAll('form.subject-form')]
+      .find((item) => item.textContent.includes('Новый пользователь'))
+    const button = form ? [...form.querySelectorAll('button')].find((item) => item.textContent.includes('Добавить пользователя')) : null
+
+    if (!button || button.disabled) return false
+
+    button.click()
+    return true
+  })()`)
+
+  await sleep(2500)
+
+  const userPresent = await evaluate(`document.body.innerText.includes(${JSON.stringify(email)})`)
+
+  // Результаты: фильтр по дисциплине и экспорт CSV
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Результаты'))
+    button?.click()
+  })()`)
+  await sleep(1500)
+
+  const filtered = await evaluate(`(() => {
+    const select = [...document.querySelectorAll('.filter-bar select')][0]
+
+    if (!select) return 'no filter'
+
+    const option = [...select.options].find((item) => item.textContent.includes('Демонстрационный'))
+    if (!option) return 'no option'
+
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return 'selected'
+  })()`)
+
+  await sleep(500)
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.filter-actions button')]
+      .find((item) => item.textContent.includes('Показать'))
+    button?.click()
+  })()`)
+  await sleep(2500)
+
+  const filteredCount = await evaluate(`document.querySelectorAll('.attempt-list .attempt-card').length`)
+
+  const exportStatus = await evaluate(`(async () => {
+    try {
+      const response = await fetch('http://localhost:8000/api/attempts/export?format=csv', {
+        credentials: 'include',
+        headers: { Accept: 'text/csv' },
+      })
+      const text = await response.text()
+      return { status: response.status, rows: text.split(String.fromCharCode(10)).length }
+    } catch (error) {
+      return { error: String(error && error.message ? error.message : error) }
+    }
+  })()`)
+
+  console.log('\n=== admin-misc ===')
+  console.log(JSON.stringify({ email, filled, created, userPresent, filtered, filteredCount, exportStatus }, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
 const screens = ['Обзор', 'Предметы', 'Вопросы и ИИ', 'Пользователи', 'Результаты', 'Профиль']
 
 for (const screen of screens) {
