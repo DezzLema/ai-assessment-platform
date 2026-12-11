@@ -133,6 +133,103 @@ const apiStatuses = await evaluate(`(async () => {
 console.log('\n=== api statuses (session) ===')
 console.log(JSON.stringify(apiStatuses))
 
+const scenario = process.argv[5] || ''
+
+if (scenario === 'admin-edit') {
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Вопросы и ИИ'))
+    button?.click()
+  })()`)
+  await sleep(1500)
+
+  const chosen = await evaluate(`(() => {
+    const select = [...document.querySelectorAll('select')]
+      .find((item) => [...item.options].some((option) => option.textContent.includes('Демонстрационный предмет')))
+
+    if (!select) return 'no select'
+
+    const option = [...select.options].find((item) => item.textContent.includes('Демонстрационный предмет'))
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return option.value
+  })()`)
+
+  console.log('subject select:', chosen)
+  await sleep(2500)
+
+  const editClicked = await evaluate(`(() => {
+    const item = [...document.querySelectorAll('.admin-item')]
+      .find((element) => element.textContent.includes('Пунктов'))
+
+    if (!item) return 'no question item'
+
+    const button = [...item.querySelectorAll('button')]
+      .find((element) => element.textContent.trim() === 'Изменить')
+
+    if (!button) return 'no edit button'
+
+    button.click()
+    return true
+  })()`)
+
+  await sleep(1200)
+  const state = await evaluate(`(() => {
+    const forms = [...document.querySelectorAll('.subject-form')]
+    const form = forms.find((element) => element.querySelector('h3')?.textContent.includes('вопрос'))
+      || forms[forms.length - 1]
+
+    return {
+      textarea: form?.querySelector('textarea')?.value || '',
+      heading: form?.querySelector('h3')?.textContent || '',
+      questionText: [...document.querySelectorAll('.admin-item')]
+        .find((element) => element.textContent.includes('Пунктов'))
+        ?.querySelector('p')?.textContent || '',
+    }
+  })()`)
+
+  console.log('\n=== admin-edit ===')
+  console.log(JSON.stringify({ editClicked, ...state }).slice(0, 1800))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+if (scenario === 'student-exam') {
+  const started = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => /^(Начать|Продолжить)/.test(item.textContent.trim()))
+
+    if (!button) return false
+
+    button.click()
+    return button.textContent.trim()
+  })()`)
+
+  console.log('start exam:', started)
+  await sleep(4000)
+
+  const text = await evaluate('document.body.innerText')
+  console.log('\n=== exam screen ===')
+  console.log(String(text).replace(/\n{2,}/g, '\n').slice(0, 1600))
+
+  const controls = await evaluate(`(() => ({
+    textarea: Boolean(document.querySelector('#exam-answer')),
+    buttons: [...document.querySelectorAll('button')].map((item) => item.textContent.trim()).filter(Boolean).slice(0, 40),
+    navCells: document.querySelectorAll('.nav-cell').length,
+  }))()`)
+
+  console.log('\n=== exam controls ===')
+  console.log(JSON.stringify(controls))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
 const screens = ['Обзор', 'Предметы', 'Вопросы и ИИ', 'Пользователи', 'Результаты', 'Профиль']
 
 for (const screen of screens) {

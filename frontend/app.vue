@@ -2945,7 +2945,7 @@ onBeforeUnmount(() => {
           </button>
         </nav>
 
-        <div v-show="screen === 'home'" class="welcome-block">
+        <div v-show="screen === 'home' && !exam.visible" class="welcome-block">
           <div>
             <p class="section-kicker">Личный кабинет</p>
             <h2>Здравствуйте, {{ user.name }}!</h2>
@@ -3313,7 +3313,7 @@ onBeforeUnmount(() => {
         </section>
 
         <!-- Админка и преподавательский кабинет. -->
-        <section v-if="isManager" v-show="screen === 'admin-subjects'" class="admin-section">
+        <section v-if="isManager" v-show="screen === 'admin-subjects' && !exam.visible" class="admin-section">
           <div class="section-heading">
             <span class="section-number">{{ sectionNo.subjects }}</span>
             <div>
@@ -3537,7 +3537,7 @@ onBeforeUnmount(() => {
 
         </section>
 
-        <section v-if="isManager" v-show="screen === 'admin-users'" class="admin-section">
+        <section v-if="isManager" v-show="screen === 'admin-users' && !exam.visible" class="admin-section">
           <section class="user-management">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.users }}</span>
@@ -3731,7 +3731,7 @@ onBeforeUnmount(() => {
           </section>
         </section>
 
-        <section v-if="isManager" v-show="screen === 'admin-questions'" class="admin-section">
+        <section v-if="isManager" v-show="screen === 'admin-questions' && !exam.visible" class="admin-section">
           <div class="section-heading">
             <span class="section-number">{{ sectionNo.bank }}</span>
             <div>
@@ -4050,7 +4050,7 @@ onBeforeUnmount(() => {
         </section>
 
         <div class="dashboard">
-          <section v-show="screen === 'home'" class="dashboard-section">
+          <section v-show="screen === 'home' && !exam.visible" class="dashboard-section">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.catalog }}</span>
               <div>
@@ -4096,7 +4096,7 @@ onBeforeUnmount(() => {
           </section>
 
           <!-- Статистика: admin/teacher, компактные KPI и две таблицы. -->
-          <section v-if="isManager" v-show="screen === 'results'" class="stats-section">
+          <section v-if="isManager" v-show="screen === 'results' && !exam.visible" class="stats-section">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.stats }}</span>
               <div>
@@ -4260,7 +4260,7 @@ onBeforeUnmount(() => {
             </template>
           </section>
 
-          <section v-show="screen === 'results'" class="dashboard-section">
+          <section v-show="screen === 'results' && !exam.visible" class="dashboard-section">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.attempts }}</span>
               <div>
@@ -4403,7 +4403,7 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
-        <section v-show="screen === 'discipline'" class="screen screen--discipline">
+        <section v-show="screen === 'discipline' && !exam.visible" class="screen screen--discipline">
           <div class="screen-head">
             <button type="button" class="ghost-button" @click="goScreen('home')">← Каталог</button>
           </div>
@@ -4473,7 +4473,7 @@ onBeforeUnmount(() => {
           </template>
         </section>
 
-        <section v-show="screen === 'profile'" class="screen screen--profile">
+        <section v-show="screen === 'profile' && !exam.visible" class="screen screen--profile">
           <div class="profile-card">
             <div class="profile-avatar" aria-hidden="true">{{ profileInitials }}</div>
             <div>
