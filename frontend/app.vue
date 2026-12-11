@@ -5342,7 +5342,19 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-.material-row .secondary-button {
+.material-row button {
+  min-height: 44px;
+}
+
+button.icon-button,
+button.nav-cell,
+button.log-toggle,
+button.dev-brand-button,
+.attempt-card {
+  min-height: 0;
+}
+
+.secondary-button {
   text-decoration: none;
   white-space: nowrap;
 }
@@ -5406,6 +5418,41 @@ button:disabled {
     --warning: #ffb74d;
     --success: #81c784;
     --shadow: 0 1px 3px rgb(0 0 0 / 45%);
+  }
+
+  .page.theme-ritg {
+    --page-bg: #000000;
+    --surface: #1c1c1e;
+    --surface-soft: #2c2c2e;
+    --surface-accent: #0e2f42;
+    --text: #f2f2f7;
+    --muted: #8e8e93;
+    --border: #38383a;
+    --primary: #4fc3f7;
+    --primary-hover: #29b6f6;
+    --accent: #4fc3f7;
+    --accent-soft: #0e2f42;
+    --danger: #ff453a;
+    --warning: #ff9f0a;
+    --success: #30d158;
+  }
+
+  /* Точечные темы имеют более высокую специфичность, поэтому дублируем для них. */
+  .page.theme-vt {
+    --page-bg: #121212;
+    --surface: #1e1e1e;
+    --surface-soft: #242424;
+    --surface-accent: #1a237e;
+    --text: #e0e0e0;
+    --muted: #9e9e9e;
+    --border: #424242;
+    --primary: #64b5f6;
+    --primary-hover: #42a5f5;
+    --accent: #64b5f6;
+    --accent-soft: #1a237e;
+    --danger: #cf6679;
+    --warning: #ffb74d;
+    --success: #81c784;
   }
 
   .page.theme-ritg {
@@ -5632,7 +5679,7 @@ button:disabled {
 
 .section-heading h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: 22px;
   letter-spacing: -0.025em;
 }
 
@@ -5799,7 +5846,8 @@ textarea {
    :where() даёт нулевую специфичность, поэтому обычные классы ниже могут
    переопределять вид без !important. */
 button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)) {
-  min-height: 41px;
+  min-height: 44px;
+  min-height: 44px;
   padding: 10px 15px;
   border-radius: 8px;
   color: #fff;
@@ -5817,7 +5865,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 .ghost-button,
 .icon-button,
 .link-button {
-  min-height: 41px;
+  min-height: 44px;
   padding: 10px 15px;
   border-radius: 8px;
   font-weight: 700;
@@ -6806,7 +6854,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 .stats-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .stats-table th,

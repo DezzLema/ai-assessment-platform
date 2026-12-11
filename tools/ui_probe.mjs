@@ -381,6 +381,57 @@ if (scenario === 'visual') {
   console.log('\n=== visual metrics ===')
   console.log(JSON.stringify(metrics, null, 2))
 
+  const elements = await evaluate(`(() => {
+    const measure = (selector) => {
+      const element = document.querySelector(selector)
+
+      if (!element) return null
+
+      const style = getComputedStyle(element)
+      const rect = element.getBoundingClientRect()
+
+      return {
+        height: Math.round(rect.height),
+        radius: style.borderRadius,
+        padding: style.padding,
+        fontSize: style.fontSize,
+        background: style.backgroundColor,
+      }
+    }
+
+    return {
+      primaryButton: measure('.welcome-block button, .section-heading ~ button'),
+      secondaryButton: measure('.secondary-button'),
+      chip: measure('.chip'),
+      sectionTitle: measure('.section-heading h2'),
+      item: measure('.item'),
+      table: measure('.stats-table'),
+    }
+  })()`)
+
+  console.log('\n=== element metrics ===')
+  console.log(JSON.stringify(elements, null, 2))
+
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value: 'dark' }],
+  })
+  await sleep(400)
+
+  const dark = await evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('.page'))
+    return {
+      background: style.backgroundColor,
+      text: style.color,
+      surface: style.getPropertyValue('--surface').trim(),
+      primary: style.getPropertyValue('--primary').trim(),
+    }
+  })()`)
+
+  console.log('\n=== dark mode ===')
+  console.log(JSON.stringify(dark, null, 2))
+
+  await send('Emulation.setEmulatedMedia', { features: [] })
+
   await send('Emulation.setDeviceMetricsOverride', {
     width: 390,
     height: 844,
