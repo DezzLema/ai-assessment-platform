@@ -141,6 +141,17 @@ console.log(JSON.stringify(apiStatuses))
 
 const scenario = process.argv[5] || ''
 
+async function waitFor(expression, timeoutMs = 120000) {
+  const started = Date.now()
+
+  while (Date.now() - started < timeoutMs) {
+    if (await evaluate(expression)) return true
+    await sleep(1000)
+  }
+
+  return false
+}
+
 if (scenario === 'admin-edit') {
   await evaluate(`(() => {
     const button = [...document.querySelectorAll('.app-nav__item')]
@@ -541,6 +552,84 @@ if (scenario === 'register') {
   console.log('after register:', JSON.stringify(result))
   console.log('body after:', String(bodyAfter).replace(/\n{2,}/g, '\n').slice(0, 700))
   console.log('registered email:', email)
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+if (scenario === 'student-finish') {
+  const started = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => /^(Начать|Продолжить)/.test(item.textContent.trim()))
+
+    if (!button) return false
+
+    button.click()
+    return true
+  })()`)
+
+  const examReady = await waitFor(`Boolean(document.querySelector('#exam-answer'))`, 15000)
+  console.log('start:', JSON.stringify({ started, examReady }))
+
+  await evaluate(`(() => {
+    const textarea = document.querySelector('#exam-answer')
+
+    if (!textarea) return false
+
+    textarea.value = 'Нормализация устраняет избыточность данных и уменьшает дублирование записей.'
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+
+  await sleep(500)
+
+  const answered = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.trim() === 'Ответить')
+
+    if (!button || button.disabled) return false
+
+    button.click()
+    return true
+  })()`)
+
+  console.log('answer clicked:', answered)
+
+  const saved = await waitFor(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.trim() === 'Ответить')
+    return Boolean(button) && !button.disabled
+  })()`, 90000)
+
+  console.log('answer saved:', saved)
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.includes('Завершить экзамен'))
+    button?.click()
+  })()`)
+  await sleep(600)
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.includes('Да, завершить'))
+    button?.click()
+  })()`)
+
+  const finished = await waitFor(`Boolean(document.querySelector('.exam-result'))`, 150000)
+
+  const outcome = await evaluate(`(() => ({
+    finished: Boolean(document.querySelector('.exam-result')),
+    percent: document.querySelector('.exam-result-percent')?.textContent.trim() || null,
+    reviewPoints: document.querySelectorAll('.exam-points__item').length,
+    feedback: [...document.querySelectorAll('.exam-feedback')]
+      .map((item) => item.textContent.trim().slice(0, 70))
+      .slice(0, 3),
+  }))()`)
+
+  console.log('finish:', JSON.stringify({ finished, ...outcome }, null, 2))
 
   console.log('\n=== runtime errors ===')
   console.log(errors.length === 0 ? 'none' : errors.join('\n'))
