@@ -437,6 +437,117 @@ if (scenario === 'review') {
   process.exit(0)
 }
 
+if (scenario === 'register') {
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.trim() === 'Выйти')
+    button?.click()
+  })()`)
+  await sleep(1500)
+
+  const email = `probe.${Date.now()}@ulstu.ru`
+  const password = 'ProbePass12345'
+
+  const opened = await evaluate(`(() => {
+    const tab = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.trim() === 'Регистрация')
+
+    if (!tab) return false
+
+    tab.click()
+    return true
+  })()`)
+
+  await sleep(800)
+
+  const filled = await evaluate(`(() => {
+    const set = (element, value) => {
+      element.value = value
+      element.dispatchEvent(new Event('input', { bubbles: true }))
+      element.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+
+    const text = document.querySelector('input[type="text"]')
+    const mail = document.querySelector('input[type="email"]')
+    const checkbox = document.querySelector('input[type="checkbox"]')
+
+    if (!text || !mail) return 'no form'
+
+    set(text, 'Проверочный Студент')
+    set(mail, ${JSON.stringify(email)})
+    if (checkbox) checkbox.click()
+
+    return 'filled'
+  })()`)
+
+  await sleep(600)
+
+  const requested = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.includes('Получить код'))
+
+    if (!button || button.disabled) return false
+
+    button.click()
+    return true
+  })()`)
+
+  await sleep(2500)
+
+  const mailbox = await (await fetch('http://localhost:8026/api/v1/messages?limit=5')).json()
+  const latest = mailbox.messages?.[0]
+  const latestTo = latest?.To?.[0]?.Address || null
+  const detail = latest
+    ? await (await fetch(`http://localhost:8026/api/v1/message/${latest.ID}`)).json()
+    : null
+  const code = String(detail?.Text || '').match(/\b(\d{6})\b/)?.[1] || null
+
+  console.log('register:', JSON.stringify({ opened, filled, requested, email, latestTo, code }))
+  console.log(
+    'mailboxes:',
+    JSON.stringify((mailbox.messages || []).map((item) => item.To?.[0]?.Address)),
+  )
+
+  if (code) {
+    await evaluate(`(() => {
+      const set = (element, value) => {
+        element.value = value
+        element.dispatchEvent(new Event('input', { bubbles: true }))
+        element.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+
+      const codeInput = document.querySelector('input[inputmode="numeric"]')
+      const passwords = [...document.querySelectorAll('input[type="password"]')]
+
+      if (codeInput) set(codeInput, ${JSON.stringify(code)})
+      if (passwords[0]) set(passwords[0], ${JSON.stringify(password)})
+      if (passwords[1]) set(passwords[1], ${JSON.stringify(password)})
+
+      const submit = [...document.querySelectorAll('button')]
+        .find((item) => item.textContent.includes('Подтвердить почту'))
+      submit?.click()
+    })()`)
+
+    await sleep(4000)
+  }
+
+  const result = await evaluate(`(() => ({
+    loggedIn: document.body.innerText.includes('Здравствуйте'),
+    navItems: [...document.querySelectorAll('.app-nav__item')].map((item) => item.textContent.trim()),
+    note: document.querySelector('.message, .error')?.textContent?.trim() || null,
+  }))()`)
+
+  const bodyAfter = await evaluate('document.body.innerText')
+  console.log('after register:', JSON.stringify(result))
+  console.log('body after:', String(bodyAfter).replace(/\n{2,}/g, '\n').slice(0, 700))
+  console.log('registered email:', email)
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
 const screens = ['Обзор', 'Предметы', 'Вопросы и ИИ', 'Пользователи', 'Результаты', 'Профиль']
 
 for (const screen of screens) {
