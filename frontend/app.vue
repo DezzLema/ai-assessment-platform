@@ -2377,12 +2377,6 @@ function subjectAttemptsCount(subjectId) {
   return disciplineHistory(subjectId).length
 }
 
-function subjectPassed(subjectId) {
-  const best = disciplineBest(subjectId)
-
-  return best !== null && best >= Number(discipline.value?.passing_score ?? 60)
-}
-
 function disciplineHistory(subjectId) {
   return (attempts.value || []).filter((attempt) => (attempt.subject_id ?? attempt.subjectId) === subjectId)
 }
@@ -4873,7 +4867,7 @@ button:disabled {
   position: relative;
   width: min(100%, 1240px);
   padding: 0 28px 32px;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid var(--border);
   border-radius: 18px;
   background: var(--surface);
