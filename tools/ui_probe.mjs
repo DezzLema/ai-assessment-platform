@@ -1016,6 +1016,151 @@ if (scenario === 'admin-misc') {
   process.exit(0)
 }
 
+if (scenario === 'subject-edit') {
+  const gotoSubjects = `(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Предметы'))
+    button?.click()
+  })()`
+
+  await evaluate(gotoSubjects)
+  await sleep(1000)
+
+  const editClicked = await evaluate(`(() => {
+    const card = [...document.querySelectorAll('.admin-item')]
+      .find((item) => item.textContent.includes('Демонстрационный предмет'))
+
+    if (!card) return false
+
+    const button = [...card.querySelectorAll('button')]
+      .find((item) => item.textContent.trim() === 'Изменить')
+
+    if (!button) return false
+
+    button.click()
+    return true
+  })()`)
+
+  await sleep(700)
+
+  const changed = await evaluate(`(() => {
+    const form = [...document.querySelectorAll('form.subject-form')]
+      .find((item) => item.textContent.includes('Редактировать предмет'))
+
+    if (!form) return false
+
+    const duration = [...form.querySelectorAll('label')]
+      .find((label) => label.textContent.includes('Время на попытку'))
+      ?.querySelector('input')
+
+    if (!duration) return false
+
+    duration.value = '16'
+    duration.dispatchEvent(new Event('input', { bubbles: true }))
+
+    const save = [...form.querySelectorAll('button')]
+      .find((item) => item.textContent.includes('Сохранить изменения'))
+
+    if (!save || save.disabled) return false
+
+    save.click()
+    return true
+  })()`)
+
+  await sleep(2000)
+
+  const saveNote = await evaluate(`(() => {
+    const node = [...document.querySelectorAll('.message')].find((item) => item.textContent.trim())
+    return node ? node.textContent.trim() : null
+  })()`)
+
+  const toggled = await evaluate(`(() => {
+    const card = [...document.querySelectorAll('.admin-item')]
+      .find((item) => item.textContent.includes('Демонстрационный предмет'))
+
+    const button = card ? [...card.querySelectorAll('button')]
+      .find((item) => ['Деактивировать', 'Активировать'].includes(item.textContent.trim())) : null
+
+    if (!button) return 'no button'
+
+    button.click()
+    return button.textContent.trim()
+  })()`)
+
+  await sleep(1500)
+
+  const toggleNote = await evaluate(`(() => {
+    const node = [...document.querySelectorAll('.message')].find((item) => item.textContent.trim())
+    return node ? node.textContent.trim() : null
+  })()`)
+
+  console.log('\n=== subject-edit ===')
+  console.log(JSON.stringify({ editClicked, changed, saveNote, toggled, toggleNote }, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+if (scenario === 'profile-password') {
+  const changePassword = async (from, to) => {
+    await evaluate(`(() => {
+      const button = [...document.querySelectorAll('.app-nav__item')]
+        .find((item) => item.textContent.includes('Профиль'))
+      button?.click()
+    })()`)
+    await sleep(1400)
+
+    await evaluate(`(() => {
+      const set = (element, value) => {
+        element.value = value
+        element.dispatchEvent(new Event('input', { bubbles: true }))
+        element.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+
+      const form = [...document.querySelectorAll('form.panel')]
+        .find((item) => item.textContent.includes('Смена пароля'))
+
+      if (!form) return false
+
+      const passwords = [...form.querySelectorAll('input[type="password"]')]
+      if (passwords[0]) set(passwords[0], ${JSON.stringify(from)})
+      if (passwords[1]) set(passwords[1], ${JSON.stringify(to)})
+      if (passwords[2]) set(passwords[2], ${JSON.stringify(to)})
+
+      return true
+    })()`)
+
+    await sleep(500)
+
+    await evaluate(`(() => {
+      const form = [...document.querySelectorAll('form.panel')]
+        .find((item) => item.textContent.includes('Смена пароля'))
+      const button = form ? [...form.querySelectorAll('button')].find((item) => item.textContent.includes('Сменить пароль')) : null
+      if (button && !button.disabled) button.click()
+    })()`)
+
+    await sleep(2000)
+
+    return evaluate(`(() => {
+      const node = [...document.querySelectorAll('.message, .error')].find((item) => item.textContent.trim())
+      return node ? node.textContent.trim() : null
+    })()`)
+  }
+
+  const first = await changePassword('Student12345', 'TempPass12345')
+  const second = await changePassword('TempPass12345', 'Student12345')
+
+  console.log('\n=== profile-password ===')
+  console.log(JSON.stringify({ first, second }, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
 const screens = ['Обзор', 'Предметы', 'Вопросы и ИИ', 'Пользователи', 'Результаты', 'Профиль']
 
 for (const screen of screens) {
