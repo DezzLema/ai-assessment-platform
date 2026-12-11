@@ -393,6 +393,24 @@ class MobileSubjectController extends Controller
         ]);
     }
 
+    public function cancelGeneration(Request $request, string $jobExternalId): JsonResponse
+    {
+        $this->ensureManager($request);
+
+        $job = GenerationJob::where('external_id', $jobExternalId)->firstOrFail();
+
+        if (! $job->isFinished()) {
+            $job->forceFill([
+                'status' => GenerationJob::STATUS_CANCELLED,
+                'error' => 'Генерация отменена. Уже созданные вопросы сохранены.',
+            ])->save();
+        }
+
+        return response()->json([
+            'data' => $this->presentGenerationJob($job->refresh()),
+        ]);
+    }
+
     /**
      * @return array<string, mixed>
      */

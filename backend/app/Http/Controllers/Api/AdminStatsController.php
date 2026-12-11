@@ -50,7 +50,8 @@ class AdminStatsController extends Controller
         $query = AssessmentAttempt::query()
             ->with([
                 'subject:id,name,passing_score,external_id',
-                'user:id,name,external_id',
+                'user:id,name,external_id,direction_id',
+                'user.direction:id,external_id,name',
             ])
             ->whereIn('status', self::FINISHED_STATUSES);
 
@@ -76,6 +77,7 @@ class AdminStatsController extends Controller
             'data' => [
                 'totals' => $this->totals($attempts),
                 'subjects' => $this->subjects($attempts),
+                'directions' => $this->directions($attempts),
                 'students' => $this->students($attempts),
             ],
         ]);
@@ -149,6 +151,33 @@ class AdminStatsController extends Controller
      * @param  Collection<int, AssessmentAttempt>  $attempts
      * @return list<array<string, mixed>>
      */
+    private function directions($attempts): array
+    {
+        return $attempts
+            ->groupBy(fn (AssessmentAttempt $attempt): string => (string) ($attempt->user?->direction_id ?? 'none'))
+            ->map(function ($group): array {
+                /** @var AssessmentAttempt $first */
+                $first = $group->first();
+                $direction = $first->user?->direction;
+                $percents = $group->pluck('percent')->filter(
+                    fn ($percent): bool => $percent !== null
+                );
+
+                return [
+                    'id' => $direction?->external_id,
+                    'title' => $direction?->name ?? 'Направление не указано',
+                    'attempts' => $group->count(),
+                    'students' => $group->pluck('user_id')->unique()->count(),
+                    'averagePercent' => $percents->isEmpty()
+                        ? 0.0
+                        : round((float) $percents->avg(), 1),
+                ];
+            })
+            ->sortByDesc('attempts')
+            ->values()
+            ->all();
+    }
+
     private function students($attempts): array
     {
         return $attempts

@@ -191,6 +191,7 @@ const generationLabel = computed(() => {
   if (job.status === 'running') return `Создано ${created} из ${requested}`
   if (job.status === 'done') return `Готово: добавлено ${created}`
   if (job.status === 'failed') return job.error || 'Не удалось сгенерировать вопросы'
+  if (job.status === 'cancelled') return 'Генерация отменена'
 
   return ''
 })
@@ -618,6 +619,16 @@ async function pollGeneration() {
       }
 
       await loadAdminSubjects({ silent: true })
+    } else if (result.data.status === 'cancelled') {
+      const createdCount = Number(result.data.created || 0)
+
+      aiGenerateNote.value = `Генерация отменена. Сохранено вопросов: ${createdCount}.`
+
+      if (questionsSubjectId.value === job.subjectId) {
+        await loadQuestions(job.subjectId, { silent: true })
+      }
+
+      await loadAdminSubjects({ silent: true })
     } else {
       aiGenerateNote.value = result.data.error
         || 'Не удалось сгенерировать вопросы. Попробуйте ещё раз или добавьте вопрос вручную.'
@@ -647,6 +658,19 @@ async function startQuestionGeneration() {
     generation.value = { ...result.data, subjectId }
     rememberGeneration(subjectId, result.data.jobId)
     startGenerationPolling()
+  } catch (error) {
+    aiGenerateNote.value = getErrorMessage(error)
+  }
+}
+
+async function cancelQuestionGeneration() {
+  const job = generation.value
+
+  if (!job?.jobId || !generationActive.value) return
+
+  try {
+    await apiRequest(`/api/mobile/admin/questions/generate/${job.jobId}/cancel`, { method: 'POST' })
+    await pollGeneration()
   } catch (error) {
     aiGenerateNote.value = getErrorMessage(error)
   }
@@ -1461,6 +1485,13 @@ function normalizeStats(payload) {
       attempts: numberOrZero(subject.attempts),
       averagePercent: pickNumber(subject.averagePercent, subject.average_percent),
       students: numberOrZero(subject.students ?? subject.studentsCount),
+    })),
+    directions: (data.directions || []).map((direction) => ({
+      id: direction.id ?? null,
+      title: direction.title ?? direction.name ?? '—',
+      attempts: numberOrZero(direction.attempts),
+      students: numberOrZero(direction.students),
+      averagePercent: pickNumber(direction.averagePercent, direction.average_percent),
     })),
     students: (data.students || []).map((student) => ({
       id: student.id ?? student.userId ?? student.user_id ?? null,
@@ -3841,6 +3872,9 @@ onBeforeUnmount(() => {
                 <button type="button" class="ghost" @click="generationCollapsed = !generationCollapsed">
                   {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
                 </button>
+                <button type="button" class="ghost" @click="cancelQuestionGeneration">
+                  Отменить
+                </button>
               </template>
 
               <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
@@ -4230,7 +4264,34 @@ onBeforeUnmount(() => {
               </div>
 
               <article class="stats-card">
-                <h3>По {{ labels.participants.toLowerCase() }}</h3>
+                <h3>По направлениям</h3>
+                <p v-if="stats.data.directions.length === 0" class="muted">
+                  Нет данных за выбранный период.
+                </p>
+                <div v-else class="table-scroll">
+                  <table class="stats-table">
+                    <thead>
+                      <tr>
+                        <th>Направление</th>
+                        <th>Попыток</th>
+                        <th>Студентов</th>
+                        <th>Средний</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="direction in stats.data.directions" :key="direction.id || direction.title">
+                        <td>{{ direction.title }}</td>
+                        <td>{{ direction.attempts }}</td>
+                        <td>{{ direction.students }}</td>
+                        <td>{{ formatPercent(direction.averagePercent) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+
+              <article class="stats-card">
+                <h3>По студентам</h3>
                 <p v-if="stats.data.students.length === 0" class="muted">
                   Нет данных за выбранный период.
                 </p>

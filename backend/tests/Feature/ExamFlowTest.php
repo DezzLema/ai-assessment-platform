@@ -6,6 +6,7 @@ use App\Models\AssessmentAttempt;
 use App\Models\AttemptQuestion;
 use App\Models\Direction;
 use App\Models\GenerationJob;
+use Illuminate\Support\Facades\Queue;
 use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Question;
@@ -758,6 +759,38 @@ class ExamFlowTest extends TestCase
         $this->assertSame(GenerationJob::STATUS_DONE, $job->status);
         $this->assertSame(1, $job->created_count);
         $this->assertStringContainsString('Часть вопросов не создана', (string) $job->error);
+    }
+
+    public function test_generation_job_can_be_cancelled_from_admin(): void
+    {
+        Queue::fake();
+
+        $staff = $this->createUser(User::ROLE_STAFF);
+        $subject = $this->createSubject();
+
+        MaterialChunk::create([
+            'subject_id' => $subject->id,
+            'chunk_index' => 0,
+            'text' => 'Фрагмент номер ноль. Нормализация устраняет избыточность данных.',
+            'eligible' => true,
+        ]);
+
+        $this->actingAs($staff)
+            ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/questions/generate", [
+                'count' => 1,
+            ])
+            ->assertStatus(202);
+
+        $job = GenerationJob::firstOrFail();
+        $this->assertSame(GenerationJob::STATUS_QUEUED, $job->status);
+
+        $this->actingAs($staff)
+            ->postJson("/api/mobile/admin/questions/generate/{$job->external_id}/cancel")
+            ->assertOk()
+            ->assertJsonPath('data.status', GenerationJob::STATUS_CANCELLED);
+
+        $this->assertSame(GenerationJob::STATUS_CANCELLED, $job->fresh()->status);
+        $this->assertDatabaseCount('questions', 0);
     }
 
     private function createSubject(array $overrides = []): Subject

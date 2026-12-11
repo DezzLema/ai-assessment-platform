@@ -23,6 +23,8 @@ class GenerationJob extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    public const STATUS_CANCELLED = 'cancelled';
+
     protected $fillable = [
         'external_id',
         'subject_id',
@@ -61,6 +63,6 @@ class GenerationJob extends Model
 
     public function isFinished(): bool
     {
-        return in_array($this->status, [self::STATUS_DONE, self::STATUS_FAILED], true);
+        return in_array($this->status, [self::STATUS_DONE, self::STATUS_FAILED, self::STATUS_CANCELLED], true);
     }
 }

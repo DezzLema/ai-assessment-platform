@@ -179,6 +179,13 @@ class QuestionGenerationService
         $groups = array_chunk($items, $groupSize, true);
 
         foreach ($groups as $group) {
+            $job->refresh();
+
+            // Отмену проверяем между группами: уже созданные вопросы остаются.
+            if ($job->status === GenerationJob::STATUS_CANCELLED) {
+                return;
+            }
+
             try {
                 $response = $this->aiAgent->generateBatch(array_values($group));
                 $results = $response['data']['results'] ?? null;
@@ -236,6 +243,14 @@ class QuestionGenerationService
                     ])->save();
                 }
             }
+        }
+
+        $job->refresh();
+
+        // Отменили во время работы группы: не перезаписываем статус и оставляем
+        // уже созданные вопросы.
+        if ($job->status === GenerationJob::STATUS_CANCELLED) {
+            return;
         }
 
         if ($created === 0) {

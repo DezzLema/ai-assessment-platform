@@ -248,6 +248,12 @@ for (const screen of screens) {
 
   console.log(`\n=== ${screen} (clicked=${clicked}) ===`)
   console.log(String(text).replace(/\n{2,}/g, '\n').slice(0, 700))
+
+  if (screen === 'Результаты') {
+    const cards = await evaluate(`[...document.querySelectorAll('.stats-card h3')].map((item) => item.textContent.trim())`)
+
+    console.log('stats cards:', JSON.stringify(cards))
+  }
 }
 
 const detail = await evaluate(`(() => {

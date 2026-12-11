@@ -114,6 +114,8 @@ Route::prefix('mobile')->group(function (): void {
                 ->middleware('throttle:10,1');
             Route::get('/questions/generate/{jobExternalId}', [MobileSubjectController::class, 'generationStatus'])
                 ->middleware('throttle:120,1');
+            Route::post('/questions/generate/{jobExternalId}/cancel', [MobileSubjectController::class, 'cancelGeneration'])
+                ->middleware('throttle:30,1');
             Route::post('/subjects/{externalId}/questions', [MobileSubjectController::class, 'storeQuestion']);
             Route::post('/subjects/{externalId}/questions/batch', [MobileSubjectController::class, 'batchQuestions']);
             Route::patch('/subjects/{externalId}/questions/{questionExternalId}', [MobileSubjectController::class, 'updateQuestion']);
