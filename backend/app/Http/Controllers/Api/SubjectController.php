@@ -104,6 +104,40 @@ class SubjectController extends Controller
         return response()->json(['data' => $subject->refresh()]);
     }
 
+    public function destroyMaterial(Request $request, Subject $subject, AuditLogger $audit): JsonResponse
+    {
+        $this->ensureManager($request);
+
+        $path = $subject->material_path;
+
+        if ($path) {
+            Material::where('subject_id', $subject->id)
+                ->where('storage_key', $path)
+                ->update(['deleted_at' => now()]);
+
+            Storage::disk('local')->delete($path);
+        }
+
+        $subject->forceFill([
+            'material_path' => null,
+            'material_original_name' => null,
+            'material_mime_type' => null,
+            'material_uploaded_at' => null,
+        ])->save();
+
+        $audit->log(
+            $request->user(),
+            'admin.subject.material_deleted',
+            'subject',
+            $subject->external_id,
+            null,
+            null,
+            $request
+        );
+
+        return response()->json(['data' => MobilePresenter::subject($subject)]);
+    }
+
     public function uploadMaterial(
         Request $request,
         Subject $subject,

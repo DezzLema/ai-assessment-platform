@@ -1163,6 +1163,314 @@ if (scenario === 'profile-password') {
   process.exit(0)
 }
 
+if (scenario === 'darkaudit') {
+  const state = await evaluate(`document.querySelector('.page')?.className || ''`)
+
+  if (!state.includes('theme-dark')) {
+    await evaluate(`document.querySelector('.theme-toggle')?.click()`)
+    await sleep(600)
+  }
+
+  const styles = await evaluate(`(() => {
+    const read = (selector) => {
+      const element = document.querySelector(selector)
+      if (!element) return null
+      const style = getComputedStyle(element)
+      return { background: style.backgroundColor, color: style.color }
+    }
+
+    const whites = [...document.querySelectorAll('body *')]
+      .filter((element) => {
+        const style = getComputedStyle(element)
+        return style.backgroundColor === 'rgb(255, 255, 255)'
+      })
+      .slice(0, 10)
+      .map((element) => element.tagName + '.' + String(element.className).slice(0, 40))
+
+    return {
+      page: read('.page'),
+      card: read('.card'),
+      panel: read('.panel'),
+      item: read('.admin-item'),
+      stats: read('.stats-card'),
+      table: read('.stats-table'),
+      input: read('input'),
+      whites,
+    }
+  })()`)
+
+  console.log('\n=== darkaudit ===')
+  console.log(JSON.stringify(styles, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+if (scenario === 'qdebug') {
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Вопросы'))
+    button?.click()
+  })()`)
+  await sleep(1200)
+
+  const before = await evaluate(`(() => {
+    const bar = document.querySelector('.question-subject-bar')
+    return {
+      bar: Boolean(bar),
+      html: bar ? bar.outerHTML.slice(0, 300) : null,
+      options: bar ? [...bar.querySelectorAll('option')].map((item) => item.textContent.trim()) : [],
+    }
+  })()`)
+
+  const selected = await evaluate(`(() => {
+    const select = document.querySelector('.question-subject-bar select')
+    if (!select) return 'no select'
+    const option = [...select.options].find((item) => item.textContent.includes('Демонстрационный'))
+    if (!option) return 'no option'
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return option.value
+  })()`)
+
+  await sleep(2500)
+
+  const after = await evaluate(`(() => {
+    const bar = document.querySelector('.question-subject-bar')
+    return {
+      bar: Boolean(bar),
+      value: bar?.querySelector('select')?.value || null,
+      buttons: bar ? [...bar.querySelectorAll('button')].map((item) => item.textContent.trim()) : [],
+      body: document.body.innerText.slice(-300),
+    }
+  })()`)
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Предметы'))
+    button?.click()
+  })()`)
+  await sleep(1200)
+
+  const apiCheck = await evaluate(`(async () => {
+    try {
+      const response = await fetch('http://localhost:8000/api/admin/subjects', {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      })
+      const json = await response.json()
+      return { status: response.status, type: Array.isArray(json.data) ? 'array' : typeof json.data, length: Array.isArray(json.data) ? json.data.length : null }
+    } catch (error) {
+      return { error: String(error && error.message ? error.message : error) }
+    }
+  })()`)
+
+  const subjectsScreen = await evaluate(`(() => ({
+    cards: document.querySelectorAll('.admin-item').length,
+    body: document.body.innerText.slice(-200),
+  }))()`)
+
+  console.log('\n=== qdebug ===')
+  console.log(JSON.stringify({ before, selected, after, apiCheck, subjectsScreen }, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+if (scenario === 'redesign') {
+  const clickNav = (label) => evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes(${JSON.stringify(label)}))
+    button?.click()
+    return Boolean(button)
+  })()`)
+
+  const toggled = await evaluate(`(() => {
+    const button = document.querySelector('.theme-toggle')
+    if (!button) return false
+    button.click()
+    return true
+  })()`)
+  await sleep(600)
+
+  const dark = await evaluate(`(() => {
+    const page = getComputedStyle(document.querySelector('.page'))
+    const input = document.querySelector('input[type="email"]')
+    const style = input ? getComputedStyle(input) : null
+
+    return {
+      pageBg: page.backgroundColor,
+      text: page.color,
+      inputBg: style?.backgroundColor || null,
+      inputColor: style?.color || null,
+    }
+  })()`)
+
+  // возвращаем светлую для дальнейших проверок
+  await evaluate(`document.querySelector('.theme-toggle')?.click()`)
+  await sleep(500)
+
+  await clickNav('Пользователи')
+  await sleep(1000)
+
+  const users = await evaluate(`(() => ({
+    addButton: [...document.querySelectorAll('button')].some((item) => item.textContent.includes('Добавить пользователя')),
+    inlineForm: [...document.querySelectorAll('.admin-section:not([style*="display: none"]) form.subject-form')].length,
+    dialogOpen: Boolean(document.querySelector('.modal')),
+  }))()`)
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')].find((item) => item.textContent.includes('Добавить пользователя'))
+    button?.click()
+  })()`)
+  await sleep(500)
+
+  const userDialog = await evaluate(`(() => ({
+    open: Boolean(document.querySelector('.modal')),
+    fields: [...document.querySelectorAll('.modal input')].length,
+  }))()`)
+
+  await evaluate(`document.querySelector('.modal-close')?.click()`)
+  await sleep(300)
+
+  await clickNav('Предметы')
+  await sleep(1000)
+
+  const subjects = await evaluate(`(() => {
+    const text = document.body.innerText
+    return {
+      addButton: [...document.querySelectorAll('button')].some((item) => item.textContent.includes('Добавить предмет')),
+      inlineForm: [...document.querySelectorAll('.admin-section:not([style*="display: none"]) form.subject-form')].length,
+      hasPassingScore: text.includes('Проходной балл'),
+      hasAvailableFrom: text.includes('Доступ с'),
+      hasDeactivate: text.includes('Деактивировать'),
+      hasDeleteFile: text.includes('Удалить файл'),
+    }
+  })()`)
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')].find((item) => item.textContent.includes('Добавить предмет'))
+    button?.click()
+  })()`)
+  await sleep(500)
+
+  const subjectDialog = await evaluate(`(() => {
+    const modal = document.querySelector('.modal')
+    return {
+      open: Boolean(modal),
+      fields: modal ? [...modal.querySelectorAll('input, textarea, select')].length : 0,
+      labels: modal ? modal.innerText.slice(0, 220) : null,
+    }
+  })()`)
+
+  await evaluate(`document.querySelector('.modal-close')?.click()`)
+  await sleep(300)
+
+  await clickNav('Вопросы')
+  await sleep(1000)
+
+  const questionsBefore = await evaluate(`(() => ({
+    select: Boolean(document.querySelector('.question-subject-bar select')),
+    button: [...document.querySelectorAll('button')].some((item) => item.textContent.includes('Управление вопросами')),
+    managerVisible: Boolean(document.querySelector('.question-manager')),
+  }))()`)
+
+  await evaluate(`(() => {
+    const select = document.querySelector('.question-subject-bar select')
+    const option = select ? [...select.options].find((item) => item.textContent.includes('Демонстрационный')) : null
+    if (!select || !option) return false
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  })()`)
+  await sleep(2200)
+
+  const afterSelect = await evaluate(`(() => ({
+    value: document.querySelector('.question-subject-bar select')?.value || null,
+    buttons: [...document.querySelectorAll('.question-subject-bar button')]
+      .map((item) => ({ text: item.textContent.trim(), disabled: item.disabled })),
+  }))()`)
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.question-subject-bar button')]
+      .find((item) => item.textContent.includes('Управление вопросами'))
+    if (button && !button.disabled) button.click()
+  })()`)
+  await sleep(600)
+
+  const questionsDialog = await evaluate(`(() => {
+    const modal = document.querySelector('.modal')
+    return {
+      open: Boolean(modal),
+      generate: modal ? modal.innerText.includes('Сгенерировать вопросы') : false,
+      addManual: modal ? modal.innerText.includes('Добавить в банк') : false,
+      close: Boolean(document.querySelector('.modal-close')),
+    }
+  })()`)
+
+  console.log('\n=== redesign ===')
+  console.log(JSON.stringify({
+    toggled,
+    dark,
+    users,
+    userDialog,
+    subjects,
+    subjectDialog,
+    questionsBefore,
+    afterSelect,
+    questionsDialog,
+  }, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+if (scenario === 'theme') {
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Выйти')
+    button?.click()
+  })()`)
+  await sleep(1500)
+
+  const read = () => evaluate(`(() => {
+    const page = getComputedStyle(document.querySelector('.page'))
+    const input = document.querySelector('input[type="email"]')
+    const inputStyle = input ? getComputedStyle(input) : null
+
+    return {
+      pageBg: page.backgroundColor,
+      text: page.color,
+      inputBg: inputStyle?.backgroundColor || null,
+      inputColor: inputStyle?.color || null,
+      themeClass: document.querySelector('.page')?.className || null,
+    }
+  })()`)
+
+  const light = await read()
+
+  await evaluate(`document.querySelector('.theme-toggle')?.click()`)
+  await sleep(500)
+  const dark = await read()
+
+  await evaluate(`document.querySelector('.theme-toggle')?.click()`)
+  await sleep(500)
+  const back = await read()
+
+  console.log('\n=== theme ===')
+  console.log(JSON.stringify({ light, dark, back }, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
 if (scenario === 'admin5') {
   const expected = {
     'Пользователи': ['Новый пользователь', 'Добавить пользователя', 'Поиск по ФИО'],

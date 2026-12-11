@@ -67,6 +67,34 @@ const brandSwitchEnabled = computed(
   () => String(config.public.brandSwitch ?? '') === '1',
 )
 const brandCode = ref(normalizeBrand(config.public.brand))
+
+// Тема: явный переключатель, по умолчанию — системная настройка.
+const THEME_STORAGE_KEY = 'aiplat.theme'
+const themeMode = ref('light')
+
+function preferredTheme() {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
+    if (saved === 'light' || saved === 'dark') return saved
+  } catch {
+    // ignore
+  }
+
+  return typeof window !== 'undefined'
+    && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
+    ? 'dark'
+    : 'light'
+}
+
+function toggleTheme() {
+  themeMode.value = themeMode.value === 'dark' ? 'light' : 'dark'
+
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, themeMode.value)
+  } catch {
+    // ignore
+  }
+}
 const brand = computed(() => BRAND_PRESETS[brandCode.value])
 const labels = computed(() => brand.value.labels)
 const activeTheme = computed(() => brandCode.value)
@@ -169,6 +197,9 @@ const generationHistory = ref([])
 const adminMaterialsMeta = ref({ chunks: 0 })
 const materialsMeta = ref({ chunks: 0 })
 const userSearch = ref('')
+const userDialogOpen = ref(false)
+const subjectDialogOpen = ref(false)
+const questionsDialogOpen = ref(false)
 const discipline = ref(null)
 const disciplineMaterials = ref([])
 const disciplineLoading = ref(false)
@@ -306,6 +337,12 @@ const aiForm = reactive({
   evaluationModelCode: '',
   promptCode: 'answer_evaluation',
   promptBody: '',
+})
+
+const questionsSubjectName = computed(() => {
+  const subject = (adminSubjects.value || []).find((item) => item.external_id === questionsSubjectId.value)
+
+  return subject?.name || 'предмет'
 })
 
 const filteredAdminUsers = computed(() => {
@@ -1931,6 +1968,7 @@ async function addUser() {
     newUserForm.role = 'user'
     newUserForm.direction_id = ''
     await Promise.all([loadAdminUsers(), loadStats()])
+    userDialogOpen.value = false
     message.value = 'Пользователь создан и виден в Android-приложении.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
@@ -2106,6 +2144,16 @@ function resetSubjectForm() {
   subjectForm.passing_score = 60
 }
 
+function openSubjectCreate() {
+  resetSubjectForm()
+  subjectDialogOpen.value = true
+}
+
+function closeSubjectDialog() {
+  subjectDialogOpen.value = false
+  resetSubjectForm()
+}
+
 function editSubject(subject) {
   editingSubjectId.value = subject.id
   subjectForm.name = subject.name
@@ -2118,6 +2166,7 @@ function editSubject(subject) {
   subjectForm.duration_minutes = subject.duration_minutes ?? 20
   subjectForm.questions_count = subject.questions_count ?? 10
   subjectForm.passing_score = subject.passing_score ?? 60
+  subjectDialogOpen.value = true
   message.value = ''
   errorMessage.value = ''
 }
@@ -2141,11 +2190,9 @@ async function saveSubject() {
     max_attempts:
       subjectForm.max_attempts === '' ? null : Number(subjectForm.max_attempts),
     status: subjectForm.status,
-    available_from: fromDateTimeLocal(subjectForm.available_from),
     available_until: fromDateTimeLocal(subjectForm.available_until),
     duration_minutes: Number(subjectForm.duration_minutes) || 20,
     questions_count: Number(subjectForm.questions_count) || 10,
-    passing_score: Number(subjectForm.passing_score) || 0,
   }
 
   try {
@@ -2163,6 +2210,7 @@ async function saveSubject() {
       message.value = 'Предмет создан.'
     }
 
+    subjectDialogOpen.value = false
     resetSubjectForm()
     await Promise.all([loadAdminSubjects(), loadSubjects(), loadStats()])
   } catch (error) {
@@ -2225,6 +2273,24 @@ async function toggleSubject(subject) {
     message.value = subject.is_active
       ? 'Предмет деактивирован.'
       : 'Предмет активирован.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteSubjectMaterial(subject) {
+  if (busy.value || !subject.material_original_name) return
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    await apiRequest(`/api/admin/subjects/${subject.id}/material`, { method: 'DELETE' })
+    await loadAdminSubjects()
+    message.value = 'Вложение предмета удалено.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -3003,6 +3069,7 @@ function attemptGrade(attempt) {
 |--------------------------------------------------------------------------
 */
 onMounted(async () => {
+  themeMode.value = preferredTheme()
   resolveBrand()
   detectVoiceSupport()
   loadDirections()
@@ -3037,7 +3104,7 @@ onBeforeUnmount(() => {
 
 
 <template>
-  <main class="page" :class="`theme-${activeTheme}`">
+  <main class="page" :class="[`theme-${activeTheme}`, `theme-${themeMode}`]">
     <section class="card">
       <header class="brand-header">
         <div class="brand-lockup">
@@ -3070,6 +3137,16 @@ onBeforeUnmount(() => {
               {{ BRAND_PRESETS[code].mark }} · {{ code }}
             </button>
           </div>
+
+          <button
+            class="ghost-button theme-toggle"
+            type="button"
+            :aria-pressed="themeMode === 'dark'"
+            :title="themeMode === 'dark' ? 'Светлая тема' : 'Тёмная тема'"
+            @click="toggleTheme"
+          >
+            {{ themeMode === 'dark' ? '☀' : '☾' }}
+          </button>
 
           <button
             v-if="user"
@@ -3501,115 +3578,59 @@ onBeforeUnmount(() => {
             а также управление пользователями доступно только администратору.
           </p>
 
-          <form
-            v-if="isAdmin || editingSubjectId"
-            class="subject-form"
-            @submit.prevent="saveSubject"
-          >
-            <h3>{{ editingSubjectId ? 'Редактировать предмет' : 'Новый предмет' }}</h3>
+          <div class="section-actions">
+            <button v-if="isAdmin" type="button" @click="openSubjectCreate">
+              Добавить предмет
+            </button>
+          </div>
 
-            <label>
-              Название
-              <input
-                v-model.trim="subjectForm.name"
-                type="text"
-                maxlength="255"
-                required
-              >
-            </label>
+          <div v-if="subjectDialogOpen" class="modal-backdrop" @click.self="closeSubjectDialog">
+            <div class="modal" role="dialog" aria-modal="true" aria-labelledby="subject-dialog-title">
+              <header class="modal-head">
+                <h3 id="subject-dialog-title">{{ editingSubjectId ? 'Редактировать предмет' : 'Новый предмет' }}</h3>
+                <button class="modal-close" type="button" aria-label="Закрыть" @click="closeSubjectDialog">×</button>
+              </header>
 
-            <label>
-              Описание
-              <textarea
-                v-model="subjectForm.description"
-                rows="3"
-                maxlength="10000"
-              />
-            </label>
+              <form class="subject-form" @submit.prevent="saveSubject">
+                <label>
+                  Название
+                  <input v-model.trim="subjectForm.name" type="text" maxlength="255" required>
+                </label>
 
-            <label>
-              Максимальное количество попыток
-              <input
-                v-model="subjectForm.max_attempts"
-                type="number"
-                min="1"
-                placeholder="Не задано"
-              >
-              <small class="muted">
-                Оставь пустым, пока лимит не подтверждён заказчиком.
-              </small>
-            </label>
+                <label>
+                  Описание
+                  <textarea v-model="subjectForm.description" rows="3" maxlength="10000" />
+                </label>
 
-            <div class="field-grid">
-              <label>
-                Вопросов в попытке
-                <input
-                  v-model.number="subjectForm.questions_count"
-                  type="number"
-                  min="1"
-                  max="500"
-                >
-              </label>
+                <div class="field-grid">
+                  <label>
+                    Вопросов в попытке
+                    <input v-model.number="subjectForm.questions_count" type="number" min="1" max="500">
+                  </label>
 
-              <label>
-                Время на попытку, мин
-                <input
-                  v-model.number="subjectForm.duration_minutes"
-                  type="number"
-                  min="1"
-                  max="1440"
-                >
-              </label>
+                  <label>
+                    Время на попытку, мин
+                    <input v-model.number="subjectForm.duration_minutes" type="number" min="1" max="1440">
+                  </label>
+                </div>
 
-              <label>
-                Проходной балл, %
-                <input v-model.number="subjectForm.passing_score" type="number" min="0" max="100">
-              </label>
+                <label>
+                  Дедлайн (можно начать до)
+                  <input v-model="subjectForm.available_until" type="datetime-local">
+                  <small class="muted">Пустое поле — без дедлайна.</small>
+                </label>
+
+                <div class="button-row">
+                  <button :disabled="busy" type="submit">
+                    {{ busy ? 'Сохраняем…' : editingSubjectId ? 'Сохранить изменения' : 'Создать предмет' }}
+                  </button>
+                  <button class="secondary-button" type="button" @click="closeSubjectDialog">
+                    Отмена
+                  </button>
+                </div>
+              </form>
             </div>
-
-            <label>
-              Доступ с (необязательно)
-              <input v-model="subjectForm.available_from" type="datetime-local">
-              <small class="muted">Пустое поле — без ограничения начала доступа.</small>
-            </label>
-
-            <label>
-              Дедлайн (можно начать до)
-              <input v-model="subjectForm.available_until" type="datetime-local">
-              <small class="muted">
-                Пустое поле — без дедлайна. Время хранится в UTC, вводится по часовому поясу браузера.
-              </small>
-            </label>
-
-            <label>
-              Статус теста
-              <select v-model="subjectForm.status">
-                <option value="draft">Черновик</option>
-                <option value="published">Опубликован</option>
-                <option value="archived">В архиве</option>
-              </select>
-            </label>
-
-            <label class="checkbox-label">
-              <input v-model="subjectForm.is_active" type="checkbox">
-              Активный предмет
-            </label>
-
-            <div class="button-row">
-              <button :disabled="busy" type="submit">
-                {{ busy ? 'Сохраняем…' : editingSubjectId ? 'Сохранить изменения' : 'Создать предмет' }}
-              </button>
-              <button
-                v-if="editingSubjectId"
-                class="secondary-button"
-                :disabled="busy"
-                type="button"
-                @click="resetSubjectForm"
-              >
-                Отмена
-              </button>
-            </div>
-          </form>
+          </div>
 
           <p v-else class="muted">
             Чтобы изменить предмет, выберите его в списке и нажмите «Изменить».
@@ -3650,6 +3671,14 @@ onBeforeUnmount(() => {
                 <span v-if="subject.material_uploaded_at">
                   · загружен {{ formatDate(subject.material_uploaded_at) }}
                 </span>
+                <button
+                  class="link-button"
+                  type="button"
+                  :disabled="busy"
+                  @click="deleteSubjectMaterial(subject)"
+                >
+                  Удалить файл
+                </button>
               </p>
               <p v-else class="muted">Учебный материал ещё не загружен.</p>
             </div>
@@ -3688,14 +3717,6 @@ onBeforeUnmount(() => {
                 Изменить
               </button>
               <button
-                class="secondary-button"
-                type="button"
-                :disabled="busy"
-                @click="toggleSubject(subject)"
-              >
-                {{ subject.is_active ? 'Деактивировать' : 'Активировать' }}
-              </button>
-              <button
                 v-if="isAdmin"
                 class="danger-button"
                 type="button"
@@ -3730,74 +3751,87 @@ onBeforeUnmount(() => {
               когда backend разрешит просмотр преподавателю.
             </p>
 
+            <div class="section-actions">
+            <button v-if="isAdmin" type="button" @click="userDialogOpen = true">
+              Добавить пользователя
+            </button>
+          </div>
+
+          <div v-if="userDialogOpen" class="modal-backdrop" @click.self="userDialogOpen = false">
+            <div class="modal" role="dialog" aria-modal="true" aria-labelledby="user-dialog-title">
+              <header class="modal-head">
+                <h3 id="user-dialog-title">Новый пользователь</h3>
+                <button class="modal-close" type="button" aria-label="Закрыть" @click="userDialogOpen = false">×</button>
+              </header>
+
             <form v-if="isAdmin" class="subject-form" @submit.prevent="addUser">
-              <h3>Новый пользователь</h3>
-
-              <div class="field-grid">
-                <label>
-                  ФИО
-                  <input
-                    v-model.trim="newUserForm.name"
-                    type="text"
-                    maxlength="300"
-                    required
-                  >
-                </label>
-
-                <label>
-                  Почта
-                  <input
-                    v-model.trim="newUserForm.email"
-                    type="email"
-                    required
-                  >
-                </label>
-              </div>
-
-              <div class="field-grid">
-                <label>
-                  Пароль
-                  <input
-                    v-model="newUserForm.password"
-                    type="password"
-                    minlength="8"
-                    autocomplete="new-password"
-                    required
-                  >
-                </label>
-
-                <label>
-                  Роль
-                  <select v-model="newUserForm.role">
-                    <option
-                      v-for="role in availableRoles"
-                      :key="role.value"
-                      :value="role.value"
+                  <div class="field-grid">
+                  <label>
+                    ФИО
+                    <input
+                      v-model.trim="newUserForm.name"
+                      type="text"
+                      maxlength="300"
+                      required
                     >
-                      {{ role.label }}
+                  </label>
+
+                  <label>
+                    Почта
+                    <input
+                      v-model.trim="newUserForm.email"
+                      type="email"
+                      required
+                    >
+                  </label>
+                </div>
+
+                <div class="field-grid">
+                  <label>
+                    Пароль
+                    <input
+                      v-model="newUserForm.password"
+                      type="password"
+                      minlength="8"
+                      autocomplete="new-password"
+                      required
+                    >
+                  </label>
+
+                  <label>
+                    Роль
+                    <select v-model="newUserForm.role">
+                      <option
+                        v-for="role in availableRoles"
+                        :key="role.value"
+                        :value="role.value"
+                      >
+                        {{ role.label }}
+                      </option>
+                    </select>
+                  </label>
+                </div>
+
+                <label>
+                  Направление
+                  <select v-model="newUserForm.direction_id">
+                    <option value="">Не задано</option>
+                    <option
+                      v-for="direction in availableDirectionsForAdmin"
+                      :key="direction.id"
+                      :value="direction.id"
+                    >
+                      {{ direction.name }}
                     </option>
                   </select>
                 </label>
-              </div>
 
-              <label>
-                Направление
-                <select v-model="newUserForm.direction_id">
-                  <option value="">Не задано</option>
-                  <option
-                    v-for="direction in availableDirectionsForAdmin"
-                    :key="direction.id"
-                    :value="direction.id"
-                  >
-                    {{ direction.name }}
-                  </option>
-                </select>
-              </label>
-
-              <button :disabled="busy" type="submit">
-                {{ busy ? 'Создаём…' : 'Добавить пользователя' }}
-              </button>
-            </form>
+                <button :disabled="busy" type="submit">
+                  {{ busy ? 'Создаём…' : 'Добавить пользователя' }}
+                </button>
+              </form>
+            </div>
+          </div>
 
             <p v-if="adminUsers.length === 0 && !userAccessDenied" class="muted">
               Пользователей пока нет.
@@ -3921,9 +3955,9 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="field-grid">
+          <div class="question-subject-bar">
             <label>
-              Предмет для вопросов
+              Предмет
               <select
                 :value="questionsSubjectId"
                 @change="loadQuestions($event.target.value)"
@@ -3939,141 +3973,144 @@ onBeforeUnmount(() => {
               </select>
             </label>
 
-            <label>
-              Предмет для материалов
-              <select
-                :value="materialsSubjectId"
-                @change="loadMaterials($event.target.value)"
-              >
-                <option value="">Выберите предмет</option>
-                <option
-                  v-for="subject in adminSubjects"
-                  :key="subject.external_id"
-                  :value="subject.external_id"
-                >
-                  {{ subject.name }}
-                </option>
-              </select>
-            </label>
+            <button
+              v-if="questionsSubjectId"
+              type="button"
+              @click="questionsDialogOpen = true"
+            >
+              Управление вопросами
+            </button>
           </div>
 
-          <form v-if="questionsSubjectId" class="subject-form" @submit.prevent="submitQuestionForm">
-            <h3>{{ editingQuestionId ? 'Редактировать вопрос' : 'Добавить вопрос' }}</h3>
+          <div v-if="questionsDialogOpen" class="modal-backdrop" @click.self="questionsDialogOpen = false">
+            <div class="modal modal--wide" role="dialog" aria-modal="true">
+              <header class="modal-head">
+                <h3>Вопросы: {{ questionsSubjectName }}</h3>
+                <button class="modal-close" type="button" aria-label="Закрыть" @click="questionsDialogOpen = false">×</button>
+              </header>
 
-            <label>
-              Текст вопроса
-              <textarea v-model="questionForm.text" rows="3" maxlength="20000" required />
-            </label>
-
-            <div class="field-grid">
-              <label>
-                Максимальный балл
-                <input v-model.number="questionForm.max_score" type="number" min="0.01" step="0.01">
-              </label>
+              <div class="question-manager">
+            <form v-if="questionsSubjectId" class="subject-form" @submit.prevent="submitQuestionForm">
+              <h3>{{ editingQuestionId ? 'Редактировать вопрос' : 'Добавить вопрос' }}</h3>
 
               <label>
-                Ключевые пункты: «пункт | цитата | вес» (вес необязателен)
-                <textarea v-model="questionForm.points" rows="4" />
+                Текст вопроса
+                <textarea v-model="questionForm.text" rows="3" maxlength="20000" required />
               </label>
-            </div>
 
-            <div class="button-row">
-              <button :disabled="busy" type="submit">
-                {{ busy ? 'Сохраняем…' : editingQuestionId ? 'Сохранить изменения' : 'Добавить в банк' }}
-              </button>
-              <button
-                v-if="editingQuestionId"
-                type="button"
-                class="secondary-button"
-                @click="resetQuestionForm"
-              >
-                Отмена
-              </button>
-            </div>
-          </form>
+              <div class="field-grid">
+                <label>
+                  Максимальный балл
+                  <input v-model.number="questionForm.max_score" type="number" min="0.01" step="0.01">
+                </label>
 
-          <div v-if="questionsSubjectId" class="item">
-            <h3>Вопросы выбранного предмета</h3>
-
-            <div class="ai-generate">
-              <label>
-                Сколько вопросов сгенерировать
-                <input v-model.number="aiGenerateCount" type="number" min="1" max="50">
-              </label>
-              <button type="button" :disabled="generationActive || busy" @click="startQuestionGeneration">
-                {{ generationActive ? 'Генерация идёт…' : 'Сгенерировать вопросы ИИ' }}
-              </button>
-
-              <template v-if="generationActive">
-                <div v-if="!generationCollapsed" class="generation-progress">
-                  <div class="generation-progress__bar" :style="{ width: generationPercent + '%' }" />
-                </div>
-                <p v-if="!generationCollapsed" class="muted ai-generate__note">
-                  {{ generationLabel }}. Генерация идёт на сервере: экран можно свернуть или уйти со
-                  страницы — вопросы появятся в банке, когда модель закончит.
-                </p>
-                <p v-if="generationWarning" class="muted ai-generate__note ai-generate__warning">
-                  {{ generationWarning }}
-                </p>
-                <span v-else class="generation-chip">{{ generationLabel }}</span>
-                <button type="button" class="ghost" @click="generationCollapsed = !generationCollapsed">
-                  {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
-                </button>
-                <button type="button" class="ghost" @click="cancelQuestionGeneration">
-                  Отменить
-                </button>
-              </template>
-
-              <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
-            </div>
-
-            <div v-if="generationHistory.length" class="generation-history">
-              <h4>История генерации</h4>
-              <ul>
-                <li v-for="item in generationHistory" :key="item.jobId">
-                  <span class="chip" :class="item.status === 'failed' ? 'chip--warning' : 'chip--muted'">
-                    {{ item.status === 'done' ? 'готово' : item.status === 'cancelled' ? 'отменено' : item.status === 'failed' ? 'ошибка' : 'в работе' }}
-                  </span>
-                  <span>{{ item.created }} из {{ item.requested }}</span>
-                  <span v-if="item.skipped" class="muted">· пропущено {{ item.skipped }}</span>
-                  <span class="muted">{{ formatDate(item.createdAt) }}</span>
-                </li>
-              </ul>
-            </div>
-
-            <p v-if="adminQuestions.length === 0" class="muted">Вопросов пока нет.</p>
-            <article
-              v-for="question in adminQuestions"
-              :key="question.id"
-              class="item admin-item"
-            >
-              <div>
-                <p>{{ question.text }}</p>
-                <p class="muted">
-                  Максимум: {{ question.maxScore }}
-                  · Пунктов: {{ question.points?.length || 0 }}
-                  · Статус: {{ question.status }}
-                </p>
+                <label>
+                  Ключевые пункты: «пункт | цитата | вес» (вес необязателен)
+                  <textarea v-model="questionForm.points" rows="4" />
+                </label>
               </div>
+
               <div class="button-row">
-                <button
-                  class="secondary-button"
-                  type="button"
-                  :disabled="busy"
-                  @click="startQuestionEdit(question)"
-                >
-                  Изменить
+                <button :disabled="busy" type="submit">
+                  {{ busy ? 'Сохраняем…' : editingQuestionId ? 'Сохранить изменения' : 'Добавить в банк' }}
                 </button>
                 <button
-                  class="danger-button"
+                  v-if="editingQuestionId"
                   type="button"
-                  :disabled="busy"
-                  @click="deleteQuestion(question)"
+                  class="secondary-button"
+                  @click="resetQuestionForm"
                 >
-                  В архив
+                  Отмена
                 </button>
               </div>
-            </article>
+            </form>
+
+            <div v-if="questionsSubjectId" class="item">
+              <h3>Вопросы выбранного предмета</h3>
+
+              <div class="ai-generate">
+                <label>
+                  Сколько вопросов сгенерировать
+                  <input v-model.number="aiGenerateCount" type="number" min="1" max="50">
+                </label>
+                <button type="button" :disabled="generationActive || busy" @click="startQuestionGeneration">
+                  {{ generationActive ? 'Генерация идёт…' : 'Сгенерировать вопросы ИИ' }}
+                </button>
+
+                <template v-if="generationActive">
+                  <div v-if="!generationCollapsed" class="generation-progress">
+                    <div class="generation-progress__bar" :style="{ width: generationPercent + '%' }" />
+                  </div>
+                  <p v-if="!generationCollapsed" class="muted ai-generate__note">
+                    {{ generationLabel }}. Генерация идёт на сервере: экран можно свернуть или уйти со
+                    страницы — вопросы появятся в банке, когда модель закончит.
+                  </p>
+                  <p v-if="generationWarning" class="muted ai-generate__note ai-generate__warning">
+                    {{ generationWarning }}
+                  </p>
+                  <span v-else class="generation-chip">{{ generationLabel }}</span>
+                  <button type="button" class="ghost" @click="generationCollapsed = !generationCollapsed">
+                    {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
+                  </button>
+                  <button type="button" class="ghost" @click="cancelQuestionGeneration">
+                    Отменить
+                  </button>
+                </template>
+
+                <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
+              </div>
+
+              <div v-if="generationHistory.length" class="generation-history">
+                <h4>История генерации</h4>
+                <ul>
+                  <li v-for="item in generationHistory" :key="item.jobId">
+                    <span class="chip" :class="item.status === 'failed' ? 'chip--warning' : 'chip--muted'">
+                      {{ item.status === 'done' ? 'готово' : item.status === 'cancelled' ? 'отменено' : item.status === 'failed' ? 'ошибка' : 'в работе' }}
+                    </span>
+                    <span>{{ item.created }} из {{ item.requested }}</span>
+                    <span v-if="item.skipped" class="muted">· пропущено {{ item.skipped }}</span>
+                    <span class="muted">{{ formatDate(item.createdAt) }}</span>
+                  </li>
+                </ul>
+              </div>
+
+              <p v-if="adminQuestions.length === 0" class="muted">Вопросов пока нет.</p>
+              <article
+                v-for="question in adminQuestions"
+                :key="question.id"
+                class="item admin-item"
+              >
+                <div>
+                  <p>{{ question.text }}</p>
+                  <p class="muted">
+                    Максимум: {{ question.maxScore }}
+                    · Пунктов: {{ question.points?.length || 0 }}
+                    · Статус: {{ question.status }}
+                  </p>
+                </div>
+                <div class="button-row">
+                  <button
+                    class="secondary-button"
+                    type="button"
+                    :disabled="busy"
+                    @click="startQuestionEdit(question)"
+                  >
+                    Изменить
+                  </button>
+                  <button
+                    class="danger-button"
+                    type="button"
+                    :disabled="busy"
+                    @click="deleteQuestion(question)"
+                  >
+                    В архив
+                  </button>
+                </div>
+              </article>
+            </div>
+
+              </div>
+            </div>
           </div>
 
           <div v-if="materialsSubjectId" class="item">
@@ -5419,85 +5456,158 @@ button.dev-brand-button,
   margin: 0 0 16px;
 }
 
-/* Тёмная тема — как DarkColorScheme в Android: та же иерархия, но ночные цвета. */
-@media (prefers-color-scheme: dark) {
-  .page {
-    --page-bg: #121212;
-    --surface: #1e1e1e;
-    --surface-soft: #242424;
-    --surface-accent: #1a237e;
-    --text: #e0e0e0;
-    --muted: #9e9e9e;
-    --border: #424242;
-    --primary: #64b5f6;
-    --primary-hover: #42a5f5;
-    --accent: #64b5f6;
-    --accent-soft: #1a237e;
-    --danger: #cf6679;
-    --warning: #ffb74d;
-    --success: #81c784;
-    --shadow: 0 1px 3px rgb(0 0 0 / 45%);
-  }
+.section-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 6px 0 14px;
+}
 
-  .page.theme-ritg {
-    --page-bg: #000000;
-    --surface: #1c1c1e;
-    --surface-soft: #2c2c2e;
-    --surface-accent: #0e2f42;
-    --text: #f2f2f7;
-    --muted: #8e8e93;
-    --border: #38383a;
-    --primary: #4fc3f7;
-    --primary-hover: #29b6f6;
-    --accent: #4fc3f7;
-    --accent-soft: #0e2f42;
-    --danger: #ff453a;
-    --warning: #ff9f0a;
-    --success: #30d158;
-  }
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 45%);
+}
 
-  /* Точечные темы имеют более высокую специфичность, поэтому дублируем для них. */
-  .page.theme-vt {
-    --page-bg: #121212;
-    --surface: #1e1e1e;
-    --surface-soft: #242424;
-    --surface-accent: #1a237e;
-    --text: #e0e0e0;
-    --muted: #9e9e9e;
-    --border: #424242;
-    --primary: #64b5f6;
-    --primary-hover: #42a5f5;
-    --accent: #64b5f6;
-    --accent-soft: #1a237e;
-    --danger: #cf6679;
-    --warning: #ffb74d;
-    --success: #81c784;
-  }
+.modal {
+  width: min(100%, 620px);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 25%);
+}
 
-  .page.theme-ritg {
-    --page-bg: #000000;
-    --surface: #1c1c1e;
-    --surface-soft: #2c2c2e;
-    --surface-accent: #0e2f42;
-    --text: #f2f2f7;
-    --muted: #8e8e93;
-    --border: #38383a;
-    --primary: #4fc3f7;
-    --primary-hover: #29b6f6;
-    --accent: #4fc3f7;
-    --accent-soft: #0e2f42;
-    --danger: #ff453a;
-    --warning: #ff9f0a;
-    --success: #30d158;
-  }
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
 
-  .profile-avatar {
-    color: #0b1c2c;
-  }
+.modal-head h3 {
+  margin: 0;
+  font-size: 20px;
+}
 
-  .chip--warning {
-    background: color-mix(in srgb, var(--warning) 22%, var(--surface));
-  }
+.modal-close {
+  min-width: 40px;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.question-subject-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 8px 0 4px;
+}
+
+.question-subject-bar label {
+  flex: 1 1 260px;
+}
+
+.modal--wide {
+  width: min(100%, 860px);
+}
+
+.question-manager {
+  display: grid;
+  gap: 14px;
+}
+
+.modal .subject-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* Тёмная тема: включается переключателем в шапке. */
+.page.theme-dark {
+  --page-bg: #121212;
+  --surface: #1e1e1e;
+  --surface-soft: #242424;
+  --surface-accent: #1a237e;
+  --text: #e0e0e0;
+  --muted: #9e9e9e;
+  --border: #424242;
+  --primary: #64b5f6;
+  --primary-hover: #42a5f5;
+  --accent: #64b5f6;
+  --accent-soft: #1a237e;
+  --danger: #cf6679;
+  --warning: #ffb74d;
+  --success: #81c784;
+  --shadow: 0 1px 3px rgb(0 0 0 / 45%);
+}
+
+.page.theme-dark.theme-vt {
+  --page-bg: #121212;
+  --surface: #1e1e1e;
+  --surface-soft: #242424;
+  --surface-accent: #1a237e;
+  --text: #e0e0e0;
+  --muted: #9e9e9e;
+  --border: #424242;
+  --primary: #64b5f6;
+  --primary-hover: #42a5f5;
+  --accent: #64b5f6;
+  --accent-soft: #1a237e;
+  --danger: #cf6679;
+  --warning: #ffb74d;
+  --success: #81c784;
+}
+
+.page.theme-dark.theme-ritg {
+  --page-bg: #000000;
+  --surface: #1c1c1e;
+  --surface-soft: #2c2c2e;
+  --surface-accent: #0e2f42;
+  --text: #f2f2f7;
+  --muted: #8e8e93;
+  --border: #38383a;
+  --primary: #4fc3f7;
+  --primary-hover: #29b6f6;
+  --accent: #4fc3f7;
+  --accent-soft: #0e2f42;
+  --danger: #ff453a;
+  --warning: #ff9f0a;
+  --success: #30d158;
+}
+
+.page.theme-dark input,
+.page.theme-dark textarea,
+.page.theme-dark select {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.page.theme-dark .profile-avatar {
+  color: #0b1c2c;
+}
+
+.page.theme-dark .chip--warning {
+  background: color-mix(in srgb, var(--warning) 22%, var(--surface));
+}
+
+.theme-toggle {
+  min-width: 44px;
+  padding: 10px 12px;
+  font-size: 18px;
+  line-height: 1;
 }
 
 @media (max-width: 860px) {
@@ -5830,7 +5940,8 @@ select {
   border-radius: 8px;
   outline: none;
   color: var(--text);
-  background: #fff;
+  background: var(--surface);
+  color-scheme: inherit;
 }
 
 input:focus,
@@ -6674,7 +6785,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   padding: 11px 13px;
   border: 1px solid var(--border);
   border-radius: 11px 11px 11px 4px;
-  background: #fff;
+  background: var(--surface);
   overflow-wrap: anywhere;
 }
 

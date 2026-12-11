@@ -135,6 +135,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/admin/subjects', [SubjectController::class, 'index']);
     Route::post('/admin/subjects', [SubjectController::class, 'store']);
     Route::patch('/admin/subjects/{subject}', [SubjectController::class, 'update']);
+    Route::delete('/admin/subjects/{subject}/material', [SubjectController::class, 'destroyMaterial'])
+        ->middleware('throttle:30,1');
     Route::post(
         '/admin/subjects/{subject}/material',
         [SubjectController::class, 'uploadMaterial']
