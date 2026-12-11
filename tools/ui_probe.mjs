@@ -108,6 +108,8 @@ const submitted = await evaluate(`(() => {
 console.log('login:', submitted)
 await sleep(6000)
 
+console.log(' nav:', JSON.stringify(await evaluate(`[...document.querySelectorAll('.app-nav__item')].map((item) => item.textContent.trim())`)))
+
 console.log('=== after login ===')
 console.log((await evaluate('document.body.innerText')).slice(0, 900))
 
@@ -1161,7 +1163,58 @@ if (scenario === 'profile-password') {
   process.exit(0)
 }
 
-const screens = ['Обзор', 'Предметы', 'Вопросы и ИИ', 'Пользователи', 'Результаты', 'Профиль']
+if (scenario === 'admin5') {
+  const expected = {
+    'Пользователи': ['Новый пользователь', 'Добавить пользователя', 'Поиск по ФИО'],
+    'Предметы': ['Новый предмет', 'Учебный материал для генерации вопросов', 'Удалить'],
+    'Вопросы': ['Предмет для вопросов', 'Сгенерировать вопросы ИИ', 'Добавить в банк'],
+    'Результаты': ['Статистика по дисциплинам', 'По направлениям', 'Попыток'],
+    'ИИ': ['Модели и промпты', 'Модель генерации вопросов', 'Сохранить модели'],
+  }
+
+  const results = {}
+
+  for (const [label, markers] of Object.entries(expected)) {
+    await evaluate(`(() => {
+      const button = [...document.querySelectorAll('.app-nav__item')]
+        .find((item) => item.textContent.includes(${JSON.stringify(label)}))
+      button?.click()
+    })()`)
+    await sleep(1200)
+
+    if (label === 'Вопросы') {
+      await evaluate(`(() => {
+        const select = [...document.querySelectorAll('select')]
+          .find((item) => [...item.options].some((option) => option.textContent.includes('Демонстрационный предмет')))
+
+        if (!select) return false
+
+        const option = [...select.options].find((item) => item.textContent.includes('Демонстрационный предмет'))
+        select.value = option.value
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+        return true
+      })()`)
+      await sleep(2200)
+    }
+
+    results[label] = await evaluate(`(() => {
+      const text = document.body.innerText.toLowerCase()
+      return {
+        missing: ${JSON.stringify(markers)}.filter((marker) => !text.includes(marker.toLowerCase())),
+      }
+    })()`)
+  }
+
+  console.log('\n=== admin5 ===')
+  console.log(JSON.stringify(results, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+const screens = ['Пользователи', 'Предметы', 'Вопросы', 'Результаты', 'ИИ']
 
 for (const screen of screens) {
   const clicked = await evaluate(`(() => {

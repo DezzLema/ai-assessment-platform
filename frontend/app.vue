@@ -2444,12 +2444,11 @@ function selectMode(nextMode) {
 const navItems = computed(() => {
   if (isManager.value) {
     return [
-      { id: 'home', label: 'Обзор', icon: '◧' },
-      { id: 'admin-subjects', label: 'Предметы', icon: '▤' },
-      { id: 'admin-questions', label: 'Вопросы и ИИ', icon: '✦' },
       { id: 'admin-users', label: 'Пользователи', icon: '◍' },
+      { id: 'admin-subjects', label: 'Предметы', icon: '▤' },
+      { id: 'admin-questions', label: 'Вопросы', icon: '✦' },
       { id: 'results', label: 'Результаты', icon: '◎' },
-      { id: 'profile', label: 'Профиль', icon: '☺' },
+      { id: 'ai', label: 'ИИ', icon: '◇' },
     ]
   }
 
@@ -2471,6 +2470,12 @@ function goScreen(next) {
 
   if (typeof window !== 'undefined') {
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+}
+
+function applyDefaultScreen() {
+  if (isManager.value && ['home', 'profile'].includes(screen.value)) {
+    screen.value = 'admin-users'
   }
 }
 
@@ -3009,6 +3014,7 @@ onMounted(async () => {
   try {
     const result = await apiRequest('/api/me')
     user.value = result.data
+    applyDefaultScreen()
     await loadWorkspace()
     await restoreExam()
     startAutoRefresh()
@@ -4136,8 +4142,22 @@ onBeforeUnmount(() => {
             </article>
           </div>
 
-          <section class="user-management">
-            <h3>Модели и промпты</h3>
+
+        </section>
+
+        <section v-if="isManager" v-show="screen === 'ai'" class="admin-section">
+          <div class="section-heading">
+            <span class="section-number">05</span>
+            <div>
+              <p class="section-kicker">Модели и промпты</p>
+              <h2>Искусственный интеллект</h2>
+            </div>
+          </div>
+
+          <p class="muted">
+            Те же модели и промпты, что в Android: выбор применяется к генерации вопросов
+            и к проверке ответов студентов.
+          </p>
 
             <p v-if="adminAi.models?.length === 0" class="muted">
               Модели ещё не заполнены (нужен seed на сервере).
@@ -4236,7 +4256,6 @@ onBeforeUnmount(() => {
                 </li>
               </ul>
             </div>
-          </section>
         </section>
 
         <div class="dashboard">
