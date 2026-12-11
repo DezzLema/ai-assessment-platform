@@ -110,6 +110,8 @@ Route::prefix('mobile')->group(function (): void {
             Route::delete('/subjects/{externalId}', [MobileSubjectController::class, 'destroy']);
 
             Route::get('/subjects/{externalId}/questions', [MobileSubjectController::class, 'questions']);
+            Route::get('/subjects/{externalId}/generation', [MobileSubjectController::class, 'generationHistory'])
+                ->middleware('throttle:120,1');
             Route::post('/subjects/{externalId}/questions/generate', [MobileSubjectController::class, 'generateQuestions'])
                 ->middleware('throttle:10,1');
             Route::get('/questions/generate/{jobExternalId}', [MobileSubjectController::class, 'generationStatus'])

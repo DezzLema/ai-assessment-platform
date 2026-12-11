@@ -393,6 +393,33 @@ class MobileSubjectController extends Controller
         ]);
     }
 
+    public function generationHistory(Request $request, string $externalId): JsonResponse
+    {
+        $this->ensureManager($request);
+
+        $subject = Subject::where('external_id', $externalId)->firstOrFail();
+
+        $jobs = GenerationJob::query()
+            ->where('subject_id', $subject->id)
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get();
+
+        return response()->json([
+            'data' => $jobs
+                ->map(fn (GenerationJob $job): array => [
+                    'jobId' => $job->external_id,
+                    'status' => $job->status,
+                    'requested' => $job->requested,
+                    'created' => $job->created_count,
+                    'skipped' => $job->skipped_count,
+                    'error' => $job->error,
+                    'createdAt' => $job->created_at?->toIso8601ZuluString(),
+                ])
+                ->all(),
+        ]);
+    }
+
     public function cancelGeneration(Request $request, string $jobExternalId): JsonResponse
     {
         $this->ensureManager($request);

@@ -165,6 +165,7 @@ const deleteAccountBusy = ref(false)
 const deleteAccountArmed = ref(false)
 
 // Карточка дисциплины: материалы и история по выбранному предмету.
+const generationHistory = ref([])
 const discipline = ref(null)
 const disciplineMaterials = ref([])
 const disciplineLoading = ref(false)
@@ -517,10 +518,27 @@ async function loadDirections() {
   }
 }
 
+async function loadGenerationHistory(subjectId, { silent = true } = {}) {
+  if (!subjectId) {
+    generationHistory.value = []
+    return true
+  }
+
+  try {
+    const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/generation`)
+    generationHistory.value = result.data || []
+    return true
+  } catch (error) {
+    if (!silent) errorMessage.value = getErrorMessage(error)
+    return false
+  }
+}
+
 async function loadQuestions(subjectId, { silent = false } = {}) {
   questionsSubjectId.value = subjectId
   if (!subjectId) {
     adminQuestions.value = []
+    generationHistory.value = []
     return true
   }
 
@@ -528,6 +546,14 @@ async function loadQuestions(subjectId, { silent = false } = {}) {
     const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/questions`)
     adminQuestions.value = result.data
     await resumeGeneration(subjectId)
+    await loadGenerationHistory(subjectId)
+
+    // Один предмет — один контекст, как на вкладках Android: материалы
+    // переключаются вместе с вопросами.
+    if (materialsSubjectId.value !== subjectId) {
+      await loadMaterials(subjectId, { silent: true })
+    }
+
     return true
   } catch (error) {
     if (!silent) errorMessage.value = getErrorMessage(error)
@@ -3073,6 +3099,25 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div v-if="isManager && stats.ready" v-show="screen === 'home' && !exam.visible" class="kpi-grid home-kpi">
+          <article class="kpi-card">
+            <strong class="kpi-value">{{ stats.data.totals.attempts }}</strong>
+            <span>Попыток</span>
+          </article>
+          <article class="kpi-card">
+            <strong class="kpi-value">{{ stats.data.totals.students }}</strong>
+            <span>Студентов</span>
+          </article>
+          <article class="kpi-card kpi-card--accent">
+            <strong class="kpi-value">{{ formatPercent(stats.data.totals.averagePercent) }}</strong>
+            <span>Средний балл</span>
+          </article>
+          <article class="kpi-card" :class="{ 'kpi-card--warning': stats.data.totals.needsReview > 0 }">
+            <strong class="kpi-value">{{ stats.data.totals.needsReview }}</strong>
+            <span>На проверке</span>
+          </article>
+        </div>
+
         <!-- Экран экзамена: серверная попытка с N вопросами. -->
         <section
           v-if="exam.visible"
@@ -3943,6 +3988,20 @@ onBeforeUnmount(() => {
               </template>
 
               <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
+            </div>
+
+            <div v-if="generationHistory.length" class="generation-history">
+              <h4>История генерации</h4>
+              <ul>
+                <li v-for="item in generationHistory" :key="item.jobId">
+                  <span class="chip" :class="item.status === 'failed' ? 'chip--warning' : 'chip--muted'">
+                    {{ item.status === 'done' ? 'готово' : item.status === 'cancelled' ? 'отменено' : item.status === 'failed' ? 'ошибка' : 'в работе' }}
+                  </span>
+                  <span>{{ item.created }} из {{ item.requested }}</span>
+                  <span v-if="item.skipped" class="muted">· пропущено {{ item.skipped }}</span>
+                  <span class="muted">{{ formatDate(item.createdAt) }}</span>
+                </li>
+              </ul>
             </div>
 
             <p v-if="adminQuestions.length === 0" class="muted">Вопросов пока нет.</p>
@@ -5248,6 +5307,39 @@ button:disabled {
 .material-row .secondary-button {
   text-decoration: none;
   white-space: nowrap;
+}
+
+.generation-history {
+  margin: 14px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.generation-history h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.generation-history ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.generation-history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.home-kpi {
+  margin: 0 0 16px;
 }
 
 /* Тёмная тема — как DarkColorScheme в Android: та же иерархия, но ночные цвета. */

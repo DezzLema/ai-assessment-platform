@@ -158,6 +158,14 @@ if (scenario === 'admin-edit') {
   console.log('subject select:', chosen)
   await sleep(2500)
 
+  const history = await evaluate(`(() => ({
+    present: document.body.innerText.includes('История генерации'),
+    rows: [...document.querySelectorAll('.generation-history li')].map((item) => item.textContent.trim()).slice(0, 5),
+    kpi: [...document.querySelectorAll('.home-kpi .kpi-value')].map((item) => item.textContent.trim()),
+  }))()`)
+
+  console.log('history:', JSON.stringify(history))
+
   const editClicked = await evaluate(`(() => {
     const item = [...document.querySelectorAll('.admin-item')]
       .find((element) => element.textContent.includes('Пунктов'))
