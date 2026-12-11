@@ -4998,7 +4998,7 @@ onBeforeUnmount(() => {
 body {
   margin: 0;
   min-width: 320px;
-  font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif;
+  font-family: Roboto, "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
   color: #263746;
   background: #f1f6fa;
 }
@@ -5053,8 +5053,7 @@ button:disabled {
   --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 5%);
 
   min-height: 100vh;
-  display: grid;
-  place-items: start center;
+  display: block;
   padding: 24px 18px 48px;
   color: var(--text);
   background: var(--page-bg);
@@ -5101,6 +5100,8 @@ button:disabled {
 .card {
   position: relative;
   width: min(100%, 1240px);
+  min-width: 0;
+  margin: 0 auto;
   padding: 0 28px 32px;
   overflow: visible;
   border: 1px solid var(--border);
@@ -5121,6 +5122,7 @@ button:disabled {
 /* Верхняя навигация в духе Android: иконка + подпись, активный пункт — синий. */
 .app-nav {
   position: sticky;
+  max-width: 100%;
   top: 0;
   z-index: 20;
   display: flex;

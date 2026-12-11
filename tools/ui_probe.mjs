@@ -69,6 +69,12 @@ async function evaluate(expression) {
 
 await send('Runtime.enable')
 await send('Page.enable')
+await send('Emulation.setDeviceMetricsOverride', {
+  width: 1440,
+  height: 900,
+  deviceScaleFactor: 1,
+  mobile: false,
+})
 await send('Network.enable')
 await send('Network.clearBrowserCookies')
 await send('Page.navigate', { url: base })
@@ -279,6 +285,108 @@ if (scenario === 'student-draft') {
   })()`)
 
   console.log('after reload:', JSON.stringify(restored))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
+if (scenario === 'visual') {
+  const metrics = await evaluate(`(() => {
+    const style = (element) => (element ? getComputedStyle(element) : null)
+    const page = document.querySelector('.page')
+    const pageStyle = getComputedStyle(page)
+    const nav = document.querySelector('.app-nav')
+    const active = document.querySelector('.app-nav__item.active')
+    const card = document.querySelector('.card')
+    const button = [...document.querySelectorAll('.dashboard-section button')]
+      .find((item) => !item.classList.contains('secondary-button'))
+    const muted = document.querySelector('.muted')
+    const heading = document.querySelector('.welcome-block h2')
+
+    const contrast = (foreground, background) => {
+      const parse = (value) => {
+        const match = value.match(/rgba?\(([^)]+)\)/)
+        if (!match) return null
+        const parts = match[1].split(',').map((part) => parseFloat(part))
+        return parts.slice(0, 3)
+      }
+      const luminance = (rgb) => {
+        if (!rgb) return null
+        const channels = rgb.map((value) => {
+          const channel = value / 255
+          return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+      }
+      const first = luminance(parse(foreground))
+      const second = luminance(parse(background))
+      if (first === null || second === null) return null
+      const light = Math.max(first, second)
+      const dark = Math.min(first, second)
+      return Math.round(((light + 0.05) / (dark + 0.05)) * 100) / 100
+    }
+
+    const mutedColor = muted ? style(muted).color : ''
+
+    return {
+      pageBg: pageStyle.backgroundColor,
+      textColor: pageStyle.color,
+      primary: pageStyle.getPropertyValue('--primary').trim(),
+      cardRadius: card ? style(card).borderRadius : null,
+      cardWidth: card ? Math.round(card.getBoundingClientRect().width) : null,
+      navPosition: nav ? style(nav).position : null,
+      navHeight: nav ? Math.round(nav.getBoundingClientRect().height) : null,
+      activeBg: active ? style(active).backgroundColor : null,
+      activeColor: active ? style(active).color : null,
+      buttonBg: button ? style(button).backgroundColor : null,
+      buttonRadius: button ? style(button).borderRadius : null,
+      headingSize: heading ? style(heading).fontSize : null,
+      fontFamily: getComputedStyle(document.body).fontFamily,
+      overflowX: document.documentElement.scrollWidth - window.innerWidth,
+      pageText: pageStyle.color,
+      pageBackground: pageStyle.backgroundColor,
+      mutedText: mutedColor,
+      overflowing: [...document.querySelectorAll('body *')]
+        .filter((element) => {
+          const rect = element.getBoundingClientRect()
+          return rect.width > 0 && rect.right > window.innerWidth + 1
+        })
+        .slice(0, 8)
+        .map((element) => ({
+          tag: element.tagName,
+          className: String(element.className).slice(0, 60),
+          right: Math.round(element.getBoundingClientRect().right),
+          width: Math.round(element.getBoundingClientRect().width),
+        })),
+    }
+  })()`)
+
+  console.log('\n=== visual metrics ===')
+  console.log(JSON.stringify(metrics, null, 2))
+
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 2,
+    mobile: true,
+  })
+  await sleep(600)
+
+  const mobile = await evaluate(`(() => {
+    const card = document.querySelector('.card')
+    const nav = document.querySelector('.app-nav')
+
+    return {
+      overflowX: document.documentElement.scrollWidth - window.innerWidth,
+      cardWidth: card ? Math.round(card.getBoundingClientRect().width) : null,
+      navScrollable: nav ? nav.scrollWidth > nav.clientWidth : null,
+    }
+  })()`)
+
+  console.log('\n=== mobile 390x844 ===')
+  console.log(JSON.stringify(mobile, null, 2))
 
   console.log('\n=== runtime errors ===')
   console.log(errors.length === 0 ? 'none' : errors.join('\n'))
