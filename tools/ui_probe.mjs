@@ -637,6 +637,127 @@ if (scenario === 'student-finish') {
   process.exit(0)
 }
 
+if (scenario === 'admin-create') {
+  const subjectName = `Probe предмет ${Date.now() % 100000}`
+  const questionText = `Probe вопрос ${Date.now() % 100000}`
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Предметы'))
+    button?.click()
+  })()`)
+  await sleep(900)
+
+  const filled = await evaluate(`(() => {
+    const set = (element, value) => {
+      element.value = value
+      element.dispatchEvent(new Event('input', { bubbles: true }))
+      element.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+
+    const field = (needle) => [...document.querySelectorAll('.subject-form label')]
+      .find((label) => label.textContent.includes(needle))
+      ?.querySelector('input, textarea, select')
+
+    const name = field('Название')
+    const count = field('Вопросов в попытке')
+    const duration = field('Время на попытку')
+    const passing = field('Проходной балл')
+
+    if (!name) return 'no name field'
+
+    set(name, ${JSON.stringify(subjectName)})
+    if (count) set(count, '1')
+    if (duration) set(duration, '15')
+    if (passing) set(passing, '60')
+
+    return 'filled'
+  })()`)
+
+  await sleep(400)
+
+  const created = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.subject-form button')]
+      .find((item) => item.textContent.includes('Создать предмет'))
+
+    if (!button || button.disabled) return false
+
+    button.click()
+    return true
+  })()`)
+
+  await sleep(2500)
+
+  const subjectPresent = await evaluate(`document.body.innerText.includes(${JSON.stringify(subjectName)})`)
+
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Вопросы и ИИ'))
+    button?.click()
+  })()`)
+  await sleep(1200)
+
+  const selected = await evaluate(`(() => {
+    const select = [...document.querySelectorAll('select')]
+      .find((item) => [...item.options].some((option) => option.textContent.includes(${JSON.stringify(subjectName)})))
+
+    if (!select) return 'no select'
+
+    const option = [...select.options].find((item) => item.textContent.includes(${JSON.stringify(subjectName)}))
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return option.value
+  })()`)
+
+  await sleep(2500)
+
+  const questionFilled = await evaluate(`(() => {
+    const set = (element, value) => {
+      element.value = value
+      element.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+
+    const form = [...document.querySelectorAll('.subject-form')]
+      .find((item) => item.querySelector('h3')?.textContent.includes('Добавить вопрос'))
+
+    if (!form) return 'no question form'
+
+    const text = form.querySelector('textarea')
+    const points = [...form.querySelectorAll('textarea')][1]
+
+    set(text, ${JSON.stringify(questionText)})
+    if (points) set(points, 'Ключевой пункт | нормализация')
+
+    return 'filled'
+  })()`)
+
+  await sleep(400)
+
+  const questionCreated = await evaluate(`(() => {
+    const form = [...document.querySelectorAll('.subject-form')]
+      .find((item) => item.querySelector('h3')?.textContent.includes('Добавить вопрос'))
+
+    const button = form ? [...form.querySelectorAll('button')].find((item) => item.textContent.includes('Добавить в банк')) : null
+
+    if (!button || button.disabled) return false
+
+    button.click()
+    return true
+  })()`)
+
+  await sleep(2500)
+
+  const questionPresent = await evaluate(`document.body.innerText.includes(${JSON.stringify(questionText)})`)
+
+  console.log('\n=== admin-create ===')
+  console.log(JSON.stringify({ subjectName, questionText, filled, created, subjectPresent, selected, questionFilled, questionCreated, questionPresent }, null, 2))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
 const screens = ['Обзор', 'Предметы', 'Вопросы и ИИ', 'Пользователи', 'Результаты', 'Профиль']
 
 for (const screen of screens) {
