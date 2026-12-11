@@ -5733,11 +5733,9 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   gap: 16px;
   margin-top: 22px;
   padding: 22px;
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border: 1px solid var(--border);
   border-radius: 16px;
-  background:
-    linear-gradient(160deg, var(--surface-accent), var(--surface) 42%);
-  box-shadow: 0 18px 45px color-mix(in srgb, var(--primary) 8%, transparent);
+  background: var(--surface);
   scroll-margin-top: 18px;
 }
 
