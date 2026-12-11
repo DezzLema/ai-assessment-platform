@@ -375,15 +375,17 @@ class AssessmentAttemptController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        $attempt = AssessmentAttempt::query()
-            ->where(function ($query) use ($attemptRef): void {
-                $query->where('external_id', $attemptRef);
+        $attempt = AssessmentAttempt::query();
 
-                if (ctype_digit($attemptRef)) {
-                    // Совместимость со старыми ссылками на целочисленный id.
-                    $query->orWhere('id', (int) $attemptRef);
-                }
-            })
+        // Сравнивать uuid-колонку с числом нельзя (Postgres бросает ошибку),
+        // поэтому выбираем одно условие.
+        if (ctype_digit($attemptRef)) {
+            $attempt->whereKey((int) $attemptRef);
+        } else {
+            $attempt->where('external_id', $attemptRef);
+        }
+
+        $attempt = $attempt
             ->when(! $user->isManager(), fn ($query) => $query->where('user_id', $user->id))
             ->firstOrFail();
 

@@ -822,6 +822,15 @@ function normalizeQuestion(raw, index) {
     answer: raw?.answer ?? null,
     score: pickNumber(raw?.score),
     feedback: raw?.feedback ?? null,
+    needsReview: Boolean(raw?.needsReview ?? raw?.needs_review),
+    points: Array.isArray(raw?.points)
+      ? raw.points.map((point, pointIndex) => ({
+        position: pickNumber(point?.position) ?? pointIndex + 1,
+        text: point?.text ?? '',
+        quote: point?.quote ?? null,
+        weight: pickNumber(point?.weight) ?? 1,
+      }))
+      : [],
   }
 }
 

@@ -394,6 +394,49 @@ if (scenario === 'visual') {
   process.exit(0)
 }
 
+if (scenario === 'review') {
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('Результаты'))
+    button?.click()
+  })()`)
+  await sleep(1200)
+
+  const opened = await evaluate(`(() => {
+    const card = [...document.querySelectorAll('.attempt-card')]
+      .find((item) => item.textContent.includes('проверен') || item.textContent.includes('%'))
+
+    if (!card) return false
+
+    card.click()
+    return true
+  })()`)
+
+  await sleep(2500)
+
+  const review = await evaluate(`(() => ({
+    examVisible: Boolean(document.querySelector('#exam-shell')),
+    points: document.querySelectorAll('.exam-points__item').length,
+    hits: document.querySelectorAll('.exam-points__item.hit').length,
+    feedback: [...document.querySelectorAll('.exam-feedback')]
+      .map((item) => item.textContent.trim().slice(0, 80))
+      .slice(0, 3),
+    warningChips: [...document.querySelectorAll('.chip--warning')]
+      .map((item) => item.textContent.trim()),
+  }))()`)
+
+  const bodyText = await evaluate('document.body.innerText')
+
+  console.log('\n=== review ===')
+  console.log(JSON.stringify({ opened, ...review }, null, 2))
+  console.log('body tail:', String(bodyText).slice(-400))
+
+  console.log('\n=== runtime errors ===')
+  console.log(errors.length === 0 ? 'none' : errors.join('\n'))
+  ws.close()
+  process.exit(0)
+}
+
 const screens = ['Обзор', 'Предметы', 'Вопросы и ИИ', 'Пользователи', 'Результаты', 'Профиль']
 
 for (const screen of screens) {

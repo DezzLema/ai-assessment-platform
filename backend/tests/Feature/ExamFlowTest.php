@@ -793,6 +793,29 @@ class ExamFlowTest extends TestCase
         $this->assertDatabaseCount('questions', 0);
     }
 
+    public function test_web_attempt_opens_by_internal_id(): void
+    {
+        $student = $this->createUser();
+        $subject = $this->createSubject();
+
+        $this->addQuestion($subject, 'Что даёт нормализация схемы?', [
+            'Устраняет избыточность данных',
+        ], 1.0);
+
+        $attemptUuid = $this->actingAs($student)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertCreated()
+            ->json('data.id');
+
+        $internalId = AssessmentAttempt::where('external_id', $attemptUuid)->value('id');
+
+        $this->actingAs($student)
+            ->getJson("/api/attempts/{$internalId}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $attemptUuid)
+            ->assertJsonCount(1, 'data.questions');
+    }
+
     private function createSubject(array $overrides = []): Subject
     {
         return Subject::create(array_merge([
