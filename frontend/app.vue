@@ -150,6 +150,23 @@ const aiGenerateNote = ref('')
 const generation = ref(null)
 const generationCollapsed = ref(false)
 const generationWarning = ref('')
+
+// Навигация по экранам в стиле Android: один экран — одна задача.
+const screen = ref('home')
+const profile = ref(null)
+const profileLoading = ref(false)
+const profileSaving = ref(false)
+const passwordSaving = ref(false)
+const passwordForm = reactive({ current_password: '', password: '', password_confirmation: '' })
+const profileName = ref('')
+const profileDirection = ref('')
+const deleteAccountBusy = ref(false)
+const deleteAccountArmed = ref(false)
+
+// Карточка дисциплины: материалы и история по выбранному предмету.
+const discipline = ref(null)
+const disciplineMaterials = ref([])
+const disciplineLoading = ref(false)
 let generationTimer = null
 
 const generationActive = computed(() => {
@@ -2210,6 +2227,188 @@ function selectMode(nextMode) {
 
 /*
 |--------------------------------------------------------------------------
+| Экраны и профиль
+|--------------------------------------------------------------------------
+*/
+const navItems = computed(() => {
+  if (isManager.value) {
+    return [
+      { id: 'home', label: 'Обзор', icon: '◧' },
+      { id: 'admin-subjects', label: 'Предметы', icon: '▤' },
+      { id: 'admin-questions', label: 'Вопросы и ИИ', icon: '✦' },
+      { id: 'admin-users', label: 'Пользователи', icon: '◍' },
+      { id: 'results', label: 'Результаты', icon: '◎' },
+      { id: 'profile', label: 'Профиль', icon: '☺' },
+    ]
+  }
+
+  return [
+    { id: 'home', label: 'Обзор', icon: '◧' },
+    { id: 'results', label: 'Результаты', icon: '◎' },
+    { id: 'profile', label: 'Профиль', icon: '☺' },
+  ]
+})
+
+function goScreen(next) {
+  screen.value = next
+  message.value = ''
+  errorMessage.value = ''
+
+  if (next === 'profile') {
+    loadProfile()
+  }
+
+  if (typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+}
+
+const profileInitials = computed(() => {
+  const source = (profile.value?.fullName || user.value?.name || '').trim()
+
+  if (!source) return '?'
+
+  return source
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join('')
+})
+
+const profileStats = computed(() => {
+  const list = Array.isArray(attempts.value) ? attempts.value : []
+  const graded = list.filter((attempt) => attempt.percent !== null && attempt.percent !== undefined)
+  const passed = graded.filter((attempt) => attempt.passed === true || attempt.grade_code === '5' || (attempt.percent ?? 0) >= 60)
+  const average = graded.length
+    ? Math.round(graded.reduce((sum, attempt) => sum + Number(attempt.percent || 0), 0) / graded.length)
+    : 0
+
+  return { total: list.length, passed: passed.length, average }
+})
+
+async function openDiscipline(subject) {
+  discipline.value = subject
+  disciplineMaterials.value = []
+  disciplineLoading.value = true
+  screen.value = 'discipline'
+  message.value = ''
+  errorMessage.value = ''
+
+  if (typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  try {
+    const result = await apiRequest(`/api/mobile/subjects/${subject.id}/materials`)
+    disciplineMaterials.value = result.data || []
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    disciplineLoading.value = false
+  }
+}
+
+function disciplineHistory(subjectId) {
+  return (attempts.value || []).filter((attempt) => (attempt.subject_id ?? attempt.subjectId) === subjectId)
+}
+
+function disciplineBest(subjectId) {
+  const graded = disciplineHistory(subjectId).filter((attempt) => attempt.percent !== null && attempt.percent !== undefined)
+
+  if (graded.length === 0) return null
+
+  return Math.round(Math.max(...graded.map((attempt) => Number(attempt.percent || 0))))
+}
+
+async function loadProfile() {
+  if (!user.value) return
+
+  profileLoading.value = true
+
+  try {
+    const result = await apiRequest('/api/mobile/me')
+    profile.value = result.data
+    profileName.value = result.data.fullName || user.value.name || ''
+    profileDirection.value = result.data.directionId || ''
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+async function saveProfile() {
+  if (!profileName.value.trim()) return
+
+  profileSaving.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    const result = await apiRequest('/api/mobile/me', {
+      method: 'PATCH',
+      body: {
+        full_name: profileName.value.trim(),
+        direction_id: profileDirection.value || null,
+      },
+    })
+
+    profile.value = result.data || profile.value
+    if (user.value) {
+      user.value = { ...user.value, name: result.data?.fullName || profileName.value.trim() }
+    }
+    message.value = 'Профиль сохранён.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+async function changeOwnPassword() {
+  passwordSaving.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    await apiRequest('/api/mobile/me/password', {
+      method: 'POST',
+      body: {
+        current_password: passwordForm.current_password,
+        password: passwordForm.password,
+        password_confirmation: passwordForm.password_confirmation,
+      },
+    })
+
+    passwordForm.current_password = ''
+    passwordForm.password = ''
+    passwordForm.password_confirmation = ''
+    message.value = 'Пароль изменён. Остальные сеансы завершены.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    passwordSaving.value = false
+  }
+}
+
+async function deleteOwnAccount() {
+  deleteAccountBusy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    await apiRequest('/api/mobile/auth/delete-account', { method: 'POST' })
+    deleteAccountArmed.value = false
+    await logout()
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    deleteAccountBusy.value = false
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
 | Синхронизация с сервером
 |--------------------------------------------------------------------------
 | Одни и те же таблицы пишут веб-админка, Android и iOS. Поэтому списки
@@ -2645,7 +2844,22 @@ onBeforeUnmount(() => {
       </header>
 
       <template v-if="user">
-        <div class="welcome-block">
+        <nav v-if="!exam.visible" class="app-nav" aria-label="Разделы">
+          <button
+            v-for="item in navItems"
+            :key="item.id"
+            type="button"
+            class="app-nav__item"
+            :class="{ active: screen === item.id }"
+            :aria-current="screen === item.id ? 'page' : undefined"
+            @click="goScreen(item.id)"
+          >
+            <span class="app-nav__icon" aria-hidden="true">{{ item.icon }}</span>
+            <span>{{ item.label }}</span>
+          </button>
+        </nav>
+
+        <div v-show="screen === 'home'" class="welcome-block">
           <div>
             <p class="section-kicker">Личный кабинет</p>
             <h2>Здравствуйте, {{ user.name }}!</h2>
@@ -2997,7 +3211,7 @@ onBeforeUnmount(() => {
         </section>
 
         <!-- Админка и преподавательский кабинет. -->
-        <section v-if="isManager" class="admin-section">
+        <section v-if="isManager" v-show="screen === 'admin-subjects'" class="admin-section">
           <div class="section-heading">
             <span class="section-number">{{ sectionNo.subjects }}</span>
             <div>
@@ -3207,6 +3421,10 @@ onBeforeUnmount(() => {
             </div>
           </article>
 
+
+        </section>
+
+        <section v-if="isManager" v-show="screen === 'admin-users'" class="admin-section">
           <section class="user-management">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.users }}</span>
@@ -3400,7 +3618,7 @@ onBeforeUnmount(() => {
           </section>
         </section>
 
-        <section v-if="isManager" class="admin-section">
+        <section v-if="isManager" v-show="screen === 'admin-questions'" class="admin-section">
           <div class="section-heading">
             <span class="section-number">{{ sectionNo.bank }}</span>
             <div>
@@ -3699,7 +3917,7 @@ onBeforeUnmount(() => {
         </section>
 
         <div class="dashboard">
-          <section class="dashboard-section">
+          <section v-show="screen === 'home'" class="dashboard-section">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.catalog }}</span>
               <div>
@@ -3724,14 +3942,19 @@ onBeforeUnmount(() => {
                   Максимум попыток: {{ subject.max_attempts }}
                 </p>
               </div>
-              <button type="button" :disabled="busy" @click="startExam(subject)">
-                {{ busy ? 'Подождите…' : activeAttemptFor(subject.id) ? `Продолжить ${labels.examAccusative}` : labels.examAction }}
-              </button>
+              <div class="subject-actions">
+                <button type="button" class="secondary-button" @click="openDiscipline(subject)">
+                  Подробнее
+                </button>
+                <button type="button" :disabled="busy" @click="startExam(subject)">
+                  {{ busy ? 'Подождите…' : activeAttemptFor(subject.id) ? `Продолжить ${labels.examAccusative}` : labels.examAction }}
+                </button>
+              </div>
             </article>
           </section>
 
           <!-- Статистика: admin/teacher, компактные KPI и две таблицы. -->
-          <section v-if="isManager" class="stats-section">
+          <section v-if="isManager" v-show="screen === 'results'" class="stats-section">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.stats }}</span>
               <div>
@@ -3895,7 +4118,7 @@ onBeforeUnmount(() => {
             </template>
           </section>
 
-          <section class="dashboard-section">
+          <section v-show="screen === 'results'" class="dashboard-section">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.attempts }}</span>
               <div>
@@ -4037,6 +4260,184 @@ onBeforeUnmount(() => {
             </p>
           </section>
         </div>
+
+        <section v-show="screen === 'discipline'" class="screen screen--discipline">
+          <div class="screen-head">
+            <button type="button" class="ghost-button" @click="goScreen('home')">← Каталог</button>
+          </div>
+
+          <template v-if="discipline">
+            <header class="discipline-hero">
+              <div>
+                <p class="section-kicker">Дисциплина</p>
+                <h2>{{ discipline.name }}</h2>
+                <p v-if="discipline.description" class="muted">{{ discipline.description }}</p>
+              </div>
+              <div class="discipline-hero__side">
+                <p v-if="disciplineBest(discipline.id) !== null" class="discipline-score">
+                  {{ disciplineBest(discipline.id) }}%
+                  <small>лучший результат</small>
+                </p>
+                <button type="button" :disabled="busy" @click="startExam(discipline)">
+                  {{ activeAttemptFor(discipline.id) ? `Продолжить ${labels.examAccusative}` : labels.examAction }}
+                </button>
+              </div>
+            </header>
+
+            <div class="discipline-grid">
+              <article class="panel">
+                <h3>Материалы для подготовки</h3>
+                <p v-if="disciplineLoading" class="muted">Загружаем список…</p>
+                <p v-else-if="disciplineMaterials.length === 0" class="muted">
+                  Преподаватель ещё не загрузил материалы по этой дисциплине.
+                </p>
+                <ul v-else class="material-list">
+                  <li v-for="material in disciplineMaterials" :key="material.id" class="material-row">
+                    <div>
+                      <strong>{{ material.originalName }}</strong>
+                      <p class="muted">
+                        {{ material.mimeType || 'файл' }} · {{ Math.max(1, Math.round((material.sizeBytes || 0) / 1024)) }} КБ
+                      </p>
+                    </div>
+                    <a
+                      v-if="material.downloadUrl"
+                      class="secondary-button"
+                      :href="material.downloadUrl"
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      Скачать
+                    </a>
+                  </li>
+                </ul>
+              </article>
+
+              <article class="panel">
+                <h3>Мои попытки</h3>
+                <p v-if="disciplineHistory(discipline.id).length === 0" class="muted">
+                  По этой дисциплине попыток ещё не было.
+                </p>
+                <ul v-else class="attempt-history">
+                  <li v-for="attempt in disciplineHistory(discipline.id)" :key="attempt.id">
+                    <div>
+                      <strong>{{ formatDate(attempt.started_at) }}</strong>
+                      <p class="muted">{{ attempt.status === 'in_progress' ? 'Не завершена' : `${attempt.percent ?? 0}%` }}</p>
+                    </div>
+                    <span v-if="attempt.grade_code" class="chip">{{ attempt.grade_code }}</span>
+                  </li>
+                </ul>
+              </article>
+            </div>
+          </template>
+        </section>
+
+        <section v-show="screen === 'profile'" class="screen screen--profile">
+          <div class="profile-card">
+            <div class="profile-avatar" aria-hidden="true">{{ profileInitials }}</div>
+            <div>
+              <p class="section-kicker">Личный кабинет</p>
+              <h2>{{ profile?.fullName || user.name }}</h2>
+              <p class="muted">
+                {{ roleLabel(user.role) }}
+                <template v-if="profile?.direction"> · {{ profile.direction.title || profile.direction.name }}</template>
+              </p>
+              <p class="muted">{{ user.email }}</p>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <strong>{{ profileStats.total }}</strong>
+              <span>Попыток</span>
+            </article>
+            <article class="kpi-card">
+              <strong>{{ profileStats.passed }}</strong>
+              <span>Сдано</span>
+            </article>
+            <article class="kpi-card kpi-card--accent">
+              <strong>{{ profileStats.average }}%</strong>
+              <span>Средний балл</span>
+            </article>
+          </div>
+
+          <form class="panel" @submit.prevent="saveProfile">
+            <h3>Личные данные</h3>
+            <p class="muted">Имя и направление видны преподавателю в результатах и статистике.</p>
+
+            <div class="field-grid">
+              <label>
+                ФИО
+                <input v-model="profileName" type="text" maxlength="300" autocomplete="name">
+              </label>
+              <label>
+                Направление
+                <select v-model="profileDirection">
+                  <option value="">Не указано</option>
+                  <option v-for="direction in directions" :key="direction.id" :value="direction.id">
+                    {{ direction.name }}
+                  </option>
+                </select>
+              </label>
+            </div>
+
+            <button type="submit" :disabled="profileSaving || !profileName.trim()">
+              {{ profileSaving ? 'Сохраняем…' : 'Сохранить профиль' }}
+            </button>
+          </form>
+
+          <form class="panel" @submit.prevent="changeOwnPassword">
+            <h3>Смена пароля</h3>
+            <p class="muted">После смены остальные сеансы завершатся, текущий останется.</p>
+
+            <div class="field-grid">
+              <label>
+                Текущий пароль
+                <input v-model="passwordForm.current_password" type="password" autocomplete="current-password">
+              </label>
+              <label>
+                Новый пароль
+                <input v-model="passwordForm.password" type="password" minlength="8" autocomplete="new-password">
+              </label>
+              <label>
+                Повторите пароль
+                <input v-model="passwordForm.password_confirmation" type="password" minlength="8" autocomplete="new-password">
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              :disabled="passwordSaving || !passwordForm.current_password || passwordForm.password.length < 8"
+            >
+              {{ passwordSaving ? 'Меняем…' : 'Сменить пароль' }}
+            </button>
+          </form>
+
+          <div class="panel panel--danger">
+            <h3>Удаление аккаунта</h3>
+            <p class="muted">
+              Аккаунт будет помечен на удаление, данные хранятся 30 дней. Восстановить вход можно только
+              обращением к администратору.
+            </p>
+            <p v-if="profile?.isProtected" class="muted">Защищённую учётную запись удалить нельзя.</p>
+
+            <template v-else>
+              <button
+                v-if="!deleteAccountArmed"
+                type="button"
+                class="danger-button"
+                @click="deleteAccountArmed = true"
+              >
+                Удалить аккаунт
+              </button>
+              <div v-else class="button-row">
+                <button type="button" class="danger-button" :disabled="deleteAccountBusy" @click="deleteOwnAccount">
+                  {{ deleteAccountBusy ? 'Удаляем…' : 'Подтвердить удаление' }}
+                </button>
+                <button type="button" class="secondary-button" @click="deleteAccountArmed = false">Отмена</button>
+              </div>
+            </template>
+          </div>
+        </section>
 
         <p v-if="message" class="message" role="status">{{ message }}</p>
         <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
@@ -4243,86 +4644,77 @@ button:disabled {
 }
 
 .page {
-  --page-bg: #f2f8fc;
-  --surface: #fff;
-  --surface-soft: #f8fbfd;
-  --surface-accent: #eaf5fb;
-  --text: #243746;
-  --muted: #6d7e8c;
-  --border: #dce8ef;
-  --primary: #287eaa;
-  --primary-hover: #1c688f;
-  --accent: #64b9d2;
-  --accent-soft: #e0f2f8;
-  --danger: #a94750;
-  --warning: #9a6b1f;
-  --success: #216844;
-  --shadow: 0 24px 70px rgb(39 91 119 / 10%);
+  --page-bg: #f5f5f5;
+  --surface: #ffffff;
+  --surface-soft: #f7f9fb;
+  --surface-accent: #e3f2fd;
+  --text: #212121;
+  --muted: #757575;
+  --border: #e0e0e0;
+  --primary: #1565c0;
+  --primary-hover: #0d47a1;
+  --accent: #1565c0;
+  --accent-soft: #e3f2fd;
+  --danger: #b00020;
+  --warning: #ef6c00;
+  --success: #2e7d32;
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 5%);
 
   min-height: 100vh;
   display: grid;
   place-items: start center;
-  padding: 42px 22px;
+  padding: 24px 18px 48px;
   color: var(--text);
-  background:
-    radial-gradient(ellipse at 7% 0%, rgb(95 183 213 / 14%), transparent 35%),
-    radial-gradient(ellipse at 100% 28%, rgb(70 144 184 / 8%), transparent 32%),
-    var(--page-bg);
+  background: var(--page-bg);
 }
 
 /* РИТГ: более светлая, воздушная подача с голубыми градиентами. */
 .page.theme-ritg {
-  --page-bg: #f2f8fc;
-  --surface-accent: #eaf6fc;
-  --primary: #2782b1;
-  --primary-hover: #1c6d99;
-  --accent: #69bfd9;
-  --accent-soft: #e2f4fa;
-
-  background:
-    radial-gradient(ellipse at 8% 0%, rgb(105 191 217 / 18%), transparent 36%),
-    radial-gradient(ellipse at 100% 24%, rgb(39 130 177 / 8%), transparent 33%),
-    var(--page-bg);
+  --page-bg: #f2f2f7;
+  --surface: #ffffff;
+  --surface-soft: #f7f7fa;
+  --surface-accent: #e6f4fc;
+  --text: #1c1c1e;
+  --muted: #6c6c70;
+  --border: #e5e5ea;
+  --primary: #1495e0;
+  --primary-hover: #0b6fa8;
+  --accent: #1495e0;
+  --accent-soft: #e6f4fc;
+  --danger: #ff3b30;
+  --warning: #ff9500;
+  --success: #34c759;
+  --shadow: 0 1px 2px rgb(28 41 54 / 5%), 0 10px 26px rgb(28 41 54 / 7%);
 }
 
 /* ВТ: та же светлая гамма, но более строгие тёмно-синие акценты. */
 .page.theme-vt {
-  --page-bg: #f1f6fa;
-  --surface: #fff;
-  --surface-soft: #f7fafc;
-  --surface-accent: #e8f1f7;
-  --text: #203447;
-  --muted: #687b8c;
-  --border: #d7e2eb;
-  --primary: #245c82;
-  --primary-hover: #19496c;
-  --accent: #5798b5;
-  --accent-soft: #e2eff5;
-  --danger: #a94750;
-  --shadow: 0 24px 70px rgb(29 66 96 / 10%);
-
-  background:
-    linear-gradient(135deg, rgb(34 87 125 / 4%) 25%, transparent 25%) 0 0 / 28px 28px,
-    var(--page-bg);
+  --page-bg: #f5f5f5;
+  --surface: #ffffff;
+  --surface-soft: #f7f9fb;
+  --surface-accent: #e3f2fd;
+  --text: #212121;
+  --muted: #757575;
+  --border: #e0e0e0;
+  --primary: #1565c0;
+  --primary-hover: #0d47a1;
+  --accent: #1565c0;
+  --accent-soft: #e3f2fd;
+  --danger: #b00020;
+  --warning: #ef6c00;
+  --success: #2e7d32;
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 5%);
 }
 
 .card {
   position: relative;
-  width: min(100%, 1080px);
-  padding: 34px;
+  width: min(100%, 1240px);
+  padding: 0 28px 32px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 22px;
+  border-radius: 18px;
   background: var(--surface);
   box-shadow: var(--shadow);
-}
-
-.card::before {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 4px;
-  background: linear-gradient(90deg, var(--primary), var(--accent));
-  content: "";
 }
 
 .brand-header {
@@ -4330,8 +4722,233 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 8px 0 26px;
+  padding: 24px 0 18px;
   border-bottom: 1px solid var(--border);
+}
+
+/* Верхняя навигация в духе Android: иконка + подпись, активный пункт — синий. */
+.app-nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  margin: 0 -28px;
+  padding: 10px 22px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  scrollbar-width: thin;
+}
+
+.app-nav__item {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.app-nav__item:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.app-nav__item.active {
+  background: var(--accent-soft);
+  color: var(--primary);
+}
+
+.app-nav__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  font-size: 15px;
+}
+
+.screen {
+  display: grid;
+  gap: 18px;
+  padding-top: 20px;
+}
+
+.screen--profile {
+  max-width: 900px;
+}
+
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-soft);
+}
+
+.profile-avatar {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.profile-card h2 {
+  margin: 2px 0 4px;
+}
+
+.panel {
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.panel h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.panel .muted {
+  margin: 0 0 16px;
+}
+
+.panel--danger {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 4%, var(--surface));
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.subject-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.screen-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.screen-head .ghost-button {
+  padding: 8px 14px;
+}
+
+.discipline-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--surface-accent), var(--surface));
+}
+
+.discipline-hero h2 {
+  margin: 4px 0 8px;
+  font-size: clamp(24px, 2.4vw, 32px);
+}
+
+.discipline-hero__side {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 12px;
+  justify-items: end;
+}
+
+.discipline-score {
+  margin: 0;
+  color: var(--primary);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.discipline-score small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.discipline-grid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+}
+
+.material-list,
+.attempt-history {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.material-row,
+.attempt-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.material-row strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.material-row .secondary-button {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 860px) {
+  .discipline-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .discipline-hero {
+    flex-direction: column;
+  }
+
+  .discipline-hero__side {
+    justify-items: start;
+  }
 }
 
 .brand-lockup {
@@ -4491,6 +5108,16 @@ button:disabled {
 .dashboard {
   display: grid;
   gap: 19px;
+}
+
+.admin-section,
+.dashboard-section,
+.stats-section {
+  margin-top: 18px;
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
 }
 
 .admin-section {
