@@ -2512,6 +2512,17 @@ async function logout() {
     aiForm.promptBody = ''
     aiStatus.value = ''
     aiError.value = ''
+    mode.value = 'login'
+    codeRequested.value = false
+    registrationDebugCode.value = ''
+    loginForm.password = ''
+    registrationForm.consent = false
+    registrationForm.name = ''
+    registrationForm.email = ''
+    registrationForm.code = ''
+    registrationForm.password = ''
+    registrationForm.password_confirmation = ''
+    registrationForm.direction_id = ''
     loginPasswordVisible.value = false
     registrationPasswordVisible.value = false
     userAccessDenied.value = false
