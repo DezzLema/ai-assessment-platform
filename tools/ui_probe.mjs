@@ -161,7 +161,7 @@ async function waitFor(expression, timeoutMs = 120000) {
 if (scenario === 'admin-edit') {
   await evaluate(`(() => {
     const button = [...document.querySelectorAll('.app-nav__item')]
-      .find((item) => item.textContent.includes('Вопросы и ИИ'))
+      .find((item) => item.textContent.includes('Вопросы'))
     button?.click()
   })()`)
   await sleep(1500)
@@ -749,7 +749,7 @@ if (scenario === 'admin-create') {
 
   await evaluate(`(() => {
     const button = [...document.querySelectorAll('.app-nav__item')]
-      .find((item) => item.textContent.includes('Вопросы и ИИ'))
+      .find((item) => item.textContent.includes('Вопросы'))
     button?.click()
   })()`)
   await sleep(1200)
@@ -822,7 +822,7 @@ if (scenario === 'admin-upload') {
 
   await evaluate(`(() => {
     const button = [...document.querySelectorAll('.app-nav__item')]
-      .find((item) => item.textContent.includes('Вопросы и ИИ'))
+      .find((item) => item.textContent.includes('Вопросы'))
     button?.click()
   })()`)
   await sleep(1200)
@@ -888,9 +888,17 @@ if (scenario === 'admin-upload') {
 
   const materialPresent = await evaluate(`document.body.innerText.includes(${JSON.stringify(fileName)})`)
 
-  const aiSaved = await evaluate(`(() => {
+  // Вкладка «Вопросы» больше не содержит настроек ИИ — переходим на «ИИ».
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.app-nav__item')]
+      .find((item) => item.textContent.includes('ИИ'))
+    button?.click()
+  })()`)
+  await sleep(1200)
+
+  const aiRefreshed = await evaluate(`(() => {
     const button = [...document.querySelectorAll('button')]
-      .find((item) => item.textContent.includes('Сохранить модели'))
+      .find((item) => item.textContent.includes('Обновить список'))
 
     if (!button || button.disabled) return 'skipped'
 
@@ -906,7 +914,7 @@ if (scenario === 'admin-upload') {
   })()`)
 
   console.log('\n=== admin-upload ===')
-  console.log(JSON.stringify({ fileName: fileName, uploadClicked, materialPresent, aiSaved, aiNote }, null, 2))
+  console.log(JSON.stringify({ fileName: fileName, uploadClicked, materialPresent, aiRefreshed, aiNote }, null, 2))
 
   console.log('\n=== runtime errors ===')
   console.log(errors.length === 0 ? 'none' : errors.join('\n'))
@@ -964,7 +972,7 @@ if (scenario === 'admin-misc') {
 
   const userPresent = await evaluate(`document.body.innerText.includes(${JSON.stringify(email)})`)
 
-  // Результаты: фильтр по дисциплине и экспорт CSV
+  // Результаты: фильтр по дисциплине (CSV-выгрузки в интерфейсе больше нет).
   await evaluate(`(() => {
     const button = [...document.querySelectorAll('.app-nav__item')]
       .find((item) => item.textContent.includes('Результаты'))
@@ -996,21 +1004,8 @@ if (scenario === 'admin-misc') {
 
   const filteredCount = await evaluate(`document.querySelectorAll('.attempt-list .attempt-card').length`)
 
-  const exportStatus = await evaluate(`(async () => {
-    try {
-      const response = await fetch('http://localhost:8000/api/attempts/export?format=csv', {
-        credentials: 'include',
-        headers: { Accept: 'text/csv' },
-      })
-      const text = await response.text()
-      return { status: response.status, rows: text.split(String.fromCharCode(10)).length }
-    } catch (error) {
-      return { error: String(error && error.message ? error.message : error) }
-    }
-  })()`)
-
   console.log('\n=== admin-misc ===')
-  console.log(JSON.stringify({ email, filled, created, userPresent, filtered, filteredCount, exportStatus }, null, 2))
+  console.log(JSON.stringify({ email, filled, created, userPresent, filtered, filteredCount }, null, 2))
 
   console.log('\n=== runtime errors ===')
   console.log(errors.length === 0 ? 'none' : errors.join('\n'))
@@ -1477,7 +1472,7 @@ if (scenario === 'admin5') {
     'Предметы': ['Новый предмет', 'Учебный материал для генерации вопросов', 'Удалить'],
     'Вопросы': ['Предмет для вопросов', 'Сгенерировать вопросы ИИ', 'Добавить в банк'],
     'Результаты': ['Статистика по дисциплинам', 'По направлениям', 'Попыток'],
-    'ИИ': ['Модели и промпты', 'Модель генерации вопросов', 'Сохранить модели'],
+    'ИИ': ['Модели и промпты', 'Генерация вопросов', 'Обновить список'],
   }
 
   const results = {}

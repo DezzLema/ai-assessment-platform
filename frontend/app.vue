@@ -171,6 +171,8 @@ const adminUsers = ref([])
 const adminDirections = ref([])
 const adminAi = ref({ models: [], settings: [], prompts: [] })
 const aiModelsLoading = ref(false)
+const aiStatus = ref('')
+const aiError = ref('')
 const adminQuestions = ref([])
 const adminMaterials = ref([])
 const questionsSubjectId = ref('')
@@ -324,6 +326,9 @@ const loginForm = reactive({
   password: '',
 })
 
+const loginPasswordVisible = ref(false)
+const registrationPasswordVisible = ref(false)
+
 const registrationForm = reactive({
   consent: false,
   name: '',
@@ -372,6 +377,18 @@ const aiForm = reactive({
   evaluationModelCode: '',
   promptCode: 'answer_evaluation',
   promptBody: '',
+})
+
+const aiGenerationModel = computed(() => {
+  const models = adminAi.value.models || []
+
+  return models.find((model) => model.code === aiForm.generationModelCode) || models[0] || null
+})
+
+const aiEvaluationModel = computed(() => {
+  const models = adminAi.value.models || []
+
+  return models.find((model) => model.code === aiForm.evaluationModelCode) || models[0] || null
 })
 
 const questionsSubjectName = computed(() => {
@@ -481,6 +498,15 @@ function getErrorMessage(error) {
   return data?.message || error?.message || 'Произошла ошибка. Попробуйте ещё раз.'
 }
 
+function aiRequestErrorMessage(error) {
+  const isNetworkError = !errorStatus(error) &&
+    (error?.name === 'FetchError' || error?.name === 'TypeError')
+
+  return isNetworkError
+    ? 'Нет связи с сервером. Проверьте подключение и повторите.'
+    : getErrorMessage(error)
+}
+
 /*
 |--------------------------------------------------------------------------
 | Загрузка данных
@@ -544,8 +570,12 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
   if (!isManager.value) {
     adminAi.value = { models: [], settings: [], prompts: [] }
     adminDirections.value = []
+    aiError.value = ''
     return true
   }
+
+  // Ошибка прошлой загрузки не должна висеть после успешной синхронизации.
+  aiError.value = ''
 
   try {
     const [ai, directionsResult] = await Promise.all([
@@ -579,20 +609,27 @@ function syncAiModelFields(data) {
   aiForm.evaluationModelCode = evaluation?.modelCode || ''
 }
 
+function aiModelDescription(model) {
+  if (!model) return ''
+
+  return model.description ||
+    [model.provider, model.modelKey].filter(Boolean).join(' · ') ||
+    'Модель на сервере'
+}
+
 async function refreshAiModels() {
   if (aiModelsLoading.value || busy.value) return
 
   aiModelsLoading.value = true
-  errorMessage.value = ''
-  message.value = ''
+  aiStatus.value = ''
+  aiError.value = ''
 
   try {
     const ai = await apiRequest('/api/mobile/ai')
     adminAi.value = ai.data
     syncAiModelFields(ai.data)
-    message.value = 'Список моделей обновлён.'
   } catch (error) {
-    errorMessage.value = getErrorMessage(error)
+    aiError.value = aiRequestErrorMessage(error)
   } finally {
     aiModelsLoading.value = false
   }
@@ -2048,12 +2085,18 @@ async function saveAiModel(purpose, event) {
 
   const code = event.target.value
   const previousCode = purpose === 'generation'
-    ? aiForm.generationModelCode
-    : aiForm.evaluationModelCode
+    ? (aiForm.generationModelCode || aiGenerationModel.value?.code || '')
+    : (aiForm.evaluationModelCode || aiEvaluationModel.value?.code || '')
+
+  if (!code) {
+    event.target.value = previousCode
+    aiError.value = 'Выберите модель из списка.'
+    return
+  }
 
   busy.value = true
-  errorMessage.value = ''
-  message.value = ''
+  aiStatus.value = ''
+  aiError.value = ''
 
   try {
     await apiRequest('/api/mobile/ai/settings', {
@@ -2065,11 +2108,11 @@ async function saveAiModel(purpose, event) {
     adminAi.value = ai.data
     syncAiModelFields(ai.data)
 
-    message.value = purpose === 'generation'
+    aiStatus.value = purpose === 'generation'
       ? 'Модель генерации сохранена на сервере'
       : 'Модель проверки сохранена на сервере'
   } catch (error) {
-    errorMessage.value = getErrorMessage(error)
+    aiError.value = aiRequestErrorMessage(error)
     // Смена модели авторитетна только на сервере: возвращаем прежний выбор.
     event.target.value = previousCode
   } finally {
@@ -2078,27 +2121,34 @@ async function saveAiModel(purpose, event) {
 }
 
 function selectPrompt(code) {
+  aiStatus.value = ''
+  aiError.value = ''
   aiForm.promptCode = code
   const template = adminAi.value.prompts?.find((item) => item.code === code)
   aiForm.promptBody = template?.body || ''
 }
 
 async function savePrompt() {
-  if (busy.value || !aiForm.promptBody.trim()) return
+  if (busy.value || aiModelsLoading.value || !aiForm.promptBody.trim()) return
 
   busy.value = true
-  errorMessage.value = ''
-  message.value = ''
+  aiStatus.value = ''
+  aiError.value = ''
 
   try {
     await apiRequest(`/api/mobile/ai/prompts/${aiForm.promptCode}`, {
       method: 'PUT',
       body: { body: aiForm.promptBody },
     })
-    await loadAdminExtras()
-    message.value = 'Сохранена новая версия промпта.'
+
+    if (!(await loadAdminExtras({ silent: true }))) {
+      aiError.value = 'Промпт сохранён, но обновить данные не удалось.'
+      return
+    }
+
+    aiStatus.value = 'Сохранена новая версия промпта.'
   } catch (error) {
-    errorMessage.value = getErrorMessage(error)
+    aiError.value = aiRequestErrorMessage(error)
   } finally {
     busy.value = false
   }
@@ -2415,13 +2465,23 @@ async function verifyRegistration() {
     startAutoRefresh()
     message.value = result.message
   } catch (error) {
-    const directionError = error?.data?.errors?.direction_id?.[0]
-    errorMessage.value = directionError
-      ? 'Направление не принято сервером. Выберите «Не задано» и повторите — либо сообщите администратору.'
-      : getErrorMessage(error)
+    errorMessage.value = getErrorMessage(error)
   } finally {
     busy.value = false
   }
+}
+
+function normalizeRegistrationCode() {
+  registrationForm.code = registrationForm.code.replace(/\D/g, '').slice(0, 6)
+}
+
+function editRegistrationData() {
+  codeRequested.value = false
+  registrationForm.code = ''
+  registrationDebugCode.value = ''
+  registrationPasswordVisible.value = false
+  message.value = ''
+  errorMessage.value = ''
 }
 
 async function logout() {
@@ -2445,6 +2505,15 @@ async function logout() {
     adminQuestions.value = []
     adminMaterials.value = []
     adminAi.value = { models: [], settings: [], prompts: [] }
+    adminDirections.value = []
+    aiForm.generationModelCode = ''
+    aiForm.evaluationModelCode = ''
+    aiForm.promptCode = 'answer_evaluation'
+    aiForm.promptBody = ''
+    aiStatus.value = ''
+    aiError.value = ''
+    loginPasswordVisible.value = false
+    registrationPasswordVisible.value = false
     userAccessDenied.value = false
     stats.ready = false
     stats.error = ''
@@ -2472,6 +2541,8 @@ function selectMode(nextMode) {
   message.value = ''
   errorMessage.value = ''
   codeRequested.value = false
+  loginPasswordVisible.value = false
+  registrationPasswordVisible.value = false
 }
 
 /*
@@ -2500,6 +2571,8 @@ function goScreen(next) {
   screen.value = next
   message.value = ''
   errorMessage.value = ''
+  aiStatus.value = ''
+  aiError.value = ''
 
   if (next === 'profile') {
     loadProfile()
@@ -4170,44 +4243,54 @@ onBeforeUnmount(() => {
           </p>
 
           <p v-if="!adminAi.models?.length" class="muted">
-            Модели ещё не заполнены (нужен seed на сервере).
+            Модели ещё не заполнены на сервере.
           </p>
 
           <div class="field-grid">
             <label>
-              Модель генерации вопросов
+              Генерация вопросов
               <select
-                :value="aiForm.generationModelCode"
-                :disabled="busy || aiModelsLoading"
+                :value="aiGenerationModel?.code || ''"
+                :disabled="busy || aiModelsLoading || !adminAi.models?.length"
                 @change="saveAiModel('generation', $event)"
               >
-                <option value="">Не выбрана</option>
                 <option
                   v-for="model in adminAi.models"
                   :key="model.code"
                   :value="model.code"
                 >
-                  {{ model.displayName }}
+                  {{ model.displayName || model.code }}
                 </option>
               </select>
+              <small class="muted">
+                Создаёт вопросы по прикреплённым материалам аттестации.
+              </small>
+              <small v-if="aiModelDescription(aiGenerationModel)" class="muted">
+                {{ aiModelDescription(aiGenerationModel) }}
+              </small>
             </label>
 
             <label>
-              Модель проверки ответов
+              Проверка ответов
               <select
-                :value="aiForm.evaluationModelCode"
-                :disabled="busy || aiModelsLoading"
+                :value="aiEvaluationModel?.code || ''"
+                :disabled="busy || aiModelsLoading || !adminAi.models?.length"
                 @change="saveAiModel('evaluation', $event)"
               >
-                <option value="">Не выбрана</option>
                 <option
                   v-for="model in adminAi.models"
                   :key="model.code"
                   :value="model.code"
                 >
-                  {{ model.displayName }}
+                  {{ model.displayName || model.code }}
                 </option>
               </select>
+              <small class="muted">
+                Проверяет ответы сотрудника после завершения аттестации.
+              </small>
+              <small v-if="aiModelDescription(aiEvaluationModel)" class="muted">
+                {{ aiModelDescription(aiEvaluationModel) }}
+              </small>
             </label>
           </div>
 
@@ -4226,32 +4309,48 @@ onBeforeUnmount(() => {
             Загружаем модели с сервера…
           </p>
 
-            <label>
-              Промпт
-              <select
-                :value="aiForm.promptCode"
-                @change="selectPrompt($event.target.value)"
+          <p v-if="aiStatus" class="message" role="status">{{ aiStatus }}</p>
+          <p v-if="aiError" class="error" role="alert">{{ aiError }}</p>
+
+          <div class="ai-hint">
+            <p class="ai-hint__title">Как это работает</p>
+            <p>
+              Модель работает в облаке за сервером: генерацию вопросов и проверку ответов
+              выполняет ai-agent. API-ключ хранится только на сервере и в браузер не передаётся.
+              Здесь показаны модели, которые применяет сервер.
+            </p>
+          </div>
+
+          <label>
+            Промпт
+            <select
+              :value="aiForm.promptCode"
+              @change="selectPrompt($event.target.value)"
+            >
+              <option
+                v-for="prompt in adminAi.prompts"
+                :key="prompt.code"
+                :value="prompt.code"
               >
-                <option
-                  v-for="prompt in adminAi.prompts"
-                  :key="prompt.code"
-                  :value="prompt.code"
-                >
-                  {{ prompt.title }} (v{{ prompt.version }})
-                </option>
-              </select>
-            </label>
+                {{ prompt.title }} (v{{ prompt.version }})
+              </option>
+            </select>
+          </label>
 
-            <label>
-              Текст промпта
-              <textarea v-model="aiForm.promptBody" rows="8" maxlength="200000" />
-            </label>
+          <label>
+            Текст промпта
+            <textarea v-model="aiForm.promptBody" rows="8" maxlength="200000" />
+          </label>
 
-            <div class="button-row">
-              <button :disabled="busy || !aiForm.promptBody.trim()" type="button" @click="savePrompt">
-                {{ busy ? 'Сохраняем…' : 'Сохранить новую версию' }}
-              </button>
-            </div>
+          <div class="button-row">
+            <button
+              :disabled="busy || aiModelsLoading || !aiForm.promptBody.trim()"
+              type="button"
+              @click="savePrompt"
+            >
+              {{ busy ? 'Сохраняем…' : 'Сохранить новую версию' }}
+            </button>
+          </div>
         </section>
 
         <div class="dashboard">
@@ -4871,12 +4970,22 @@ onBeforeUnmount(() => {
             </label>
             <label>
               Пароль
-              <input
-                v-model="loginForm.password"
-                type="password"
-                autocomplete="current-password"
-                required
-              >
+              <span class="password-field">
+                <input
+                  v-model="loginForm.password"
+                  :type="loginPasswordVisible ? 'text' : 'password'"
+                  autocomplete="current-password"
+                  required
+                >
+                <button
+                  type="button"
+                  class="icon-button password-toggle"
+                  :aria-label="loginPasswordVisible ? 'Скрыть пароль' : 'Показать пароль'"
+                  @click="loginPasswordVisible = !loginPasswordVisible"
+                >
+                  {{ loginPasswordVisible ? 'Скрыть' : 'Показать' }}
+                </button>
+              </span>
             </label>
             <button :disabled="busy" type="submit">
               {{ busy ? 'Входим…' : 'Войти' }}
@@ -4894,6 +5003,7 @@ onBeforeUnmount(() => {
                 v-model.trim="registrationForm.name"
                 type="text"
                 autocomplete="name"
+                :disabled="codeRequested"
                 required
               >
             </label>
@@ -4903,13 +5013,14 @@ onBeforeUnmount(() => {
                 v-model.trim="registrationForm.email"
                 type="email"
                 autocomplete="email"
+                :disabled="codeRequested"
                 required
               >
             </label>
 
             <label>
               Направление
-              <select v-model="registrationForm.direction_id">
+              <select v-model="registrationForm.direction_id" :disabled="codeRequested">
                 <option value="">Не задано</option>
                 <option
                   v-for="direction in directions"
@@ -4939,6 +5050,9 @@ onBeforeUnmount(() => {
             </button>
 
             <template v-if="codeRequested">
+              <p class="auth-hint">
+                Код отправлен на {{ registrationForm.email }}. Введите шесть цифр из письма.
+              </p>
               <p v-if="registrationDebugCode" class="inline-note">
                 Почта не подключена: демо-код <strong>{{ registrationDebugCode }}</strong>
               </p>
@@ -4948,18 +5062,33 @@ onBeforeUnmount(() => {
                   v-model.trim="registrationForm.code"
                   inputmode="numeric"
                   autocomplete="one-time-code"
+                  maxlength="6"
+                  minlength="6"
+                  pattern="[0-9]{6}"
+                  title="Шесть цифр из письма"
+                  @input="normalizeRegistrationCode"
                   required
                 >
               </label>
               <label>
                 Пароль
-                <input
-                  v-model="registrationForm.password"
-                  type="password"
-                  autocomplete="new-password"
-                  minlength="8"
-                  required
-                >
+                <span class="password-field">
+                  <input
+                    v-model="registrationForm.password"
+                    :type="registrationPasswordVisible ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    minlength="8"
+                    required
+                  >
+                  <button
+                    type="button"
+                    class="icon-button password-toggle"
+                    :aria-label="registrationPasswordVisible ? 'Скрыть пароль' : 'Показать пароль'"
+                    @click="registrationPasswordVisible = !registrationPasswordVisible"
+                  >
+                    {{ registrationPasswordVisible ? 'Скрыть' : 'Показать' }}
+                  </button>
+                </span>
               </label>
               <label>
                 Повторите пароль
@@ -4984,6 +5113,14 @@ onBeforeUnmount(() => {
                   Отправить код ещё раз
                 </button>
               </div>
+              <button
+                type="button"
+                class="link-button"
+                :disabled="busy"
+                @click="editRegistrationData"
+              >
+                Изменить данные
+              </button>
             </template>
           </form>
         </section>
@@ -5014,8 +5151,8 @@ body {
   margin: 0;
   min-width: 320px;
   font-family: Roboto, "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
-  color: #263746;
-  background: #f1f6fa;
+  color: #212121;
+  background: #f5f5f5;
 }
 
 button,
@@ -5108,7 +5245,7 @@ button:disabled {
   --accent-soft: #e3f2fd;
   --danger: #b00020;
   --warning: #ef6c00;
-  --success: #2e7d32;
+  --success: #4caf50;
   --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 5%);
 }
 
@@ -5476,23 +5613,6 @@ button.dev-brand-button,
   --shadow: 0 1px 3px rgb(0 0 0 / 45%);
 }
 
-.page.theme-dark.theme-vt {
-  --page-bg: #121212;
-  --surface: #1e1e1e;
-  --surface-soft: #242424;
-  --surface-accent: #1a237e;
-  --text: #e0e0e0;
-  --muted: #9e9e9e;
-  --border: #424242;
-  --primary: #64b5f6;
-  --primary-hover: #42a5f5;
-  --accent: #64b5f6;
-  --accent-soft: #1a237e;
-  --danger: #cf6679;
-  --warning: #ffb74d;
-  --success: #81c784;
-}
-
 .page.theme-dark.theme-ritg {
   --page-bg: #000000;
   --surface: #1c1c1e;
@@ -5501,7 +5621,7 @@ button.dev-brand-button,
   --text: #ffffff;
   --muted: #8e8e93;
   --border: #38383a;
-  --primary: #4fc3f7;
+  --primary: #1495e0;
   --primary-hover: #29b6f6;
   --accent: #4fc3f7;
   --accent-soft: #0e2f42;
@@ -5878,6 +5998,30 @@ select:disabled {
   cursor: not-allowed;
 }
 
+.ai-hint {
+  margin-top: 18px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface-soft);
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+}
+
+.ai-hint p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ai-hint .ai-hint__title {
+  margin-bottom: 4px;
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 input[type="checkbox"] {
   width: 17px;
   min-height: 17px;
@@ -5976,6 +6120,28 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-size: 12px;
   font-weight: 700;
   text-decoration: underline;
+}
+
+.password-field {
+  position: relative;
+  display: block;
+}
+
+.password-field input {
+  padding-right: 92px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  bottom: 5px;
+  min-height: 0;
+  padding: 0 10px;
+}
+
+.password-field .password-toggle:not(:disabled):hover {
+  transform: none;
 }
 
 .tabs {
@@ -7105,9 +7271,31 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   margin-top: 17px;
 }
 
+.auth-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .muted {
   color: var(--muted);
   font-weight: 400;
+}
+
+.inline-note {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-accent);
+  color: var(--primary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.inline-note strong {
+  font-weight: 700;
 }
 
 .message,
@@ -7120,15 +7308,15 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 }
 
 .message {
-  border-color: #b8ddc7;
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
   color: var(--success);
-  background: #f0f8f3;
+  background: color-mix(in srgb, var(--success) 8%, var(--surface));
 }
 
 .error {
-  border-color: color-mix(in srgb, var(--danger) 30%, white);
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 5%, white);
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
 }
 
 .page-footer {
@@ -7398,6 +7586,10 @@ html:has(.page.theme-ritg.theme-dark) body {
   min-height: 48px;
   padding: 12px 14px;
   border-radius: 14px;
+}
+
+.page.theme-ritg .password-field input:not([type="checkbox"]):not([type="radio"]) {
+  padding-right: 92px;
 }
 
 .page.theme-ritg button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)),
