@@ -170,6 +170,7 @@ const adminSubjects = ref([])
 const adminUsers = ref([])
 const adminDirections = ref([])
 const adminAi = ref({ models: [], settings: [], prompts: [] })
+const aiModelsLoading = ref(false)
 const adminQuestions = ref([])
 const adminMaterials = ref([])
 const questionsSubjectId = ref('')
@@ -193,7 +194,6 @@ const deleteAccountBusy = ref(false)
 const deleteAccountArmed = ref(false)
 
 // Карточка дисциплины: материалы и история по выбранному предмету.
-const generationHistory = ref([])
 const adminMaterialsMeta = ref({ chunks: 0 })
 const materialsMeta = ref({ chunks: 0 })
 const userSearch = ref('')
@@ -240,7 +240,6 @@ const directionsMode = ref('uuid')
 
 const attemptsLoading = ref(false)
 const attemptsError = ref('')
-const attemptsExporting = ref(false)
 const attemptsMeta = reactive({ total: 0, currentPage: 1, lastPage: 1 })
 
 const attemptFilters = reactive({
@@ -264,10 +263,6 @@ const materialInputKeys = reactive({})
 const bankMaterialFiles = reactive({})
 const bankMaterialInputKeys = reactive({})
 
-const promptVersions = ref([])
-const promptVersionsLoading = ref(false)
-const promptVersionsError = ref('')
-
 // Интервал фонового обновления: данные пишут ещё и Android/iOS,
 // поэтому вкладка админки сама подтягивает изменения с сервера.
 const REFRESH_INTERVAL_MS = 25000
@@ -279,6 +274,46 @@ const lastSyncLabel = computed(() =>
 
 const isManager = computed(() => ['admin', 'staff'].includes(user.value?.role))
 const isAdmin = computed(() => user.value?.role === 'admin')
+
+// RITG в Android показывает на входе/регистрации центрированную
+// BrandAuthHeader, а на каталоге — navy-баннер BrandHeaderBanner.
+// Остальные экраны сохраняют обычную web-шапку.
+const headerCopy = computed(() => {
+  if (brandCode.value !== 'ritg') {
+    return {
+      kicker: brand.value.kicker,
+      title: brand.value.title,
+      subtitle: brand.value.subtitle,
+    }
+  }
+
+  if (!user.value) {
+    return {
+      kicker: 'Russian IT Group',
+      title: 'ООО «РИТГ»',
+      subtitle: 'Корпоративная система оценки компетенций',
+    }
+  }
+
+  if (!isManager.value && screen.value === 'home') {
+    return {
+      kicker: 'Russian IT Group • Аттестация',
+      title: 'Оценка технических компетенций специалистов',
+      subtitle: 'Выберите модуль для прохождения тестирования с ИИ-ассистентом РИТГ',
+    }
+  }
+
+  return {
+    kicker: brand.value.kicker,
+    title: brand.value.title,
+    subtitle: brand.value.subtitle,
+  }
+})
+
+const ritgAuthHeader = computed(() => brandCode.value === 'ritg' && !user.value)
+const ritgBannerHeader = computed(
+  () => brandCode.value === 'ritg' && !!user.value && !isManager.value && screen.value === 'home',
+)
 
 const sectionNo = computed(() => (isManager.value
   ? { subjects: '01', users: '02', bank: '03', catalog: '04', stats: '05', attempts: '06' }
@@ -522,16 +557,9 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
     adminDirections.value = directionsResult.data
 
     if (syncForm) {
-      const generation = ai.data.settings?.find((item) => item.purpose === 'generation')
-      const evaluation = ai.data.settings?.find((item) => item.purpose === 'evaluation')
-
-      aiForm.generationModelCode = generation?.modelCode || ''
-      aiForm.evaluationModelCode = evaluation?.modelCode || ''
-
+      syncAiModelFields(ai.data)
       const template = ai.data.prompts?.find((item) => item.code === aiForm.promptCode)
       aiForm.promptBody = template?.body || ''
-
-      await loadPromptVersions()
     }
 
     return true
@@ -540,6 +568,33 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
     // последние успешные данные остаются, показывается тихая подсказка.
     if (!silent) errorMessage.value = getErrorMessage(error)
     return false
+  }
+}
+
+function syncAiModelFields(data) {
+  const generation = data.settings?.find((item) => item.purpose === 'generation')
+  const evaluation = data.settings?.find((item) => item.purpose === 'evaluation')
+
+  aiForm.generationModelCode = generation?.modelCode || ''
+  aiForm.evaluationModelCode = evaluation?.modelCode || ''
+}
+
+async function refreshAiModels() {
+  if (aiModelsLoading.value || busy.value) return
+
+  aiModelsLoading.value = true
+  errorMessage.value = ''
+  message.value = ''
+
+  try {
+    const ai = await apiRequest('/api/mobile/ai')
+    adminAi.value = ai.data
+    syncAiModelFields(ai.data)
+    message.value = 'Список моделей обновлён.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    aiModelsLoading.value = false
   }
 }
 
@@ -570,27 +625,10 @@ async function loadDirections() {
   }
 }
 
-async function loadGenerationHistory(subjectId, { silent = true } = {}) {
-  if (!subjectId) {
-    generationHistory.value = []
-    return true
-  }
-
-  try {
-    const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/generation`)
-    generationHistory.value = result.data || []
-    return true
-  } catch (error) {
-    if (!silent) errorMessage.value = getErrorMessage(error)
-    return false
-  }
-}
-
 async function loadQuestions(subjectId, { silent = false } = {}) {
   questionsSubjectId.value = subjectId
   if (!subjectId) {
     adminQuestions.value = []
-    generationHistory.value = []
     return true
   }
 
@@ -598,7 +636,6 @@ async function loadQuestions(subjectId, { silent = false } = {}) {
     const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/questions`)
     adminQuestions.value = result.data
     await resumeGeneration(subjectId)
-    await loadGenerationHistory(subjectId)
 
     // Один предмет — один контекст, как на вкладках Android: материалы
     // переключаются вместе с вопросами.
@@ -1499,7 +1536,7 @@ async function loadAttempts({ silent = false } = {}) {
 
 /*
 |--------------------------------------------------------------------------
-| Фильтры попыток и выгрузка
+| Фильтры попыток
 |--------------------------------------------------------------------------
 */
 function attemptQueryString() {
@@ -1538,45 +1575,6 @@ function resetAttemptFilters() {
   attemptFilters.from = ''
   attemptFilters.to = ''
   loadAttempts()
-}
-
-async function exportAttemptsCsv() {
-  if (attemptsExporting.value) return
-
-  attemptsExporting.value = true
-  errorMessage.value = ''
-
-  try {
-    const params = new URLSearchParams(attemptQueryString().replace(/^\?/, ''))
-    params.set('format', 'csv')
-
-    const response = await fetch(
-      `${config.public.apiBase}/api/attempts/export?${params.toString()}`,
-      { credentials: 'include', headers: { Accept: 'text/csv' } },
-    )
-
-    if (!response.ok) {
-      throw new Error(response.status === 403
-        ? 'Недостаточно прав для выгрузки результатов.'
-        : `Сервер вернул ${response.status} при выгрузке.`)
-    }
-
-    const blob = await response.blob()
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `attempts-${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-
-    message.value = 'Файл CSV сформирован и скачан.'
-  } catch (error) {
-    errorMessage.value = error?.message || 'Не удалось выгрузить результаты.'
-  } finally {
-    attemptsExporting.value = false
-  }
 }
 
 /*
@@ -2045,32 +2043,35 @@ async function saveUserEdit(account) {
   }
 }
 
-async function saveAiSettings() {
-  if (busy.value) return
+async function saveAiModel(purpose, event) {
+  if (busy.value || aiModelsLoading.value) return
+
+  const code = event.target.value
+  const previousCode = purpose === 'generation'
+    ? aiForm.generationModelCode
+    : aiForm.evaluationModelCode
 
   busy.value = true
   errorMessage.value = ''
   message.value = ''
 
   try {
-    if (aiForm.generationModelCode) {
-      await apiRequest('/api/mobile/ai/settings', {
-        method: 'PATCH',
-        body: { purpose: 'generation', model_code: aiForm.generationModelCode },
-      })
-    }
+    await apiRequest('/api/mobile/ai/settings', {
+      method: 'PATCH',
+      body: { purpose, model_code: code },
+    })
 
-    if (aiForm.evaluationModelCode) {
-      await apiRequest('/api/mobile/ai/settings', {
-        method: 'PATCH',
-        body: { purpose: 'evaluation', model_code: aiForm.evaluationModelCode },
-      })
-    }
+    const ai = await apiRequest('/api/mobile/ai')
+    adminAi.value = ai.data
+    syncAiModelFields(ai.data)
 
-    await loadAdminExtras()
-    message.value = 'Модели обновлены для веба и Android.'
+    message.value = purpose === 'generation'
+      ? 'Модель генерации сохранена на сервере'
+      : 'Модель проверки сохранена на сервере'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
+    // Смена модели авторитетна только на сервере: возвращаем прежний выбор.
+    event.target.value = previousCode
   } finally {
     busy.value = false
   }
@@ -2080,33 +2081,6 @@ function selectPrompt(code) {
   aiForm.promptCode = code
   const template = adminAi.value.prompts?.find((item) => item.code === code)
   aiForm.promptBody = template?.body || ''
-  loadPromptVersions()
-}
-
-async function loadPromptVersions() {
-  if (!aiForm.promptCode || !isManager.value) return
-
-  promptVersionsLoading.value = true
-  promptVersionsError.value = ''
-
-  try {
-    const result = await apiRequest(
-      `/api/mobile/ai/prompts/${encodeURIComponent(aiForm.promptCode)}/versions`,
-    )
-    promptVersions.value = (result.data || []).map((version) => ({
-      version: version.version,
-      body: version.body || '',
-      isActive: Boolean(version.isActive ?? version.is_active),
-      createdAt: version.createdAt ?? version.created_at ?? null,
-    }))
-  } catch (error) {
-    promptVersions.value = []
-    promptVersionsError.value = isForbidden(error)
-      ? 'История версий доступна администратору и преподавателю.'
-      : 'Не удалось загрузить историю версий промпта.'
-  } finally {
-    promptVersionsLoading.value = false
-  }
 }
 
 async function savePrompt() {
@@ -2471,8 +2445,6 @@ async function logout() {
     adminQuestions.value = []
     adminMaterials.value = []
     adminAi.value = { models: [], settings: [], prompts: [] }
-    promptVersions.value = []
-    promptVersionsError.value = ''
     userAccessDenied.value = false
     stats.ready = false
     stats.error = ''
@@ -2519,8 +2491,7 @@ const navItems = computed(() => {
   }
 
   return [
-    { id: 'home', label: 'Обзор', icon: '◧' },
-    { id: 'results', label: 'Результаты', icon: '◎' },
+    { id: 'home', label: labels.value.catalog, icon: '◧' },
     { id: 'profile', label: 'Профиль', icon: '☺' },
   ]
 })
@@ -3106,14 +3077,20 @@ onBeforeUnmount(() => {
 <template>
   <main class="page" :class="[`theme-${activeTheme}`, `theme-${themeMode}`]">
     <section class="card">
-      <header class="brand-header">
+      <header
+        class="brand-header"
+        :class="{
+          'brand-header--auth': ritgAuthHeader,
+          'brand-header--banner': ritgBannerHeader,
+        }"
+      >
         <div class="brand-lockup">
           <div class="brand-mark" aria-hidden="true">{{ brand.mark }}</div>
 
           <div class="brand-copy">
-            <p class="brand-kicker">{{ brand.kicker }}</p>
-            <h1>{{ brand.title }}</h1>
-            <p class="brand-subtitle">{{ brand.subtitle }}</p>
+            <p class="brand-kicker">{{ headerCopy.kicker }}</p>
+            <h1>{{ headerCopy.title }}</h1>
+            <p class="brand-subtitle">{{ headerCopy.subtitle }}</p>
           </div>
         </div>
 
@@ -3167,8 +3144,8 @@ onBeforeUnmount(() => {
             :key="item.id"
             type="button"
             class="app-nav__item"
-            :class="{ active: screen === item.id }"
-            :aria-current="screen === item.id ? 'page' : undefined"
+            :class="{ active: screen === item.id || (item.id === 'home' && screen === 'results') }"
+            :aria-current="screen === item.id || (item.id === 'home' && screen === 'results') ? 'page' : undefined"
             @click="goScreen(item.id)"
           >
             <span class="app-nav__icon" aria-hidden="true">{{ item.icon }}</span>
@@ -3186,6 +3163,16 @@ onBeforeUnmount(() => {
           <div class="welcome-side">
             <p class="user-email">{{ user.email }}</p>
             <div class="sync-tools">
+              <button
+                v-if="!isManager"
+                class="secondary-button"
+                type="button"
+                title="Открыть историю попыток"
+                :disabled="exam.visible"
+                @click="goScreen('results')"
+              >
+                Мои попытки
+              </button>
               <button
                 class="secondary-button"
                 type="button"
@@ -4060,20 +4047,6 @@ onBeforeUnmount(() => {
                 <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
               </div>
 
-              <div v-if="generationHistory.length" class="generation-history">
-                <h4>История генерации</h4>
-                <ul>
-                  <li v-for="item in generationHistory" :key="item.jobId">
-                    <span class="chip" :class="item.status === 'failed' ? 'chip--warning' : 'chip--muted'">
-                      {{ item.status === 'done' ? 'готово' : item.status === 'cancelled' ? 'отменено' : item.status === 'failed' ? 'ошибка' : 'в работе' }}
-                    </span>
-                    <span>{{ item.created }} из {{ item.requested }}</span>
-                    <span v-if="item.skipped" class="muted">· пропущено {{ item.skipped }}</span>
-                    <span class="muted">{{ formatDate(item.createdAt) }}</span>
-                  </li>
-                </ul>
-              </div>
-
               <p v-if="adminQuestions.length === 0" class="muted">Вопросов пока нет.</p>
               <article
                 v-for="question in adminQuestions"
@@ -4192,49 +4165,66 @@ onBeforeUnmount(() => {
           </div>
 
           <p class="muted">
-            Те же модели и промпты, что в Android: выбор применяется к генерации вопросов
-            и к проверке ответов студентов.
+            Выбор модели сохраняется на сервере сразу и применяется к генерации вопросов
+            и проверке ответов студентов. API-ключ хранится только на сервере.
           </p>
 
-            <p v-if="adminAi.models?.length === 0" class="muted">
-              Модели ещё не заполнены (нужен seed на сервере).
-            </p>
+          <p v-if="!adminAi.models?.length" class="muted">
+            Модели ещё не заполнены (нужен seed на сервере).
+          </p>
 
-            <div class="field-grid">
-              <label>
-                Модель генерации вопросов
-                <select v-model="aiForm.generationModelCode">
-                  <option value="">Не выбрана</option>
-                  <option
-                    v-for="model in adminAi.models"
-                    :key="model.code"
-                    :value="model.code"
-                  >
-                    {{ model.displayName }}
-                  </option>
-                </select>
-              </label>
+          <div class="field-grid">
+            <label>
+              Модель генерации вопросов
+              <select
+                :value="aiForm.generationModelCode"
+                :disabled="busy || aiModelsLoading"
+                @change="saveAiModel('generation', $event)"
+              >
+                <option value="">Не выбрана</option>
+                <option
+                  v-for="model in adminAi.models"
+                  :key="model.code"
+                  :value="model.code"
+                >
+                  {{ model.displayName }}
+                </option>
+              </select>
+            </label>
 
-              <label>
-                Модель проверки ответов
-                <select v-model="aiForm.evaluationModelCode">
-                  <option value="">Не выбрана</option>
-                  <option
-                    v-for="model in adminAi.models"
-                    :key="model.code"
-                    :value="model.code"
-                  >
-                    {{ model.displayName }}
-                  </option>
-                </select>
-              </label>
-            </div>
+            <label>
+              Модель проверки ответов
+              <select
+                :value="aiForm.evaluationModelCode"
+                :disabled="busy || aiModelsLoading"
+                @change="saveAiModel('evaluation', $event)"
+              >
+                <option value="">Не выбрана</option>
+                <option
+                  v-for="model in adminAi.models"
+                  :key="model.code"
+                  :value="model.code"
+                >
+                  {{ model.displayName }}
+                </option>
+              </select>
+            </label>
+          </div>
 
-            <div class="button-row">
-              <button :disabled="busy" type="button" @click="saveAiSettings">
-                {{ busy ? 'Сохраняем…' : 'Сохранить модели' }}
-              </button>
-            </div>
+          <div class="button-row">
+            <button
+              type="button"
+              class="secondary-button"
+              :disabled="aiModelsLoading || busy"
+              @click="refreshAiModels"
+            >
+              {{ aiModelsLoading ? 'Загружаем список…' : 'Обновить список' }}
+            </button>
+          </div>
+
+          <p v-if="aiModelsLoading" class="muted" role="status">
+            Загружаем модели с сервера…
+          </p>
 
             <label>
               Промпт
@@ -4261,37 +4251,6 @@ onBeforeUnmount(() => {
               <button :disabled="busy || !aiForm.promptBody.trim()" type="button" @click="savePrompt">
                 {{ busy ? 'Сохраняем…' : 'Сохранить новую версию' }}
               </button>
-            </div>
-
-            <div class="prompt-versions">
-              <div class="prompt-versions-head">
-                <h4>История версий</h4>
-                <button
-                  class="secondary-button"
-                  type="button"
-                  :disabled="promptVersionsLoading"
-                  @click="loadPromptVersions"
-                >
-                  {{ promptVersionsLoading ? 'Загружаем…' : 'Обновить' }}
-                </button>
-              </div>
-
-              <p v-if="promptVersionsLoading" class="muted">Загружаем версии…</p>
-              <p v-else-if="promptVersionsError" class="muted">{{ promptVersionsError }}</p>
-              <p v-else-if="promptVersions.length === 0" class="muted">
-                История версий пуста.
-              </p>
-              <ul v-else class="version-list">
-                <li v-for="version in promptVersions" :key="version.version">
-                  <span class="version-badge">v{{ version.version }}</span>
-                  <span class="muted">{{ formatDate(version.createdAt) }}</span>
-                  <span v-if="version.isActive" class="chip chip--accent">активна</span>
-                  <details v-if="version.body">
-                    <summary>текст версии</summary>
-                    <pre>{{ version.body }}</pre>
-                  </details>
-                </li>
-              </ul>
             </div>
         </section>
 
@@ -4604,15 +4563,6 @@ onBeforeUnmount(() => {
                 </button>
                 <button class="secondary-button" type="button" @click="resetAttemptFilters">
                   Сбросить
-                </button>
-                <button
-                  v-if="isManager"
-                  class="secondary-button"
-                  type="button"
-                  :disabled="attemptsExporting"
-                  @click="exportAttemptsCsv"
-                >
-                  {{ attemptsExporting ? 'Готовим CSV…' : 'Экспорт CSV' }}
                 </button>
               </div>
             </div>
@@ -5176,6 +5126,7 @@ button:disabled {
 }
 
 .brand-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5415,35 +5366,6 @@ button.dev-brand-button,
   white-space: nowrap;
 }
 
-.generation-history {
-  margin: 14px 0 0;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-soft);
-}
-
-.generation-history h4 {
-  margin: 0 0 8px;
-  font-size: 14px;
-}
-
-.generation-history ul {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.generation-history li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-}
-
 .search-field {
   display: grid;
   gap: 6px;
@@ -5576,7 +5498,7 @@ button.dev-brand-button,
   --surface: #1c1c1e;
   --surface-soft: #2c2c2e;
   --surface-accent: #0e2f42;
-  --text: #f2f2f7;
+  --text: #ffffff;
   --muted: #8e8e93;
   --border: #38383a;
   --primary: #4fc3f7;
@@ -5976,7 +5898,6 @@ textarea {
    :where() даёт нулевую специфичность, поэтому обычные классы ниже могут
    переопределять вид без !important. */
 button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)) {
-  min-height: 44px;
   min-height: 44px;
   padding: 10px 15px;
   border-radius: 8px;
@@ -7171,91 +7092,6 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   white-space: nowrap;
 }
 
-/*
-|--------------------------------------------------------------------------
-| Промпты: история версий
-|--------------------------------------------------------------------------
-*/
-.prompt-versions {
-  display: grid;
-  gap: 9px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--surface-soft);
-}
-
-.prompt-versions-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.prompt-versions-head h4 {
-  margin: 0;
-  font-size: 13px;
-}
-
-.prompt-versions-head .secondary-button {
-  min-height: 32px;
-  padding: 5px 10px;
-  font-size: 12px;
-}
-
-.version-list {
-  display: grid;
-  gap: 7px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.version-list li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
-  font-size: 12px;
-}
-
-.version-badge {
-  min-width: 34px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  color: #fff;
-  background: var(--primary);
-  font-size: 11px;
-  font-weight: 800;
-  text-align: center;
-}
-
-.version-list details {
-  flex-basis: 100%;
-}
-
-.version-list summary {
-  cursor: pointer;
-  color: var(--primary);
-  font-size: 12px;
-}
-
-.version-list pre {
-  margin: 8px 0 0;
-  padding: 10px;
-  overflow-x: auto;
-  border-radius: 8px;
-  background: var(--surface-soft);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 11px;
-  line-height: 1.5;
-}
-
 .auth-panel {
   max-width: 560px;
   margin: 28px auto 8px;
@@ -7484,6 +7320,278 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   .exam-head-side {
     grid-auto-flow: row;
     justify-items: stretch;
+  }
+}
+
+/* Тёмная тема должна закрывать и область overscroll за пределами .page. */
+html:has(.page.theme-dark) {
+  color-scheme: dark;
+  background: #121212;
+}
+
+html:has(.page.theme-dark) body {
+  background: #121212;
+}
+
+html:has(.page.theme-ritg.theme-dark) {
+  background: #000;
+}
+
+html:has(.page.theme-ritg.theme-dark) body {
+  background: #000;
+}
+
+/*
+|--------------------------------------------------------------------------
+| RITG: визуальные настройки под Android (BrandUi.kt)
+|--------------------------------------------------------------------------
+| Shape: кнопки-капсулы, поля 14, карточки 20; заголовки секций с
+| короткой чертой; navy-баннер каталога и центрированная auth-шапка.
+*/
+.page.theme-ritg {
+  color-scheme: light;
+}
+
+.page.theme-ritg.theme-dark {
+  color-scheme: dark;
+}
+
+.page.theme-ritg .card {
+  border-radius: 20px;
+}
+
+.page.theme-ritg .dashboard-section,
+.page.theme-ritg .admin-section,
+.page.theme-ritg .stats-section,
+.page.theme-ritg .panel,
+.page.theme-ritg .subject-card,
+.page.theme-ritg .attempt-card,
+.page.theme-ritg .kpi-card,
+.page.theme-ritg .stats-card,
+.page.theme-ritg .exam-shell,
+.page.theme-ritg .auth-panel {
+  border-radius: 20px;
+}
+
+.page.theme-ritg .item {
+  border-radius: 14px;
+}
+
+.page.theme-ritg .section-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.page.theme-ritg .section-kicker::before {
+  content: "";
+  width: 18px;
+  height: 2px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: var(--primary);
+}
+
+.page.theme-ritg input:not([type="checkbox"]):not([type="radio"]),
+.page.theme-ritg textarea,
+.page.theme-ritg select {
+  min-height: 48px;
+  padding: 12px 14px;
+  border-radius: 14px;
+}
+
+.page.theme-ritg button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)),
+.page.theme-ritg .secondary-button,
+.page.theme-ritg .danger-button {
+  min-height: 50px;
+  border-radius: 999px;
+}
+
+.page.theme-ritg .secondary-button {
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  color: var(--primary);
+  background: transparent;
+}
+
+.page.theme-ritg .secondary-button:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.page.theme-ritg .ghost-button,
+.page.theme-ritg .icon-button,
+.page.theme-ritg .link-button {
+  border-radius: 999px;
+}
+
+.page.theme-ritg .kpi-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.page.theme-ritg .kpi-card {
+  background: var(--surface);
+}
+
+.page.theme-ritg .chip,
+.page.theme-ritg .status-chip {
+  border-radius: 999px;
+}
+
+/* Auth: BrandAuthHeader — центрированная шапка без логотипа-плитки. */
+.page.theme-ritg .brand-header--auth {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 0;
+  padding: 10px 0 24px;
+  border-bottom: 0;
+}
+
+.page.theme-ritg .brand-header--auth .brand-lockup {
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.page.theme-ritg .brand-header--auth .brand-mark {
+  display: none;
+}
+
+.page.theme-ritg .brand-header--auth .brand-copy {
+  display: grid;
+  justify-items: center;
+}
+
+.page.theme-ritg .brand-header--auth .brand-kicker {
+  margin: 0;
+  padding: 6px 13px;
+  border-radius: 999px;
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.page.theme-ritg.theme-dark .brand-header--auth .brand-kicker {
+  color: #fff;
+  background: rgb(255 255 255 / 12%);
+}
+
+.page.theme-ritg .brand-header--auth .brand-copy h1 {
+  color: var(--text);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.page.theme-ritg .brand-header--auth .brand-subtitle {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.page.theme-ritg .brand-header--auth .header-tools {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+/* Каталог: BrandHeaderBanner — navy-баннер. */
+.page.theme-ritg .brand-header--banner {
+  position: relative;
+  align-items: flex-start;
+  padding: 52px 20px 18px;
+  border: 0;
+  border-radius: 20px;
+  background: #182936;
+}
+
+.page.theme-ritg .brand-header--banner .brand-mark {
+  display: none;
+}
+
+.page.theme-ritg .brand-header--banner .brand-copy {
+  display: block;
+}
+
+.page.theme-ritg .brand-header--banner .brand-kicker {
+  display: inline-flex;
+  margin: 0;
+  padding: 6px 13px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(255 255 255 / 12%);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.page.theme-ritg .brand-header--banner .brand-copy h1 {
+  margin-top: 12px;
+  color: #fff;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+
+.page.theme-ritg .brand-header--banner .brand-subtitle {
+  margin-top: 6px;
+  color: rgb(255 255 255 / 75%);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.page.theme-ritg .brand-header--banner .header-tools {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+.page.theme-ritg .brand-header--banner .ghost-button {
+  border-color: rgb(255 255 255 / 28%);
+  color: rgb(255 255 255 / 84%);
+}
+
+.page.theme-ritg .brand-header--banner .ghost-button:hover:not(:disabled) {
+  border-color: #fff;
+  color: #fff;
+  background: rgb(255 255 255 / 10%);
+}
+
+.page.theme-ritg .brand-header--banner .dev-brand {
+  border-color: rgb(255 255 255 / 30%);
+  background: rgb(255 255 255 / 10%);
+}
+
+.page.theme-ritg .brand-header--banner .dev-brand-label,
+.page.theme-ritg .brand-header--banner .dev-brand-button {
+  color: rgb(255 255 255 / 70%);
+}
+
+.page.theme-ritg .brand-header--banner .dev-brand-button.active {
+  color: #0b1c2c;
+  background: #4fc3f7;
+}
+
+.page.theme-ritg .brand-header--banner .theme-toggle {
+  color: #fff;
+}
+
+@media (max-width: 720px) {
+  .page.theme-ritg .brand-header--auth {
+    padding-top: 52px;
+  }
+
+  .page.theme-ritg .brand-header--banner {
+    padding-right: 16px;
+    padding-left: 16px;
   }
 }
 
