@@ -55,7 +55,7 @@ final class RemoteAuthService: RemoteAuthCapable {
 
     // MARK: - Регистрация: шаг 1 (запрос 6-значного кода на почту)
 
-    func register(fullName: String, email: String, password: String, direction: String) async throws {
+    func register(fullName: String, email: String, password: String, directionId: UUID?, consent: Bool) async throws {
         _ = try await requestRegistrationCode(email: email)
     }
 

@@ -12,6 +12,20 @@ struct AuthView: View {
     @State private var selectedDirectionId: UUID?
     @State private var directionLoadError: String?
     @State private var showLoginHint = false
+    @State private var consent = false
+
+    /// Для ВТ согласие на обработку ПДн обязательно, для РИТГ — нет.
+    private var consentRequired: Bool {
+        themeManager.currentBrand == .vtDepartment
+    }
+
+    private var canSubmitRegistration: Bool {
+        !fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        password.count >= 8 &&
+        (!consentRequired || consent) &&
+        selectedDirectionId != nil
+    }
 
     var body: some View {
         NavigationStack {
@@ -49,6 +63,26 @@ struct AuthView: View {
     }
     
     // MARK: - Экран входа/регистрации в стиле СДО УлГТУ
+    private var consentRow: some View {
+        Button {
+            consent.toggle()
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: consent ? "checkmark.square.fill" : "square")
+                    .font(.title3)
+                    .foregroundStyle(consent ? themeManager.accentColor : .secondary)
+                Text("Согласен на обработку персональных данных и принимаю политику конфиденциальности")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Согласие на обработку персональных данных")
+        .accessibilityValue(consent ? "Да" : "Нет")
+    }
+
     private var ulstuAuthContent: some View {
         VStack(spacing: 18) {
             VStack(spacing: 10) {
@@ -141,6 +175,15 @@ struct AuthView: View {
                         RoundedRectangle(cornerRadius: 4)
                             .stroke(Color(.systemGray3), lineWidth: 1)
                     )
+
+                if isRegisterMode {
+                    consentRow
+                    Text("На указанную почту придёт код подтверждения — без него вход невозможен.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             
             if let directionLoadError, isRegisterMode {
@@ -164,7 +207,9 @@ struct AuthView: View {
                             fullName: fullName,
                             email: email,
                             password: password,
-                            directionId: selectedDirectionId
+                            directionId: selectedDirectionId,
+                            consent: consent,
+                            consentRequired: consentRequired
                         )
                     } else {
                         await authViewModel.login(email: email, password: password)
@@ -185,7 +230,7 @@ struct AuthView: View {
                 .background(authViewModel.isLoading ? Color.gray : themeManager.accentColor)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
             }
-            .disabled(authViewModel.isLoading)
+            .disabled(authViewModel.isLoading || (isRegisterMode && !canSubmitRegistration))
             
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -280,6 +325,10 @@ struct AuthView: View {
                         .padding(14)
                         .brandCardStyle()
                 }
+
+                if isRegisterMode {
+                    consentRow
+                }
             }
             
             if let directionLoadError, isRegisterMode {
@@ -303,7 +352,9 @@ struct AuthView: View {
                             fullName: fullName,
                             email: email,
                             password: password,
-                            directionId: selectedDirectionId
+                            directionId: selectedDirectionId,
+                            consent: consent,
+                            consentRequired: consentRequired
                         )
                     } else {
                         await authViewModel.login(email: email, password: password)
@@ -322,7 +373,7 @@ struct AuthView: View {
                 .padding(.vertical, 15)
             }
             .buttonStyle(BrandPrimaryButtonStyle(isDisabled: authViewModel.isLoading))
-            .disabled(authViewModel.isLoading)
+            .disabled(authViewModel.isLoading || (isRegisterMode && !canSubmitRegistration))
         }
         .padding(.horizontal, 20)
     }

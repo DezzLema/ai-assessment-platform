@@ -3,7 +3,7 @@ import Foundation
 // 1. Сервис авторизации и управления профилем
 protocol AuthServiceProtocol {
     func login(email: String, password: String) async throws
-    func register(fullName: String, email: String, password: String, direction: String) async throws
+    func register(fullName: String, email: String, password: String, directionId: UUID?, consent: Bool) async throws
     func verifyEmailCode(email: String, code: String) async throws -> UserProfile
     func deleteAccount() async throws
 }
@@ -14,14 +14,23 @@ protocol SubjectServiceProtocol {
     func fetchMaterials(for subjectId: UUID) async throws -> [StudyMaterial]
 }
 
-// 3. Сервис прохождения тестирования и диалога с LLM
+// 3. Сервис локального прохождения тестирования и синхронизации попыток
+struct StartedTestSession {
+    let attemptId: UUID
+    let questions: [TestQuestion]
+    let expiresAt: Date?
+}
+
 protocol TestSessionServiceProtocol {
-    /// Банк вопросов для старта: сервер отдаёт все активные вопросы предмета,
-    /// клиент применяет `questions_count` и `shuffle_questions`.
-    func startTest(subject: Subject) async throws -> [TestQuestion]
-    func submitAnswer(questionId: UUID, answer: String) async throws -> ChatLogMessage
-    func skipQuestion(questionId: UUID) async throws
-    func finishTest(subjectId: UUID, answers: [TestQuestion]) async throws -> TestResult
+    /// Создаёт локальную попытку или восстанавливает активную. Вопросы, ответы и
+    /// оценки не отправляются по частям: попытка целиком уходит на сервер при
+    /// завершении или повтором из очереди ожидающих отправку.
+    func startTest(subject: Subject) async throws -> StartedTestSession
+    /// Фиксирует снимок ответов локально и пытается отправить попытку на сервер.
+    /// Если связи нет, возвращает локальный результат с признаком pending.
+    func finishTest(attemptId: UUID, expired: Bool) async throws -> TestResult
+    /// Повторяет отправку всех незавершённых синхронизаций для текущего пользователя.
+    func uploadPendingAttempts() async
 }
 
 // 4. Сервис Препода и Админа

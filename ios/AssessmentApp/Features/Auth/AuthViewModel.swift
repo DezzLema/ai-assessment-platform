@@ -16,6 +16,7 @@ final class AuthViewModel: ObservableObject {
     @Published var pendingEmail = ""
     @Published var pendingPassword = ""
     @Published var pendingDirectionId: UUID?
+    @Published var pendingConsent = false
     @Published var debugVerificationCode: String?
     
     private let authService: RemoteAuthCapable
@@ -133,20 +134,35 @@ final class AuthViewModel: ObservableObject {
     
     // MARK: - Регистрация (шаг 1: отправка 6-значного кода на почту)
     
-    func register(fullName: String, email: String, password: String, directionId: UUID?) async {
+    func register(
+        fullName: String,
+        email: String,
+        password: String,
+        directionId: UUID?,
+        consent: Bool,
+        consentRequired: Bool
+    ) async {
         let cleanName = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         
-        guard !cleanName.isEmpty else {
-            errorMessage = "Введите ФИО полностью"
+        guard cleanName.count >= 3 else {
+            errorMessage = "Укажите ФИО полностью"
             return
         }
-        guard !cleanEmail.isEmpty else {
-            errorMessage = "Введите электронную почту"
+        guard cleanEmail.contains("@"), cleanEmail.contains(".") else {
+            errorMessage = "Проверьте адрес почты"
             return
         }
         guard password.count >= 8 else {
-            errorMessage = "Пароль должен содержать минимум 8 символов"
+            errorMessage = "Пароль должен быть не короче 8 символов"
+            return
+        }
+        guard !consentRequired || consent else {
+            errorMessage = "Без согласия на обработку персональных данных регистрация невозможна"
+            return
+        }
+        guard directionId != nil else {
+            errorMessage = "Выберите направление"
             return
         }
         
@@ -158,6 +174,9 @@ final class AuthViewModel: ObservableObject {
             pendingEmail = cleanEmail
             pendingPassword = password
             pendingDirectionId = directionId
+            // Для ВТ согласие уже проверено выше; для РИТГ оно необязательно,
+            // но отмеченное пользователем согласие всё равно сохраняем локально.
+            pendingConsent = consent
             debugVerificationCode = debugCode
             isAwaitingVerification = true
         } catch {
@@ -187,12 +206,28 @@ final class AuthViewModel: ObservableObject {
             )
             currentUser = user
             isAwaitingVerification = false
+            if pendingConsent {
+                storePersonalDataConsent(for: user)
+            }
             pendingPassword = ""
             debugVerificationCode = nil
         } catch {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    /// Согласие на обработку ПДн хранится только на устройстве:
+    /// серверный контракт регистрации не содержит такого поля.
+    private func storePersonalDataConsent(for user: UserProfile) {
+        let payload: [String: String] = [
+            "acceptedAt": ISO8601DateFormatter().string(from: Date()),
+            "email": user.email
+        ]
+        if let data = try? JSONEncoder().encode(payload) {
+            UserDefaults.standard.set(data, forKey: "personal_data_consent.\(user.id.uuidString)")
+        }
+        pendingConsent = false
     }
     
     func resendRegistrationCode() async {
@@ -223,6 +258,7 @@ final class AuthViewModel: ObservableObject {
         isAwaitingVerification = false
         pendingEmail = ""
         pendingPassword = ""
+        pendingConsent = false
         debugVerificationCode = nil
     }
     

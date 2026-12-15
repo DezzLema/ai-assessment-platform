@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var authViewModel: AuthViewModel
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dashboardVM = DashboardViewModel(subjectService: RemoteSubjectService.shared)
     
     var canAccessManagement: Bool {
@@ -65,6 +66,13 @@ struct ContentView: View {
                 }
                 .task {
                     await dashboardVM.loadSubjects()
+                    await RemoteTestSessionService.shared.uploadPendingAttempts()
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    guard newPhase == .active else { return }
+                    Task {
+                        await RemoteTestSessionService.shared.uploadPendingAttempts()
+                    }
                 }
             }
             .tabItem {

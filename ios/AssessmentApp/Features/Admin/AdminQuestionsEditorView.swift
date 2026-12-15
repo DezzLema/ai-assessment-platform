@@ -3,15 +3,23 @@ import SwiftUI
 struct AdminQuestionsEditorView: View {
     @EnvironmentObject var themeManager: ThemeManager
     let subject: Subject
+    @ObservedObject var adminVM: AdminViewModel
     
     @State private var questions: [TestQuestion] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var editingQuestion: TestQuestion?
     @State private var showCreateSheet = false
+    @State private var showGenerationSheet = false
+    @State private var lastHandledTerminalJobId: String?
     
     private let adminService = RemoteAdminService.shared
     
+    init(subject: Subject, adminVM: AdminViewModel) {
+        self.subject = subject
+        _adminVM = ObservedObject(wrappedValue: adminVM)
+    }
+
     var body: some View {
         List {
             if let errorMessage {
@@ -22,6 +30,47 @@ struct AdminQuestionsEditorView: View {
                 }
             }
             
+            if let job = adminVM.generationJobs[subject.id] {
+                Section {
+                    QuestionGenerationStatusSummary(
+                        job: job,
+                        clientError: adminVM.generationErrors[subject.id]
+                    )
+                    Button {
+                        showGenerationSheet = true
+                    } label: {
+                        Label("Открыть управление генерацией", systemImage: "sparkles")
+                    }
+                    if job.isTerminal {
+                        Button(role: .destructive) {
+                            adminVM.dismissGeneration(for: subject.id)
+                        } label: {
+                            Label("Закрыть результат", systemImage: "xmark.circle")
+                        }
+                    }
+                } header: {
+                    Text("Генерация вопросов с ИИ")
+                }
+            } else {
+                Section {
+                    if let generationError = adminVM.generationErrors[subject.id] {
+                        Text(generationError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    Text("Вопросы генерируются на сервере по материалам дисциплины. Генерацию можно свернуть, а приложение — закрыть.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        showGenerationSheet = true
+                    } label: {
+                        Label("Сгенерировать с ИИ", systemImage: "sparkles")
+                    }
+                } header: {
+                    Text("Генерация вопросов с ИИ")
+                }
+            }
+
             if isLoading && questions.isEmpty {
                 Section {
                     HStack {
@@ -32,7 +81,7 @@ struct AdminQuestionsEditorView: View {
                 }
             } else if questions.isEmpty {
                 Section {
-                    Text("В банке вопросов пока пусто. Нажмите «+», чтобы добавить первый вопрос.")
+                    Text("В банке вопросов пока пусто. Сгенерируйте вопросы с помощью ИИ или нажмите «+», чтобы добавить их вручную.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -91,6 +140,14 @@ struct AdminQuestionsEditorView: View {
         .refreshable {
             await loadQuestions()
         }
+        .onChange(of: adminVM.generationJobs[subject.id]) { _, job in
+            guard let job,
+                  job.isTerminal,
+                  job.created > 0,
+                  job.jobId != lastHandledTerminalJobId else { return }
+            lastHandledTerminalJobId = job.jobId
+            Task { await loadQuestions() }
+        }
         .sheet(isPresented: $showCreateSheet) {
             QuestionFormSheet(subjectId: subject.id, existingQuestion: nil) {
                 Task { await loadQuestions() }
@@ -100,6 +157,9 @@ struct AdminQuestionsEditorView: View {
             QuestionFormSheet(subjectId: subject.id, existingQuestion: question) {
                 Task { await loadQuestions() }
             }
+        }
+        .sheet(isPresented: $showGenerationSheet) {
+            QuestionGenerationSheet(subject: subject, adminVM: adminVM)
         }
     }
     
@@ -122,6 +182,274 @@ struct AdminQuestionsEditorView: View {
                 questions.remove(at: idx)
             } catch {
                 errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct QuestionGenerationStatusSummary: View {
+    let job: QuestionGenerationJob
+    let clientError: String?
+
+    private var primaryMessage: String {
+        if job.jobId.isEmpty {
+            return "Отправляем задачу на сервер…"
+        }
+        if let reason = job.pollingPausedReason {
+            return reason
+        }
+        return job.message
+    }
+
+    private var serverErrorText: String {
+        job.error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(job.title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if job.isActive && job.pollingPausedReason == nil {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+
+            Text(primaryMessage)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if job.requested > 0 || job.created > 0 {
+                if job.isActive, let progress = job.progress {
+                    ProgressView(value: progress)
+                }
+                if job.requested > 0 {
+                    Text("Создано \(job.created) из \(job.requested).")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Создано: \(job.created).")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if job.isPartial {
+                Label("Частичный результат", systemImage: "exclamationmark.triangle")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.orange)
+            }
+
+            if !job.isTerminal && !serverErrorText.isEmpty {
+                Text(serverErrorText)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let clientError, !clientError.isEmpty {
+                Text(clientError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct QuestionGenerationSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var adminVM: AdminViewModel
+    let subject: Subject
+
+    @State private var countText: String
+
+    init(subject: Subject, adminVM: AdminViewModel) {
+        self.subject = subject
+        _adminVM = ObservedObject(wrappedValue: adminVM)
+        let defaultCount = subject.totalQuestions > 0 ? min(subject.totalQuestions, 50) : 10
+        _countText = State(initialValue: String(defaultCount))
+    }
+
+    private var job: QuestionGenerationJob? {
+        adminVM.generationJobs[subject.id]
+    }
+
+    private var isStarting: Bool {
+        adminVM.startingGenerationSubjectIds.contains(subject.id)
+    }
+
+    private var isCancelling: Bool {
+        adminVM.cancellingGenerationSubjectIds.contains(subject.id)
+    }
+
+    private var count: Int? {
+        guard let value = Int(countText), (1...50).contains(value) else { return nil }
+        return value
+    }
+
+    private var hasUnfinishedJob: Bool {
+        guard let job else { return false }
+        return !job.isTerminal
+    }
+
+    private var isCountLocked: Bool {
+        isStarting || hasUnfinishedJob
+    }
+
+    private var canStart: Bool {
+        count != nil && !isCountLocked
+    }
+
+    private var canCancel: Bool {
+        guard let job else { return false }
+        return job.isActive && !job.jobId.isEmpty && !isCancelling
+    }
+
+    private var modelText: String {
+        let code = adminVM.selectedGenerationModelCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        return code.isEmpty ? "Не выбрана" : code
+    }
+
+    private var promptText: String {
+        let code = adminVM.activeGenerationPromptCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        return code.isEmpty ? "question_generation" : code
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Модель", value: modelText)
+                    LabeledContent("Промпт", value: promptText)
+                } header: {
+                    Text("Настройки ИИ")
+                } footer: {
+                    Text("Модель и промпт задаются глобально для всех дисциплин.")
+                }
+
+                Section {
+                    Text("Вопросы генерируются на сервере по загруженным материалам дисциплины и сохраняются в банк вместе с ключевыми пунктами оценки.")
+                        .font(.subheadline)
+                    Text("Задачу можно свернуть, а приложение — закрыть. Закрытие окна не отменяет генерацию.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("Генерация вопросов с ИИ")
+                }
+
+                Section {
+                    TextField("Количество вопросов", text: $countText)
+                        .keyboardType(.numberPad)
+                        .disabled(isCountLocked)
+                        .onChange(of: countText) { _, newValue in
+                            let filtered = String(newValue.filter { $0.isNumber }.prefix(3))
+                            if filtered != newValue {
+                                countText = filtered
+                            }
+                        }
+
+                    if let count {
+                        Text("Будет сгенерировано до \(count) вопросов.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Укажите целое число от 1 до 50.")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+
+                    Button {
+                        guard let count else { return }
+                        Task { await adminVM.startGeneration(for: subject.id, count: count) }
+                    } label: {
+                        HStack {
+                            Label("Сгенерировать", systemImage: "sparkles")
+                            if isStarting {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(!canStart)
+                } header: {
+                    Text("Параметры")
+                } footer: {
+                    Text("От 1 до 50 вопросов. Уже созданные вопросы будут дополнены новыми.")
+                }
+
+                Section {
+                    if let job {
+                        QuestionGenerationStatusSummary(
+                            job: job,
+                            clientError: adminVM.generationErrors[subject.id]
+                        )
+
+                        if !job.isTerminal && !job.jobId.isEmpty {
+                            Button {
+                                adminVM.retryGenerationPolling(for: subject.id)
+                            } label: {
+                                Label("Проверить статус снова", systemImage: "arrow.clockwise")
+                            }
+                        }
+
+                        if job.isUnknownStatus || job.pollingPausedReason != nil {
+                            Button(role: .destructive) {
+                                adminVM.resetGeneration(for: subject.id)
+                            } label: {
+                                Label("Сбросить задачу", systemImage: "trash")
+                            }
+                        }
+                    } else {
+                        Text("Задача ещё не запущена.")
+                            .foregroundStyle(.secondary)
+                        if let generationError = adminVM.generationErrors[subject.id] {
+                            Text(generationError)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    }
+
+                    Button(role: .destructive) {
+                        Task { await adminVM.cancelGeneration(for: subject.id) }
+                    } label: {
+                        HStack {
+                            Label("Отменить", systemImage: "stop.circle")
+                            if isCancelling {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(!canCancel)
+                } header: {
+                    Text("Ход генерации")
+                } footer: {
+                    if let job, job.isActive && !job.jobId.isEmpty {
+                        Text("Отмена остановит задачу. Уже созданные вопросы сохранятся.")
+                    }
+                    if let job,
+                       !job.jobId.isEmpty,
+                       job.isUnknownStatus || job.pollingPausedReason != nil {
+                        Text("Сброс прекратит отслеживание задачи в приложении, но не отменит её на сервере. Если генерация ещё идёт, вопросы появятся в банке позже.")
+                    }
+                }
+            }
+            .navigationTitle("Генерация вопросов с ИИ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(job?.isTerminal == true ? "Закрыть" : "Свернуть") {
+                        if let job, job.isTerminal {
+                            adminVM.dismissGeneration(for: subject.id)
+                        }
+                        dismiss()
+                    }
+                }
             }
         }
     }

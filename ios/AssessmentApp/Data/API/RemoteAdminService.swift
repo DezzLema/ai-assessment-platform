@@ -44,6 +44,38 @@ final class RemoteAdminService: AdminServiceProtocol {
             requiresAuth: true
         )
     }
+
+    // MARK: - Серверная генерация вопросов
+
+    func startQuestionGeneration(subjectId: UUID, count: Int) async throws -> QuestionGenerationJobDto {
+        let body = QuestionGenerationRequestDto(count: count)
+        let response: APIEnvelope<QuestionGenerationJobDto> = try await api.request(
+            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/questions/generate",
+            method: .post,
+            body: body,
+            requiresAuth: true
+        )
+        return response.data
+    }
+
+    func fetchGenerationJob(jobId: String) async throws -> QuestionGenerationJobDto {
+        let response: APIEnvelope<QuestionGenerationJobDto> = try await api.request(
+            endpoint: "/api/mobile/admin/questions/generate/\(jobId)",
+            method: .get,
+            requiresAuth: true,
+            retries: 0
+        )
+        return response.data
+    }
+
+    func cancelGeneration(jobId: String) async throws -> QuestionGenerationJobDto {
+        let response: APIEnvelope<QuestionGenerationJobDto> = try await api.request(
+            endpoint: "/api/mobile/admin/questions/generate/\(jobId)/cancel",
+            method: .post,
+            requiresAuth: true
+        )
+        return response.data
+    }
     
     // MARK: - Дисциплины / Модули
     

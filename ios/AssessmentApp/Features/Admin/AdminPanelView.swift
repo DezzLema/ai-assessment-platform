@@ -88,11 +88,6 @@ struct AdminPanelView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(subject.title)
                             .font(.headline)
-                        if !subject.selectedModel.isEmpty {
-                            Text("Модель: \(subject.selectedModel)")
-                                .font(.caption)
-                                .foregroundStyle(themeManager.accentColor)
-                        }
                         Text("Вопросов: \(subject.totalQuestions) • Таймер: \(subject.timeLimitMinutes) мин")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -196,36 +191,76 @@ struct SubjectSettingsEditorView: View {
     @State private var materialError: String?
     @State private var downloadingMaterialId: UUID?
     @State private var downloadedFileURL: URL?
+    @State private var isSaving = false
+    @State private var saveError: String?
     
     var body: some View {
         Form {
+            if let saveError {
+                Section {
+                    Text(saveError)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                }
+            }
+
             Section("Банк вопросов") {
-                NavigationLink(destination: AdminQuestionsEditorView(subject: subject)) {
+                NavigationLink(destination: AdminQuestionsEditorView(subject: subject, adminVM: adminVM)) {
                     Label("Управление вопросами и критериями", systemImage: "list.bullet.rectangle.portrait")
                         .foregroundStyle(themeManager.accentColor)
                 }
             }
-            
-            Section("Модель ИИ и системный промпт") {
+
+            Section {
                 if adminVM.availableModels.isEmpty {
                     Text("Список моделей загружается с сервера...")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Picker("Языковая модель", selection: $subject.selectedModel) {
+                    Picker("Языковая модель", selection: $adminVM.selectedGenerationModelCode) {
                         ForEach(adminVM.availableModels, id: \.self) { model in
                             Text(model).tag(model)
                         }
                     }
                 }
-                
+
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Системный промпт оценивания")
+                    Text("Системный промпт генерации вопросов")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextEditor(text: $subject.systemPrompt)
+                    TextEditor(text: $adminVM.activeGenerationPromptBody)
                         .frame(minHeight: 110)
                 }
+            } header: {
+                Text("Генерация вопросов — глобально")
+            } footer: {
+                Text("Настройки применяются ко всем дисциплинам при генерации вопросов.")
+            }
+
+            Section {
+                if adminVM.availableModels.isEmpty {
+                    Text("Список моделей загружается с сервера...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Языковая модель", selection: $adminVM.selectedGradingModelCode) {
+                        ForEach(adminVM.availableModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Системный промпт проверки ответов")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $adminVM.activeGradingPromptBody)
+                        .frame(minHeight: 110)
+                }
+            } header: {
+                Text("Проверка ответов — глобально")
+            } footer: {
+                Text("Настройки применяются ко всем дисциплинам при проверке открытых ответов. Изменения промпта создают новую версию.")
             }
             
             Section("Параметры тестирования") {
@@ -310,16 +345,9 @@ struct SubjectSettingsEditorView: View {
                 .disabled(isUploadingMaterial)
             }
         }
+        .disabled(isSaving)
         .navigationTitle("Настройка дисциплины")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            if subject.selectedModel.isEmpty, !adminVM.selectedGradingModelCode.isEmpty {
-                subject.selectedModel = adminVM.selectedGradingModelCode
-            }
-            if subject.systemPrompt.isEmpty, !adminVM.activeGradingPromptBody.isEmpty {
-                subject.systemPrompt = adminVM.activeGradingPromptBody
-            }
-        }
         .task {
             isLoadingMaterials = true
             materials = await adminVM.fetchMaterials(for: subject.id)
@@ -327,13 +355,27 @@ struct SubjectSettingsEditorView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Сохранить") {
+                Button {
                     Task {
-                        await adminVM.saveSubjectSettings(subject)
-                        dismiss()
+                        isSaving = true
+                        saveError = nil
+                        let error = await adminVM.saveSubjectSettings(subject)
+                        isSaving = false
+                        if let error {
+                            saveError = error
+                        } else {
+                            dismiss()
+                        }
+                    }
+                } label: {
+                    if isSaving {
+                        ProgressView()
+                    } else {
+                        Text("Сохранить")
                     }
                 }
                 .fontWeight(.semibold)
+                .disabled(isSaving)
             }
         }
         .fileImporter(

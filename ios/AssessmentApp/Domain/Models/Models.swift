@@ -125,6 +125,24 @@ enum SyncState: String, Codable {
     case conflict
 }
 
+enum AttemptEventType: String, Codable {
+    case started
+    case questionViewed = "question_viewed"
+    case answerSaved = "answer_saved"
+    case answerUpdated = "answer_updated"
+    case skipped
+    case navigated
+    case submitted
+    case expired
+    case graded
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self).lowercased()
+        self = AttemptEventType(rawValue: raw) ?? .navigated
+    }
+}
+
 // MARK: - Справочники и Профиль (Разделы 4.1, 10.1)
 
 struct Direction: Identifiable, Codable, Hashable {
@@ -188,6 +206,9 @@ struct Subject: Identifiable, Codable {
 
 struct TestQuestion: Identifiable, Codable {
     let id: UUID
+    /// Идентификатор строки attempt_questions (им используется UI и сообщения),
+    /// тогда как `id` остаётся идентификатором вопроса банка для снимков.
+    var attemptQuestionId: UUID? = nil
     let subjectId: UUID?
     let number: Int
     let text: String
