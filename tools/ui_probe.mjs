@@ -1042,7 +1042,7 @@ if (scenario === 'subject-edit') {
 
   const changed = await evaluate(`(() => {
     const form = [...document.querySelectorAll('form.subject-form')]
-      .find((item) => item.textContent.includes('Редактировать предмет'))
+      .find((item) => item.closest('.modal')?.textContent.includes('Редактировать предмет'))
 
     if (!form) return false
 
@@ -1054,6 +1054,15 @@ if (scenario === 'subject-edit') {
 
     duration.value = '16'
     duration.dispatchEvent(new Event('input', { bubbles: true }))
+
+    const maxAttempts = [...form.querySelectorAll('label')]
+      .find((label) => label.textContent.includes('Лимит попыток'))
+      ?.querySelector('input')
+
+    if (maxAttempts) {
+      maxAttempts.value = '3'
+      maxAttempts.dispatchEvent(new Event('input', { bubbles: true }))
+    }
 
     const save = [...form.querySelectorAll('button')]
       .find((item) => item.textContent.includes('Сохранить изменения'))
@@ -1071,28 +1080,8 @@ if (scenario === 'subject-edit') {
     return node ? node.textContent.trim() : null
   })()`)
 
-  const toggled = await evaluate(`(() => {
-    const card = [...document.querySelectorAll('.admin-item')]
-      .find((item) => item.textContent.includes('Демонстрационный предмет'))
-
-    const button = card ? [...card.querySelectorAll('button')]
-      .find((item) => ['Деактивировать', 'Активировать'].includes(item.textContent.trim())) : null
-
-    if (!button) return 'no button'
-
-    button.click()
-    return button.textContent.trim()
-  })()`)
-
-  await sleep(1500)
-
-  const toggleNote = await evaluate(`(() => {
-    const node = [...document.querySelectorAll('.message')].find((item) => item.textContent.trim())
-    return node ? node.textContent.trim() : null
-  })()`)
-
   console.log('\n=== subject-edit ===')
-  console.log(JSON.stringify({ editClicked, changed, saveNote, toggled, toggleNote }, null, 2))
+  console.log(JSON.stringify({ editClicked, changed, saveNote }, null, 2))
 
   console.log('\n=== runtime errors ===')
   console.log(errors.length === 0 ? 'none' : errors.join('\n'))

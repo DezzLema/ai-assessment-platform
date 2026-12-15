@@ -206,11 +206,10 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- веб: <http://localhost:3000>
+- веб РИТГ: <http://localhost:3000>, веб кафедры ВТ: <http://localhost:3001>
 - API: <http://localhost:8000/api/health>
 - PostgreSQL: `localhost:5433`
-- mailpit (профиль `dev`): `docker compose --profile dev up`, UI
-  <http://localhost:8026>
+- mailpit: поднимается вместе с compose, UI <http://localhost:8026>
 
 Первый админ: `admin@ulstu.ru`. Пароль задаётся `MOBILE_FIRST_ADMIN_PASSWORD`;
 если переменная пуста, сид генерирует случайный пароль и один раз выводит его
@@ -233,7 +232,8 @@ php artisan serve --host=127.0.0.1 --port=8000
 cd frontend
 npm ci
 $env:NUXT_PUBLIC_API_BASE='http://127.0.0.1:8000'
-npm run dev
+# бренд по умолчанию — ritg; для ВТ: $env:NUXT_PUBLIC_BRAND='vt'
+npm run dev -- --port 3000
 ```
 
 ### Android

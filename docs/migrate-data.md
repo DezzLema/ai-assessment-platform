@@ -105,7 +105,7 @@ docker compose exec -T db psql -U assessment -d assessment -c `
 
 ```powershell
 # на старом устройстве
-docker compose stop backend worker frontend db
+docker compose stop backend worker frontend-ritg frontend-vt db
 docker run --rm -v aiplat_postgres_data:/data -v "${PWD}\backup:/backup" `
   alpine tar czf /backup/postgres.tgz -C /data .
 
@@ -128,4 +128,5 @@ docker compose -f compose.yaml -f compose.prod.yaml up -d
 ```
 
 Имена томов те же (`name: aiplat` в `compose.yaml`), поэтому восстановление
-делается теми же командами. Не забудьте `DOMAIN` и `ACME_EMAIL` в `.env`.
+делается теми же командами. Не забудьте `RITG_DOMAIN`, `VT_DOMAIN` и
+`ACME_EMAIL` в `.env`.

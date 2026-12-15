@@ -1,18 +1,13 @@
 <script setup>
 const config = useRuntimeConfig()
-const route = useRoute()
-const router = useRouter()
 
 /*
 |--------------------------------------------------------------------------
 | Бренд
 |--------------------------------------------------------------------------
 | Бренд фиксируется на развёртывание: NUXT_PUBLIC_BRAND (по умолчанию ritg).
-| Переключение через ?brand= разрешено только при NUXT_PUBLIC_BRAND_SWITCH=1
-| (локальная разработка) и запоминается в localStorage. В production query
-| игнорируется, чтобы один адрес не показывал два разных продукта.
+| RITG и ВТ — два независимых развёртывания; в UI и по URL бренд не меняется.
 */
-const BRAND_STORAGE_KEY = 'aiplat.brand'
 const BRAND_CODES = ['ritg', 'vt']
 
 const BRAND_PRESETS = {
@@ -63,10 +58,7 @@ function normalizeBrand(value) {
   return BRAND_CODES.includes(code) ? code : 'ritg'
 }
 
-const brandSwitchEnabled = computed(
-  () => String(config.public.brandSwitch ?? '') === '1',
-)
-const brandCode = ref(normalizeBrand(config.public.brand))
+const brandCode = normalizeBrand(config.public.brand)
 
 // Тема: явный переключатель, по умолчанию — системная настройка.
 const THEME_STORAGE_KEY = 'aiplat.theme'
@@ -95,58 +87,8 @@ function toggleTheme() {
     // ignore
   }
 }
-const brand = computed(() => BRAND_PRESETS[brandCode.value])
+const brand = computed(() => BRAND_PRESETS[brandCode])
 const labels = computed(() => brand.value.labels)
-const activeTheme = computed(() => brandCode.value)
-
-function readPersistedBrand() {
-  try {
-    return window.localStorage.getItem(BRAND_STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-function persistBrand(code) {
-  try {
-    window.localStorage.setItem(BRAND_STORAGE_KEY, code)
-  } catch {
-    // Приватный режим браузера: переключение просто не запомнится.
-  }
-}
-
-// Вызывается только на клиенте: SSR отдаёт бренд развёртывания.
-function resolveBrand() {
-  if (!brandSwitchEnabled.value) {
-    brandCode.value = normalizeBrand(config.public.brand)
-    return
-  }
-
-  const requested = route.query.brand
-  if (requested != null) {
-    brandCode.value = normalizeBrand(requested)
-    persistBrand(brandCode.value)
-
-    const query = { ...route.query }
-    delete query.brand
-    router.replace({ path: route.path, query })
-
-    return
-  }
-
-  brandCode.value = normalizeBrand(readPersistedBrand() || config.public.brand)
-}
-
-// Dev-переключатель: только при NUXT_PUBLIC_BRAND_SWITCH=1.
-async function selectBrand(code) {
-  if (!brandSwitchEnabled.value) return
-  brandCode.value = normalizeBrand(code)
-  persistBrand(brandCode.value)
-  await router.replace({
-    path: route.path,
-    query: { ...route.query, brand: brandCode.value },
-  })
-}
 
 /*
 |--------------------------------------------------------------------------
@@ -281,7 +223,7 @@ const isAdmin = computed(() => user.value?.role === 'admin')
 // BrandAuthHeader, а на каталоге — navy-баннер BrandHeaderBanner.
 // Остальные экраны сохраняют обычную web-шапку.
 const headerCopy = computed(() => {
-  if (brandCode.value !== 'ritg') {
+  if (brandCode !== 'ritg') {
     return {
       kicker: brand.value.kicker,
       title: brand.value.title,
@@ -312,9 +254,9 @@ const headerCopy = computed(() => {
   }
 })
 
-const ritgAuthHeader = computed(() => brandCode.value === 'ritg' && !user.value)
+const ritgAuthHeader = computed(() => brandCode === 'ritg' && !user.value)
 const ritgBannerHeader = computed(
-  () => brandCode.value === 'ritg' && !!user.value && !isManager.value && screen.value === 'home',
+  () => brandCode === 'ritg' && !!user.value && !isManager.value && screen.value === 'home',
 )
 
 const sectionNo = computed(() => (isManager.value
@@ -479,6 +421,16 @@ function errorCode(error) {
 
 function getErrorMessage(error) {
   const status = errorStatus(error)
+  const data = error?.data
+
+  if (data?.errors) {
+    const firstError = Object.values(data.errors).flat()[0]
+    if (firstError) return firstError
+  }
+
+  const serverMessage = typeof data?.message === 'string' ? data.message.trim() : ''
+
+  if (serverMessage) return serverMessage
 
   if (status === 403) {
     return 'Недостаточно прав для этого действия. Обратитесь к администратору.'
@@ -488,14 +440,7 @@ function getErrorMessage(error) {
     return 'Сессия устарела. Обновите страницу и попробуйте снова.'
   }
 
-  const data = error?.data
-
-  if (data?.errors) {
-    const firstError = Object.values(data.errors).flat()[0]
-    if (firstError) return firstError
-  }
-
-  return data?.message || error?.message || 'Произошла ошибка. Попробуйте ещё раз.'
+  return error?.message || 'Произошла ошибка. Попробуйте ещё раз.'
 }
 
 function aiRequestErrorMessage(error) {
@@ -1443,6 +1388,14 @@ async function submitAnswer() {
 
 async function skipQuestion() {
   if (!examCanAnswer.value) return
+
+  // Не теряем набранный текст: сначала его нужно отправить или очистить поле.
+  if (examCurrentDraft.value.trim()) {
+    exam.note = 'В поле есть ответ. Отправьте его кнопкой «Ответить» или очистите поле, чтобы пропустить вопрос.'
+    exam.noteKind = 'warning'
+    return
+  }
+
   await patchQuestion({ skip: true })
 }
 
@@ -1462,6 +1415,33 @@ async function refreshExamState() {
   }
 }
 
+// Android досылает черновики перед завершением; веб раньше терял набранный,
+// но не отправленный текст. Отправляем всё, что отличается от серверного ответа.
+async function submitPendingDrafts() {
+  if (!exam.attemptId || !examCanAnswer.value) return 0
+
+  const pending = exam.questions.filter((question) => {
+    const draft = exam.drafts[question.position]
+    if (typeof draft !== 'string' || !draft.trim()) return false
+    return draft.trim() !== String(question.answer ?? '').trim()
+  })
+  let failed = 0
+
+  for (const question of pending) {
+    try {
+      const result = await apiRequest(
+        `/api/attempts/${exam.attemptId}/questions/${question.position}`,
+        { method: 'PATCH', body: { answer: exam.drafts[question.position].trim() } },
+      )
+      applyQuestionUpdate(result, question.position)
+    } catch {
+      failed += 1
+    }
+  }
+
+  return failed
+}
+
 async function completeExam({ auto = false } = {}) {
   if (!exam.attemptId || exam.completing) return
 
@@ -1469,8 +1449,19 @@ async function completeExam({ auto = false } = {}) {
   exam.completing = true
   exam.note = ''
   exam.noteKind = 'info'
+  let draftFailures = 0
 
   try {
+    draftFailures = await submitPendingDrafts()
+    if (draftFailures > 0) {
+      // Не завершаем попытку: иначе сервер посчитает результат без части
+      // ответов, а `clearExamDrafts` уничтожит единственную копию текста.
+      persistExamDrafts()
+      exam.note = `Не удалось отправить черновики ответов: ${draftFailures}. Попытка не завершена — проверьте соединение и повторите.`
+      exam.noteKind = 'error'
+      return
+    }
+
     const result = await apiRequest(`/api/attempts/${exam.attemptId}/complete`, {
       method: 'POST',
     })
@@ -1503,6 +1494,7 @@ async function completeExam({ auto = false } = {}) {
     await loadAttempts({ silent: true })
     if (isManager.value) await loadStats()
   } catch (error) {
+    persistExamDrafts()
     if (errorStatus(error) === 422) {
       await refreshExamState()
       exam.note = examErrorMessage(error)
@@ -2214,6 +2206,7 @@ async function saveSubject() {
     max_attempts:
       subjectForm.max_attempts === '' ? null : Number(subjectForm.max_attempts),
     status: subjectForm.status,
+    available_from: fromDateTimeLocal(subjectForm.available_from),
     available_until: fromDateTimeLocal(subjectForm.available_until),
     duration_minutes: Number(subjectForm.duration_minutes) || 20,
     questions_count: Number(subjectForm.questions_count) || 10,
@@ -2275,28 +2268,6 @@ async function uploadMaterial(subject) {
 
     const chunkCount = result.data.chunks_count ?? 0
     message.value = `Материал загружен и обработан. Подготовлено фрагментов: ${chunkCount}.`
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    busy.value = false
-  }
-}
-
-async function toggleSubject(subject) {
-  busy.value = true
-  message.value = ''
-  errorMessage.value = ''
-
-  try {
-    await apiRequest(`/api/admin/subjects/${subject.id}`, {
-      method: 'PATCH',
-      body: { is_active: !subject.is_active },
-    })
-
-    await loadAdminSubjects()
-    message.value = subject.is_active
-      ? 'Предмет деактивирован.'
-      : 'Предмет активирован.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -2384,6 +2355,8 @@ async function login() {
   message.value = ''
   errorMessage.value = ''
 
+  loginForm.email = loginForm.email.trim().toLowerCase()
+
   try {
     const result = await apiRequest('/api/login', {
       method: 'POST',
@@ -2410,6 +2383,8 @@ async function sendRegistrationCode(resend = false) {
   busy.value = true
   message.value = ''
   errorMessage.value = ''
+
+  registrationForm.email = registrationForm.email.trim().toLowerCase()
 
   try {
     const result = await apiRequest('/api/register/request-code', {
@@ -2439,6 +2414,8 @@ async function verifyRegistration() {
   busy.value = true
   message.value = ''
   errorMessage.value = ''
+
+  registrationForm.email = registrationForm.email.trim().toLowerCase()
 
   try {
     const payload = {
@@ -3125,7 +3102,6 @@ function attemptGrade(attempt) {
 */
 onMounted(async () => {
   themeMode.value = preferredTheme()
-  resolveBrand()
   detectVoiceSupport()
   loadDirections()
 
@@ -3159,7 +3135,7 @@ onBeforeUnmount(() => {
 
 
 <template>
-  <main class="page" :class="[`theme-${activeTheme}`, `theme-${themeMode}`]">
+  <main class="page" :class="[`theme-${brandCode}`, `theme-${themeMode}`]">
     <section class="card">
       <header
         class="brand-header"
@@ -3179,26 +3155,6 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="header-tools">
-          <div
-            v-if="brandSwitchEnabled"
-            class="dev-brand"
-            role="group"
-            aria-label="Dev: версия бренда"
-          >
-            <span class="dev-brand-label">dev</span>
-            <button
-              v-for="code in BRAND_CODES"
-              :key="code"
-              type="button"
-              class="dev-brand-button"
-              :class="{ active: brandCode === code }"
-              :aria-pressed="brandCode === code"
-              @click="selectBrand(code)"
-            >
-              {{ BRAND_PRESETS[code].mark }} · {{ code }}
-            </button>
-          </div>
-
           <button
             class="ghost-button theme-toggle"
             type="button"
@@ -3685,10 +3641,44 @@ onBeforeUnmount(() => {
                   </label>
                 </div>
 
-                <label>
-                  Дедлайн (можно начать до)
-                  <input v-model="subjectForm.available_until" type="datetime-local">
-                  <small class="muted">Пустое поле — без дедлайна.</small>
+                <div class="field-grid">
+                  <label>
+                    Доступ с
+                    <input v-model="subjectForm.available_from" type="datetime-local">
+                    <small class="muted">Пустое поле — без ограничения.</small>
+                  </label>
+
+                  <label>
+                    Дедлайн (можно начать до)
+                    <input v-model="subjectForm.available_until" type="datetime-local">
+                    <small class="muted">Пустое поле — без дедлайна.</small>
+                  </label>
+                </div>
+
+                <div class="field-grid">
+                  <label>
+                    Лимит попыток
+                    <input
+                      v-model="subjectForm.max_attempts"
+                      type="number"
+                      min="1"
+                      placeholder="Без ограничения"
+                    >
+                  </label>
+
+                  <label>
+                    Статус
+                    <select v-model="subjectForm.status">
+                      <option value="published">Опубликован</option>
+                      <option value="draft">Черновик</option>
+                      <option value="archived">Архив</option>
+                    </select>
+                  </label>
+                </div>
+
+                <label class="checkbox-label">
+                  <input v-model="subjectForm.is_active" type="checkbox">
+                  Предмет активен и доступен обучающимся
                 </label>
 
                 <div class="button-row">
@@ -5009,11 +4999,12 @@ onBeforeUnmount(() => {
             @submit.prevent="codeRequested ? verifyRegistration() : requestRegistrationCode()"
           >
             <label>
-              Имя
+              ФИО
               <input
                 v-model.trim="registrationForm.name"
                 type="text"
                 autocomplete="name"
+                minlength="3"
                 :disabled="codeRequested"
                 required
               >
@@ -5504,7 +5495,6 @@ button:disabled {
 button.icon-button,
 button.nav-cell,
 button.log-toggle,
-button.dev-brand-button,
 .attempt-card {
   min-height: 0;
 }
@@ -5735,44 +5725,10 @@ button.dev-brand-button,
   font-size: 13px;
 }
 
-/* Компактный переключатель бренда: только для локальной разработки. */
 .header-tools {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.dev-brand {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 6px;
-  border: 1px dashed var(--border);
-  border-radius: 10px;
-  background: var(--surface-soft);
-}
-
-.dev-brand-label {
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.dev-brand-button {
-  min-height: 28px;
-  padding: 5px 9px;
-  border-radius: 7px;
-  color: var(--muted);
-  background: transparent;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.dev-brand-button.active {
-  color: #fff;
-  background: var(--primary);
 }
 
 .welcome-block {
@@ -6052,7 +6008,7 @@ textarea {
 /* Базовые (primary) кнопки — всё, что не является специальным контролом.
    :where() даёт нулевую специфичность, поэтому обычные классы ниже могут
    переопределять вид без !important. */
-button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)) {
+button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.log-toggle)) {
   min-height: 44px;
   padding: 10px 15px;
   border-radius: 8px;
@@ -6061,7 +6017,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-weight: 700;
 }
 
-button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)):not(:disabled):hover {
+button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.log-toggle)):not(:disabled):hover {
   background: var(--primary-hover);
   box-shadow: 0 5px 14px color-mix(in srgb, var(--primary) 18%, transparent);
 }
@@ -7603,7 +7559,7 @@ html:has(.page.theme-ritg.theme-dark) body {
   padding-right: 92px;
 }
 
-.page.theme-ritg button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.dev-brand-button):not(.log-toggle)),
+.page.theme-ritg button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.log-toggle)),
 .page.theme-ritg .secondary-button,
 .page.theme-ritg .danger-button {
   min-height: 50px;
@@ -7766,21 +7722,6 @@ html:has(.page.theme-ritg.theme-dark) body {
   border-color: #fff;
   color: #fff;
   background: rgb(255 255 255 / 10%);
-}
-
-.page.theme-ritg .brand-header--banner .dev-brand {
-  border-color: rgb(255 255 255 / 30%);
-  background: rgb(255 255 255 / 10%);
-}
-
-.page.theme-ritg .brand-header--banner .dev-brand-label,
-.page.theme-ritg .brand-header--banner .dev-brand-button {
-  color: rgb(255 255 255 / 70%);
-}
-
-.page.theme-ritg .brand-header--banner .dev-brand-button.active {
-  color: #0b1c2c;
-  background: #4fc3f7;
 }
 
 .page.theme-ritg .brand-header--banner .theme-toggle {

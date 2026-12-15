@@ -14,7 +14,7 @@
 - интернет: скачиваются Docker-образы, зависимости и идут запросы к облачной модели;
 - ключ облачной модели `LLM_API_KEY` (взять из `.env` на старом ноутбуке или
   перевыпустить у провайдера);
-- свободные порты `3000`, `8000`, `5433`, `8026`.
+- свободные порты `3000`, `3001`, `8000`, `5433`, `8026`.
 
 ### 1.2. Установить Docker Desktop
 
@@ -69,7 +69,7 @@ notepad .env
 | `APP_KEY` | можно оставить пустым — backend создаст ключ один раз и сохранит в томе |
 | `MOBILE_FIRST_ADMIN_PASSWORD` | можно оставить пустым — пароль будет напечатан в логах |
 | `MOBILE_DEBUG_CODES` | `true` для локальной разработки (код подтверждения виден в ответе API) |
-| `DOMAIN` | оставить пустым для локального запуска |
+| `RITG_DOMAIN`, `VT_DOMAIN` | оставить пустыми для локального запуска; в production — домены брендов без `https://` |
 
 Сгенерировать случайные значения:
 
@@ -104,7 +104,8 @@ curl http://localhost:8000/api/health
 
 | Сервис | Адрес |
 |---|---|
-| Веб | <http://localhost:3000> |
+| Веб РИТГ | <http://localhost:3000> |
+| Веб кафедры ВТ | <http://localhost:3001> |
 | API | <http://localhost:8000> |
 | Письма (Mailpit) | <http://localhost:8026> |
 | PostgreSQL | `localhost:5433` (наружу не публикуется) |
@@ -155,21 +156,23 @@ docker compose up -d --build   # пересобрать и поднять
 | `docker` не распознаётся | Docker Desktop не установлен или перезапустите терминал после установки |
 | `docker info` — cannot connect | Docker Desktop не запущен / engine ещё грузится |
 | `WSL 2 installation is incomplete` | `wsl --install`, перезагрузка, обновить WSL: `wsl --update` |
-| `port is already allocated` | занят 3000/8000/5433/8026 — закройте старое приложение или поменяйте порты в `.env` |
+| `port is already allocated` | занят 3000/3001/8000/5433/8026 — закройте старое приложение или поменяйте порты в `.env` |
 | Сборка падает на скачивании пакетов | прокси/VPN, повторить: `docker compose build --no-cache backend` |
 | `LLM_API_KEY ... is required` | не заполнен ключ в `.env` |
 | Вопросы не генерируются (503) | `docker compose logs ai-agent`: неверный/просроченный ключ, лимит провайдера, неверное имя модели |
 | Письмо с кодом не пришло | смотрите Mailpit: <http://localhost:8026> |
-| Веб: «Сессия истекла»/419 | откройте веб именно по `http://localhost:3000`, а API должен быть `http://localhost:8000` (как в `.env`) |
+| Веб: «Сессия истекла»/419 | откройте бренд по его адресу (`http://localhost:3000` или `:3001`), а API должен быть `http://localhost:8000` (как в `.env`) |
 | Всё сломалось после экспериментов | `docker compose down -v` и снова `up -d --build` (данные удалятся) |
 
 ### 1.10. Развернуть на сервере (кратко)
 
-Нужен домен, направленный A-записью на IP сервера, и открытые порты 80/443.
+Нужны два домена (РИТГ и ВТ), направленные A-записями на IP сервера, и
+открытые порты 80/443.
 
 ```bash
-cp .env.example .env      # DOMAIN=app.example.ru, ACME_EMAIL, POSTGRES_PASSWORD,
-                          # AI_AGENT_TOKEN, LLM_API_KEY, реальный SMTP
+cp .env.example .env      # RITG_DOMAIN=ritg.example.ru, VT_DOMAIN=vt.example.ru,
+                          # ACME_EMAIL, POSTGRES_PASSWORD, AI_AGENT_TOKEN,
+                          # LLM_API_KEY, реальный SMTP
 docker compose -f compose.yaml -f compose.prod.yaml up -d --build
 ```
 

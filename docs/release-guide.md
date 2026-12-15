@@ -133,9 +133,9 @@ build settings схемы.
 docker compose -f compose.yaml -f compose.prod.yaml up -d --build
 ```
 
-- домен и HTTPS — через Caddy (`DOMAIN`, `ACME_EMAIL`);
-- `POSTGRES_PASSWORD`, `AI_AGENT_TOKEN` заданы и не дефолтные;
+- домены брендов и HTTPS — через Caddy (`RITG_DOMAIN`, `VT_DOMAIN`, `ACME_EMAIL`);
+- `POSTGRES_PASSWORD`, `AI_AGENT_TOKEN`, `LLM_API_KEY` заданы и не дефолтные;
 - `MOBILE_DEBUG_CODES=false` (иначе код подтверждения возвращается в API);
 - `MOBILE_FIRST_ADMIN_PASSWORD` задан или пароль взят из логов первого старта;
 - почта проверена реальным письмом с кодом;
-- приложения указывают на этот домен (`API_BASE_URL` при сборке).
+- приложения указывают на домен своего бренда (`API_BASE_URL` при сборке).

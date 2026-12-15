@@ -2,9 +2,10 @@
 # Запуск:
 #   docker compose -f compose.yaml -f compose.prod.yaml up -d --build
 #
-# Перед запуском в .env должны быть DOMAIN, ACME_EMAIL, APP_KEY,
-# пароль PostgreSQL, AI_AGENT_TOKEN, ключ облачной модели LLM_API_KEY
-# и реальные SMTP-параметры.
+# РИТГ и ВТ — два независимых домена (RITG_DOMAIN и VT_DOMAIN) с общим
+# backend. Перед запуском в .env должны быть RITG_DOMAIN, VT_DOMAIN,
+# ACME_EMAIL, APP_KEY, пароль PostgreSQL, AI_AGENT_TOKEN, ключ облачной
+# модели LLM_API_KEY и реальные SMTP-параметры.
 
 services:
   caddy:
@@ -15,7 +16,8 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      DOMAIN: ${DOMAIN:?Укажите DOMAIN в .env}
+      RITG_DOMAIN: ${RITG_DOMAIN:?Укажите RITG_DOMAIN в .env}
+      VT_DOMAIN: ${VT_DOMAIN:?Укажите VT_DOMAIN в .env}
       ACME_EMAIL: ${ACME_EMAIL:-admin@example.ru}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -23,14 +25,15 @@ services:
       - caddy_config:/config
     depends_on:
       - backend
-      - frontend
+      - frontend-ritg
+      - frontend-vt
 
   backend:
     environment:
-      APP_URL: https://${DOMAIN}
-      FRONTEND_URL: https://${DOMAIN}
-      CORS_ALLOWED_ORIGINS: https://${DOMAIN}
-      SANCTUM_STATEFUL_DOMAINS: ${DOMAIN}
+      APP_URL: https://${RITG_DOMAIN}
+      FRONTEND_URL: https://${RITG_DOMAIN}
+      CORS_ALLOWED_ORIGINS: https://${RITG_DOMAIN},https://${VT_DOMAIN}
+      SANCTUM_STATEFUL_DOMAINS: ${RITG_DOMAIN},${VT_DOMAIN}
       SESSION_SECURE_COOKIE: "true"
       MAIL_MAILER: smtp
       MAIL_HOST: ${MAIL_HOST:-smtp.yandex.ru}
@@ -41,9 +44,13 @@ services:
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@example.ru}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI Assessment Platform}
 
-  frontend:
+  frontend-ritg:
     environment:
-      NUXT_PUBLIC_API_BASE: https://${DOMAIN}
+      NUXT_PUBLIC_API_BASE: https://${RITG_DOMAIN}
+
+  frontend-vt:
+    environment:
+      NUXT_PUBLIC_API_BASE: https://${VT_DOMAIN}
 
   # ИИ работает в облаке: ai-agent ходит в OpenAI-совместимый API
   # (LLM_API_URL/LLM_API_KEY/LLM_MODEL из .env). Локальная Ollama не нужна.

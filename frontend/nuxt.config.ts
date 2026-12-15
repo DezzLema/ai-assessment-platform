@@ -9,9 +9,6 @@ export default defineNuxtConfig({
 
       // Бренд фиксируется на развёртывание: ritg (по умолчанию) или vt.
       brand: process.env.NUXT_PUBLIC_BRAND || 'ritg',
-
-      // Переключатель ?brand= разрешён только в разработке (NUXT_PUBLIC_BRAND_SWITCH=1).
-      brandSwitch: process.env.NUXT_PUBLIC_BRAND_SWITCH || '',
     },
   },
 })

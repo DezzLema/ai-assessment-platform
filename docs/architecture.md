@@ -155,10 +155,10 @@ cp .env.example .env          # задайте POSTGRES_PASSWORD, APP_KEY, AI_AG
 docker compose up --build
 ```
 
-- web — <http://localhost:3000>
+- веб РИТГ — <http://localhost:3000>, веб кафедры ВТ — <http://localhost:3001>
 - API — <http://localhost:8000/api/health>
 - PostgreSQL — `localhost:5433` (только локально, наружу не смотрит)
-- mailpit (профиль `dev`) — <http://localhost:8026>
+- mailpit — <http://localhost:8026>
 
 После старта backend сам применяет миграции и создаёт первого администратора
 (`MOBILE_FIRST_ADMIN_EMAIL`). Пароль берётся из `MOBILE_FIRST_ADMIN_PASSWORD`;
@@ -173,16 +173,20 @@ tcp:8000` + `http://127.0.0.1:8000` (устройство), iOS — схемой
 
 ## 8. Два контура (ВТ и РИТГ) на одном коде
 
-По умолчанию один стек обслуживает оба бренда. Если данные нужно разделить,
-поднимаются два независимых стека из одного образа:
+Бренд — свойство развёртывания, а не пользовательская настройка. Backend и
+база общие; один и тот же образ фронтенда запускается двумя сервисами с разным
+`NUXT_PUBLIC_BRAND`:
 
-```bash
-POSTGRES_DB=aiplat_vt   FRONTEND_PORT=3000 BACKEND_PORT=8000 docker compose -p aiplat-vt   up -d
-POSTGRES_DB=aiplat_ritg FRONTEND_PORT=3001 BACKEND_PORT=8001 docker compose -p aiplat-ritg up -d
-```
+| Сервис | Бренд | Локально | Прод |
+|---|---|---|---|
+| `frontend-ritg` | `ritg` | <http://localhost:3000> | `https://${RITG_DOMAIN}` |
+| `frontend-vt` | `vt` | <http://localhost:3001> | `https://${VT_DOMAIN}` |
 
-Тогда адрес API в клиенте выбирает контур: `https://vt.example.ru` для
-приложения ВТ, `https://ritg.example.ru` для РИТГ. Схема и миграции — общие.
+В разработке оба сервиса ходят в `http://localhost:8000`. В production Caddy
+на каждом домене проксирует `/api/*` и `/sanctum/*` в `backend:8000`, остальные
+запросы — в `frontend-ritg:3000` или `frontend-vt:3000`. Пользователи, предметы, вопросы и
+попытки у брендов общие; меняются только подписи и оформление. Если данные
+нужно разделить, поднимают два независимых стека с отдельными базами.
 
 ## 9. Границы и известные ограничения
 

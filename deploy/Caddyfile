@@ -1,11 +1,13 @@
-# Caddy для одного домена: /api и /sanctum — в Laravel, остальное — в Nuxt.
-# Домен и e-mail для Let's Encrypt берутся из .env (DOMAIN, ACME_EMAIL).
+# Caddy обслуживает два независимых веб-развёртывания: РИТГ и ВТ.
+# /api и /sanctum с обоих доменов идут в общий Laravel, остальное — в свой Nuxt.
+# Домены и e-mail для Let's Encrypt берутся из .env (RITG_DOMAIN, VT_DOMAIN,
+# ACME_EMAIL).
 
 {
 	email {$ACME_EMAIL}
 }
 
-{$DOMAIN} {
+{$RITG_DOMAIN} {
 	encode zstd gzip
 
 	@backend path /api/* /sanctum/*
@@ -14,6 +16,19 @@
 	}
 
 	handle {
-		reverse_proxy frontend:3000
+		reverse_proxy frontend-ritg:3000
+	}
+}
+
+{$VT_DOMAIN} {
+	encode zstd gzip
+
+	@backend path /api/* /sanctum/*
+	handle @backend {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		reverse_proxy frontend-vt:3000
 	}
 }

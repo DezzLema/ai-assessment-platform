@@ -1,6 +1,6 @@
 # Развёртывание на Timeweb Cloud
 
-Инструкция для одного сервера: Nuxt + Laravel + PostgreSQL + ai-agent + Caddy (HTTPS).
+Инструкция для одного сервера: два Nuxt-фронтенда (РИТГ и ВТ) + Laravel + PostgreSQL + ai-agent + Caddy (HTTPS).
 ИИ работает в облаке: локальная модель и GPU не нужны.
 Всё поднимается через Docker Compose.
 
@@ -13,7 +13,7 @@
 3. Локация — Москва или Санкт-Петербург.
 4. ОС — **Ubuntu 24.04 LTS x64**.
 5. Конфигурация:
-   - backend + frontend + PostgreSQL + ai-agent: **4–8 vCPU, 8–16 ГБ RAM, 160 ГБ NVMe**.
+   - два frontend + backend + PostgreSQL + ai-agent: **4–8 vCPU, 8–16 ГБ RAM, 160 ГБ NVMe**.
 6. SSH-ключ: добавьте публичный ключ (`~/.ssh/id_ed25519.pub`) или задайте пароль.
 7. Имя сервера: `aiplat-prod`.
 8. Создайте сервер и скопируйте **публичный IP**.
@@ -22,20 +22,23 @@
 
 ## 1. Домен
 
-В Timeweb → «Домены» (или у регистратора) добавьте A-запись:
+В Timeweb → «Домены» (или у регистратора) добавьте две A-записи — по одной
+на бренд. Оба домена ведут на один сервер и один backend:
 
 ```
-app.example.ru  A  <IP сервера>
+ritg.example.ru  A  <IP сервера>
+vt.example.ru    A  <IP сервера>
 ```
 
 Подождите 5–15 минут и проверьте:
 
 ```bash
-nslookup app.example.ru
+nslookup ritg.example.ru
+nslookup vt.example.ru
 ```
 
-Домен должен указывать на IP сервера. Caddy сам получит сертификат Let's Encrypt,
-но только если DNS уже работает, а порты 80/443 открыты.
+Домены должны указывать на IP сервера. Caddy сам получит сертификаты Let's
+Encrypt на оба домена, но только если DNS уже работает, а порты 80/443 открыты.
 
 ## 2. Подключение и базовые пакеты
 
@@ -68,7 +71,10 @@ ufw enable
 ```
 
 В панели Timeweb также включите firewall и оставьте только **22, 80, 443**.
-Порты 3000, 8000, 5432, 8100, 11434 наружу не открывайте.
+Порты 3000/3001 (фронтенды), 8000 (backend), 5433 (PostgreSQL) и 8026
+(mailpit) наружу не открывайте: они опубликованы только на `127.0.0.1`.
+`ai-agent` доступен лишь внутри docker-сети (`expose: 8100`) и снаружи
+не публикуется. Снаружи доступны только 80/443 через Caddy.
 
 ## 3. Docker
 
@@ -94,7 +100,7 @@ docker compose version
 
 ```bash
 mkdir -p /opt && cd /opt
-git clone -b feature/android-web-integration \
+git clone -b main \
   https://github.com/DezzLema/ai-assessment-platform.git aiplat
 ```
 
@@ -109,7 +115,7 @@ cat ~/.ssh/aiplat_deploy.pub
 
 ```bash
 GIT_SSH_COMMAND="ssh -i ~/.ssh/aiplat_deploy" \
-  git clone -b feature/android-web-integration \
+  git clone -b main \
   git@github.com:DezzLema/ai-assessment-platform.git /opt/aiplat
 ```
 
@@ -124,16 +130,16 @@ nano .env
 Обязательно поменяйте:
 
 ```env
-DOMAIN=app.example.ru
+RITG_DOMAIN=ritg.example.ru
+VT_DOMAIN=vt.example.ru
 ACME_EMAIL=you@example.ru
 
 APP_ENV=production
 APP_DEBUG=false
-APP_URL=https://app.example.ru
-FRONTEND_URL=https://app.example.ru
-PUBLIC_API_BASE=https://app.example.ru
-CORS_ALLOWED_ORIGINS=https://app.example.ru
-SANCTUM_STATEFUL_DOMAINS=app.example.ru
+APP_URL=https://ritg.example.ru
+FRONTEND_URL=https://ritg.example.ru
+CORS_ALLOWED_ORIGINS=https://ritg.example.ru,https://vt.example.ru
+SANCTUM_STATEFUL_DOMAINS=ritg.example.ru,vt.example.ru
 
 POSTGRES_PASSWORD=<длинный случайный пароль>
 AI_AGENT_TOKEN=<длинный случайный токен>
@@ -141,8 +147,13 @@ MOBILE_DEBUG_CODES=false
 # Пароль первого администратора: оставьте пустым — backend сгенерирует
 # надёжный пароль и напечатает его в логах один раз (см. логи backend).
 MOBILE_FIRST_ADMIN_PASSWORD=
-# Бренд веб-версии: ritg (сотрудники) или vt (студенты).
-NUXT_PUBLIC_BRAND=ritg
+# Бренд не задаётся в .env: compose.yaml поднимает два сервиса из одного
+# образа — frontend-ritg (RITG_DOMAIN) и frontend-vt (VT_DOMAIN).
+
+# Порты локальной публикации (production-домены обслуживает Caddy):
+FRONTEND_RITG_PORT=3000
+FRONTEND_VT_PORT=3001
+MAILPIT_UI_PORT=8026
 
 MAIL_MAILER=smtp
 MAIL_HOST=smtp.yandex.ru
@@ -153,11 +164,12 @@ MAIL_ENCRYPTION=ssl
 MAIL_FROM_ADDRESS=<почта>
 
 LLM_API_URL=https://openai.bothub.chat/v1
+LLM_API_KEY=<ключ облачной модели>
 LLM_MODEL=qwen3.7-plus
 ```
 
-`POSTGRES_PASSWORD` и `AI_AGENT_TOKEN` обязательны: `docker compose` не стартует
-с пустыми значениями (это защита от деплоя с дефолтными секретами).
+`POSTGRES_PASSWORD`, `AI_AGENT_TOKEN` и `LLM_API_KEY` обязательны: `docker compose`
+не стартует с пустыми значениями (это защита от деплоя с дефолтными секретами).
 
 `APP_KEY` можно не задавать: при `APP_ENV=production` контейнер сгенерирует ключ
 один раз и сохранит его в томе `backend_storage` (`storage/app/.app_key`), поэтому
@@ -169,7 +181,9 @@ docker run --rm php:8.4-cli php -r "echo 'base64:'.base64_encode(random_bytes(32
 
 и вставьте результат в `.env` как `APP_KEY=base64:...`.
 
-`DOMAIN` указывается **без** `https://`, только домен.
+`RITG_DOMAIN` и `VT_DOMAIN` указываются **без** `https://`, только домены.
+Backend общий: CORS и Sanctum принимают оба домена, а Caddy на каждом домене
+проксирует `/api` и `/sanctum` на `backend:8000`.
 
 ## 6. Запуск
 
@@ -178,11 +192,12 @@ cd /opt/aiplat
 docker compose -f compose.yaml -f compose.prod.yaml up -d --build
 ```
 
-Первый build занимает 5–15 минут. Проверка:
+Первый build занимает 5–15 минут. Поднимаются `db`, `backend`, `worker`,
+`ai-agent`, `frontend-ritg`, `frontend-vt` и `caddy`. Проверка:
 
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml ps
-docker compose -f compose.yaml -f compose.prod.yaml logs -f backend
+docker compose -f compose.yaml -f compose.prod.yaml logs -f backend frontend-ritg frontend-vt
 ```
 
 Дождитесь миграций и seed. Скачивать модель не нужно: она работает в облаке
@@ -191,7 +206,8 @@ docker compose -f compose.yaml -f compose.prod.yaml logs -f backend
 Проверка приложения:
 
 ```bash
-curl https://app.example.ru/api/health
+curl https://ritg.example.ru/api/health
+curl https://vt.example.ru/api/health
 ```
 
 Должно вернуться:
@@ -200,7 +216,8 @@ curl https://app.example.ru/api/health
 {"status":"ok","service":"ai-assessment-platform"}
 ```
 
-Откройте `https://app.example.ru`, войдите первым админом:
+Откройте `https://ritg.example.ru` и `https://vt.example.ru`, войдите первым
+админом (аккаунты общие для обоих брендов):
 
 - `admin@ulstu.ru`
 - пароль печатается в логах backend при первом старте (или задайте `MOBILE_FIRST_ADMIN_PASSWORD`)
@@ -212,9 +229,7 @@ curl https://app.example.ru/api/health
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml logs ai-agent
 
-docker compose -f compose.yaml -f compose.prod.yaml logs ai-agent
-
-curl -s https://app.example.ru/api/health
+curl -s https://ritg.example.ru/api/health
 ```
 
 Ответ `{"status":"ok"}` подтверждает, что API живо. Доступность облачной модели
@@ -249,6 +264,8 @@ docker compose -f compose.yaml -f compose.prod.yaml exec -T db \
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 backend
 docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 ai-agent
+docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 frontend-ritg
+docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 frontend-vt
 docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 caddy
 ```
 
@@ -257,9 +274,9 @@ docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 caddy
 | Симптом | Что проверить |
 |---|---|
 | Caddy не выдаёт сертификат | DNS A-запись, порты 80/443, `docker compose logs caddy` |
-| 502 от Caddy | `docker compose ps`, логи `backend`/`frontend` |
+| 502 от Caddy | `docker compose ps`, логи `backend`/`frontend-ritg`/`frontend-vt` |
 | Ошибка БД | `POSTGRES_PASSWORD`, `docker compose logs db` |
 | Не работает вход в вебе | `SANCTUM_STATEFUL_DOMAINS` = домен без `https://`, `CORS_ALLOWED_ORIGINS` |
-| Android не подключается | APK собран с `-PAPI_BASE_URL=https://app.example.ru`, домен доступен |
+| Android не подключается | APK собран с `-PAPI_BASE_URL=https://<домен бренда>`, домен доступен |
 | AI отвечает 503 | `docker compose logs ai-agent`: неверный или просроченный `LLM_API_KEY`, исчерпан лимит провайдера, неизвестное имя `LLM_MODEL` |
 | Письма с кодом не приходят | SMTP-логин/пароль приложения, `MAIL_*`, папка «Спам» |

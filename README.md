@@ -70,7 +70,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- веб: <http://localhost:3000>
+- веб РИТГ: <http://localhost:3000>, веб кафедры ВТ: <http://localhost:3001>
 - API: <http://localhost:8000/api/health>
 - почта (mailpit): <http://localhost:8026> — письма с кодами подтверждения
 - воркер очереди (`worker`) — фоновая генерация вопросов: её можно запустить
@@ -86,16 +86,20 @@ docker compose up --build
 
 ```powershell
 cd backend; copy .env.example .env; php artisan key:generate; php artisan migrate:fresh --seed; php artisan serve
-cd frontend; npm ci; $env:NUXT_PUBLIC_API_BASE='http://127.0.0.1:8000'; npm run dev
+cd frontend; npm ci; $env:NUXT_PUBLIC_API_BASE='http://127.0.0.1:8000'; $env:NUXT_PUBLIC_BRAND='ritg'; npm run dev
 ```
+
+Для второго бренда запустите Nuxt ещё раз с `NUXT_PUBLIC_BRAND='vt'` и
+`--port 3001`: один процесс обслуживает один бренд.
 
 ## Клиенты
 
 ### Веб
 
 Один деплой — один бренд: `NUXT_PUBLIC_BRAND=ritg` (сотрудники) или `vt`
-(студенты). Бренд задаёт подписи, оформление и терминологию; для локальной
-демонстрации переключатель включается `NUXT_PUBLIC_BRAND_SWITCH=1`.
+(студенты). Бренд задаёт подписи, оформление и терминологию и в интерфейсе не
+переключается. В `compose.yaml` из одного образа поднимаются два независимых
+сервиса — `frontend-ritg` (порт 3000) и `frontend-vt` (порт 3001).
 
 ### Android
 
@@ -123,7 +127,7 @@ Debug ходит на `http://127.0.0.1:8000`, Release — на прод-дом�
 
 ```bash
 cd backend && php artisan test                     # 102 теста, 597 проверок
-cd frontend && npm run build
+cd frontend && npm run build                       # один образ на оба бренда
 cd mobile-android/app-vt && ./gradlew :app:testDebugUnitTest      # 48 тестов
 cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest    # 22 теста
 ```
