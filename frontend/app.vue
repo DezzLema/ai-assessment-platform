@@ -3605,7 +3605,7 @@ onBeforeUnmount(() => {
             а также управление пользователями доступно только администратору.
           </p>
 
-          <div class="section-actions">
+          <div class="section-actions section-actions--center">
             <button v-if="isAdmin" type="button" @click="openSubjectCreate">
               Добавить предмет
             </button>
@@ -3812,7 +3812,7 @@ onBeforeUnmount(() => {
               когда backend разрешит просмотр преподавателю.
             </p>
 
-            <div class="section-actions">
+            <div class="section-actions section-actions--center">
             <button v-if="isAdmin" type="button" @click="userDialogOpen = true">
               Добавить пользователя
             </button>
@@ -5520,6 +5520,10 @@ button.log-toggle,
   display: flex;
   justify-content: flex-end;
   margin: 6px 0 14px;
+}
+
+.section-actions--center {
+  justify-content: center;
 }
 
 .modal-backdrop {
