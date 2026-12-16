@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
+use App\Jobs\PrepareMaterialJob;
 use App\Models\Assessment;
 use App\Models\Material;
 use App\Models\MaterialChunk;
@@ -244,7 +245,8 @@ class MobileMaterialController extends Controller
             Storage::disk('local')->delete($oldKey);
         }
 
-        $this->prepareChunks($material, $aiAgent, $subject, $assessment);
+        // Нарезка идёт в очереди: ответ клиенту не должен ждать разбор PDF.
+        PrepareMaterialJob::dispatch($material->id, $subject->id, $assessment->id);
 
         /*
          * Поля предмета описывают материал теста по умолчанию: только он
