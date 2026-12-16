@@ -164,7 +164,18 @@ data class AttemptQuestionDto(
     val status: String = "not_answered",
     val answer: String? = null,
     val score: Double? = null,
-    val feedback: String? = null
+    val feedback: String? = null,
+    /** Решение ИИ по каждому ключевому пункту: full/partial/none + цитата из ответа. */
+    val pointResults: List<AttemptPointResultDto> = emptyList()
+)
+
+@Serializable
+data class AttemptPointResultDto(
+    val position: Int = 0,
+    val text: String = "",
+    val weight: Double = 1.0,
+    val status: String = "none",
+    val evidence: String? = null
 )
 
 @Serializable

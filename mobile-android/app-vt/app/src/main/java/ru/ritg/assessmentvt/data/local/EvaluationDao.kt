@@ -77,6 +77,9 @@ interface EvaluationDao {
     @Query("SELECT * FROM evaluation_points WHERE evaluationId = :evaluationId ORDER BY position")
     suspend fun pointsForEvaluation(evaluationId: String): List<EvaluationPointEntity>
 
+    @Query("DELETE FROM evaluation_points WHERE evaluationId = :evaluationId")
+    suspend fun deletePointsForEvaluation(evaluationId: String)
+
     @Query("SELECT COUNT(*) FROM answer_evaluations WHERE attemptId = :attemptId AND needsReview = 1")
     suspend fun countNeedsReview(attemptId: String): Int
 
