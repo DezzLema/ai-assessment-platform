@@ -72,7 +72,20 @@ class AttemptScoringService
 
             $coverage = $this->pointsCoverage($answer, $points);
             $maxScore = max(0.0, (float) $question->max_score);
-            $pointResults = $this->pointResultsFromCoverage($points, $coverage);
+
+            $pointResults = [];
+
+            foreach (array_values($points) as $index => $point) {
+                $position = (int) ($point['position'] ?? $index + 1);
+
+                $pointResults[] = [
+                    'position' => $position,
+                    'text' => (string) ($point['text'] ?? ''),
+                    'weight' => (float) ($point['weight'] ?? 1),
+                    'status' => in_array($position, $coverage['covered'], true) ? 'full' : 'none',
+                    'evidence' => '',
+                ];
+            }
 
             $question->forceFill([
                 'score' => round($maxScore * $coverage['fraction'], 2),
@@ -134,7 +147,29 @@ class AttemptScoringService
 
         $fraction = max(0.0, min(1.0, (float) $data['score']));
         $comment = trim((string) ($data['comment'] ?? ''));
-        $pointResults = $this->normalizePointResults($points, $data['points'] ?? []);
+
+        $statuses = [];
+
+        foreach ((array) ($data['points'] ?? []) as $graded) {
+            if (is_array($graded) && isset($graded['id'])) {
+                $statuses[(int) $graded['id']] = $graded;
+            }
+        }
+
+        $pointResults = [];
+
+        foreach (array_values($points) as $index => $point) {
+            $graded = $statuses[$index + 1] ?? [];
+            $status = (string) ($graded['status'] ?? 'none');
+
+            $pointResults[] = [
+                'position' => (int) ($point['position'] ?? $index + 1),
+                'text' => (string) ($point['text'] ?? ''),
+                'weight' => (float) ($point['weight'] ?? 1),
+                'status' => in_array($status, ['full', 'partial', 'none'], true) ? $status : 'none',
+                'evidence' => (string) ($graded['evidence'] ?? ''),
+            ];
+        }
 
         $question->forceFill([
             'score' => round($maxScore * $fraction, 2),
@@ -390,75 +425,6 @@ class AttemptScoringService
         }
 
         return $feedback;
-    }
-
-    /**
-     * Детерминированная сверка даёт только полный зачёт или незачёт пункта:
-     * частичного совпадения она не измеряет и не должна его выдумывать.
-     *
-     * @param  list<array{position:int,text:string,quote:?string,weight:float}>  $points
-     * @param  array{covered: list<int>, missing: list<int>}  $coverage
-     * @return list<array{position:int,status:string,evidence:string}>
-     */
-    private function pointResultsFromCoverage(array $points, array $coverage): array
-    {
-        $results = [];
-
-        foreach ($points as $point) {
-            $position = (int) $point['position'];
-            $results[] = [
-                'position' => $position,
-                'status' => in_array($position, $coverage['covered'], true) ? 'full' : 'none',
-                'evidence' => '',
-            ];
-        }
-
-        return $results;
-    }
-
-    /**
-     * Сохранить вердикты ИИ без пересчёта и домысливания доказательств.
-     *
-     * @param  list<array{position:int,text:string,quote:?string,weight:float}>  $points
-     * @param  mixed  $aiPoints
-     * @return list<array{position:int,status:string,evidence:string}>
-     */
-    private function normalizePointResults(array $points, mixed $aiPoints): array
-    {
-        $byId = [];
-
-        if (is_array($aiPoints)) {
-            foreach ($aiPoints as $verdict) {
-                if (! is_array($verdict)) {
-                    continue;
-                }
-
-                $id = (int) ($verdict['id'] ?? 0);
-
-                if ($id > 0) {
-                    $byId[$id] = $verdict;
-                }
-            }
-        }
-
-        $results = [];
-
-        foreach (array_values($points) as $index => $point) {
-            $verdict = $byId[$index + 1] ?? null;
-            $status = is_array($verdict) ? (string) ($verdict['status'] ?? '') : '';
-
-            $validStatus = in_array($status, ['full', 'partial', 'none'], true);
-
-            $results[] = [
-                'position' => (int) $point['position'],
-                'status' => $validStatus ? $status : 'none',
-                'evidence' => $validStatus && is_array($verdict)
-                    ? (string) ($verdict['evidence'] ?? '')
-                    : '',
-            ];
-        }
-
-        return $results;
     }
 
     /**

@@ -1274,6 +1274,13 @@ function normalizeQuestion(raw, index) {
         weight: pickNumber(point?.weight) ?? 1,
       }))
       : [],
+    pointResults: Array.isArray(raw?.pointResults)
+      ? raw.pointResults.map((result, resultIndex) => ({
+        position: pickNumber(result?.position) ?? resultIndex + 1,
+        status: ['full', 'partial', 'none'].includes(result?.status) ? result.status : 'none',
+        evidence: result?.evidence ?? '',
+      }))
+      : [],
   }
 }
 
@@ -3524,6 +3531,24 @@ function normalizeComparable(value) {
     .trim()
 }
 
+function pointAiResult(question, point) {
+  return (question?.pointResults || []).find(
+    (result) => Number(result.position) === Number(point?.position),
+  ) || null
+}
+
+function pointAiStatus(question, point) {
+  return pointAiResult(question, point)?.status || null
+}
+
+function pointAiLabel(status) {
+  return { full: 'Засчитан', partial: 'Частично', none: 'Не засчитан' }[status] || ''
+}
+
+function pointAiEvidence(question, point) {
+  return pointAiResult(question, point)?.evidence || ''
+}
+
 function pointIsHit(question, point) {
   const answer = normalizeComparable(question?.answer)
   const quote = normalizeComparable(point?.quote)
@@ -3989,13 +4014,31 @@ onBeforeUnmount(() => {
                     v-for="point in question.points"
                     :key="point.position"
                     class="exam-points__item"
-                    :class="{ hit: pointIsHit(question, point) }"
+                    :class="pointAiStatus(question, point)
+                      ? `exam-points__item--${pointAiStatus(question, point)}`
+                      : { hit: pointIsHit(question, point) }"
                   >
                     <span class="exam-points__mark" aria-hidden="true">
-                      {{ pointIsHit(question, point) ? '✓' : '·' }}
+                      {{ pointAiStatus(question, point) === 'full'
+                        ? '✓'
+                        : pointAiStatus(question, point) === 'partial'
+                          ? '±'
+                          : pointAiStatus(question, point) === 'none'
+                            ? '✕'
+                            : pointIsHit(question, point) ? '✓' : '·' }}
                     </span>
                     <span class="exam-points__text">{{ point.text }}</span>
+                    <span
+                      v-if="pointAiStatus(question, point)"
+                      class="exam-points__status"
+                      :class="`exam-points__status--${pointAiStatus(question, point)}`"
+                    >
+                      {{ pointAiLabel(pointAiStatus(question, point)) }}
+                    </span>
                     <span v-if="Number(point.weight) !== 1" class="chip chip--muted">×{{ point.weight }}</span>
+                    <small v-if="pointAiEvidence(question, point)" class="exam-points__evidence">
+                      Ответ: {{ pointAiEvidence(question, point) }}
+                    </small>
                   </li>
                 </ul>
               </article>
@@ -7354,6 +7397,48 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.exam-points__item--full {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+}
+
+.exam-points__item--partial {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+}
+
+.exam-points__item--none {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+}
+
+.exam-points__status {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.exam-points__status--full {
+  background: color-mix(in srgb, var(--success) 18%, var(--surface));
+  color: var(--success);
+}
+
+.exam-points__status--partial {
+  background: color-mix(in srgb, var(--warning) 20%, var(--surface));
+  color: var(--warning);
+}
+
+.exam-points__status--none {
+  background: color-mix(in srgb, var(--danger) 15%, var(--surface));
+  color: var(--danger);
+}
+
+.exam-points__evidence {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .chip--muted {

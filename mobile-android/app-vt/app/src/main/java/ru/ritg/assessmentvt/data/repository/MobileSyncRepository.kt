@@ -32,6 +32,7 @@ import ru.ritg.assessmentvt.data.local.DirectionDao
 import ru.ritg.assessmentvt.data.local.DirectionEntity
 import ru.ritg.assessmentvt.data.local.DialogDao
 import ru.ritg.assessmentvt.data.local.EvaluationDao
+import ru.ritg.assessmentvt.data.local.EvaluationPointEntity
 import ru.ritg.assessmentvt.data.local.EvaluationStatus
 import ru.ritg.assessmentvt.data.local.EvaluationType
 import ru.ritg.assessmentvt.data.local.GradeScaleDao
@@ -41,6 +42,7 @@ import ru.ritg.assessmentvt.data.local.MaterialStatus
 import ru.ritg.assessmentvt.data.local.MaterialStorage
 import ru.ritg.assessmentvt.data.local.PromptTemplateEntity
 import ru.ritg.assessmentvt.data.local.PromptVersionEntity
+import ru.ritg.assessmentvt.data.local.PointStatus
 import ru.ritg.assessmentvt.data.local.QuestionEntity
 import ru.ritg.assessmentvt.data.local.QuestionPointEntity
 import ru.ritg.assessmentvt.data.local.QuestionStatus
@@ -962,6 +964,24 @@ class MobileSyncRepository(
                             createdAt = now,
                             updatedAt = now
                         )
+                    )
+                }
+            }
+
+            if (answer != null && graded.pointResults.isNotEmpty()) {
+                evaluationDao.finalForAnswer(answer.id)?.let { evaluation ->
+                    evaluationDao.deletePointsForEvaluation(evaluation.id)
+                    evaluationDao.insertPoints(
+                        graded.pointResults.map { point ->
+                            EvaluationPointEntity(
+                                evaluationId = evaluation.id,
+                                position = point.position,
+                                pointTextSnapshot = point.text,
+                                status = PointStatus.fromWire(point.status),
+                                weight = point.weight,
+                                evidence = point.evidence
+                            )
+                        }
                     )
                 }
             }

@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\AssessmentAttempt;
 use App\Models\AttemptMessage;
 use App\Models\AttemptQuestion;
+use App\Models\Question;
 
 /**
  * Единое представление попытки для web, Android и iOS
@@ -161,9 +162,7 @@ class AttemptPresenter
                     AttemptQuestion::STATUS_SKIPPED => 'skipped',
                     default => 'unanswered',
                 };
-                $item['pointResults'] = is_array($question->point_results)
-                    ? $question->point_results
-                    : [];
+                $item['pointResults'] = self::pointResults($question);
 
                 return $item;
             })
@@ -199,25 +198,88 @@ class AttemptPresenter
             'feedback' => $question->feedback,
             'source' => $question->source,
             'needsReview' => $question->needsReview(),
-            'points' => is_array($question->points)
-                ? array_values(array_map(static function ($point, $index): array {
-                    $point = is_array($point) ? $point : [];
+            'points' => array_values(array_map(static function ($point, $index): array {
+                $point = is_array($point) ? $point : [];
 
-                    return [
-                        'position' => (int) ($point['position'] ?? $index + 1),
-                        'text' => (string) ($point['text'] ?? ''),
-                        'quote' => isset($point['quote']) ? (string) $point['quote'] : null,
-                        'weight' => (float) ($point['weight'] ?? 1),
-                    ];
-                }, $question->points, array_keys($question->points)))
-                : [],
-            'pointResults' => is_array($question->point_results)
-                ? $question->point_results
-                : [],
+                return [
+                    'position' => (int) ($point['position'] ?? $index + 1),
+                    'text' => (string) ($point['text'] ?? ''),
+                    'quote' => isset($point['quote']) ? (string) $point['quote'] : null,
+                    'weight' => (float) ($point['weight'] ?? 1),
+                ];
+            }, self::points($question), array_keys(self::points($question)))),
+            'pointResults' => self::pointResults($question),
             'answeredAt' => MobilePresenter::date($question->answered_at),
             'skippedAt' => MobilePresenter::date($question->skipped_at),
             'visitedAt' => MobilePresenter::date($question->visited_at),
         ];
+    }
+
+    /**
+     * Решение ИИ по каждому ключевому пункту: full/partial/none и цитата
+     * из ответа, на которой основано решение.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private static function pointResults(AttemptQuestion $question): array
+    {
+        if (! is_array($question->point_results)) {
+            return [];
+        }
+
+        return array_values(array_map(static function ($result, $index): array {
+            $result = is_array($result) ? $result : [];
+
+            return [
+                'position' => (int) ($result['position'] ?? $index + 1),
+                'text' => (string) ($result['text'] ?? ''),
+                'weight' => (float) ($result['weight'] ?? 1),
+                'status' => in_array(($result['status'] ?? ''), ['full', 'partial', 'none'], true)
+                    ? $result['status']
+                    : 'none',
+                'evidence' => (string) ($result['evidence'] ?? ''),
+            ];
+        }, $question->point_results, array_keys($question->point_results)));
+    }
+
+    /**
+     * Ключевые пункты вопроса. В старых клиентских снимках их нет —
+     * подставляем из банка по тексту, чтобы разбор попытки не терял пункты.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private static function points(AttemptQuestion $question): array
+    {
+        if (is_array($question->points) && $question->points !== []) {
+            return $question->points;
+        }
+
+        $attempt = $question->relationLoaded('attempt')
+            ? $question->attempt
+            : $question->attempt()->first();
+
+        if ($attempt === null || trim((string) $question->text) === '') {
+            return [];
+        }
+
+        $bank = Question::query()
+            ->with('points')
+            ->where('subject_id', $attempt->subject_id)
+            ->where('text', $question->text)
+            ->first();
+
+        if ($bank === null) {
+            return [];
+        }
+
+        return $bank->points
+            ->map(fn ($point): array => [
+                'position' => (int) $point->position,
+                'text' => (string) $point->text,
+                'quote' => $point->quote,
+                'weight' => (float) $point->weight,
+            ])
+            ->all();
     }
 
     /**
