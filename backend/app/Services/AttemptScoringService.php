@@ -73,9 +73,24 @@ class AttemptScoringService
             $coverage = $this->pointsCoverage($answer, $points);
             $maxScore = max(0.0, (float) $question->max_score);
 
+            $pointResults = [];
+
+            foreach (array_values($points) as $index => $point) {
+                $position = (int) ($point['position'] ?? $index + 1);
+
+                $pointResults[] = [
+                    'position' => $position,
+                    'text' => (string) ($point['text'] ?? ''),
+                    'weight' => (float) ($point['weight'] ?? 1),
+                    'status' => in_array($position, $coverage['covered'], true) ? 'full' : 'none',
+                    'evidence' => '',
+                ];
+            }
+
             $question->forceFill([
                 'score' => round($maxScore * $coverage['fraction'], 2),
                 'feedback' => $this->coverageFeedback($coverage),
+                'point_results' => $pointResults,
             ])->save();
 
             return $question->refresh();
@@ -133,11 +148,35 @@ class AttemptScoringService
         $fraction = max(0.0, min(1.0, (float) $data['score']));
         $comment = trim((string) ($data['comment'] ?? ''));
 
+        $statuses = [];
+
+        foreach ((array) ($data['points'] ?? []) as $graded) {
+            if (is_array($graded) && isset($graded['id'])) {
+                $statuses[(int) $graded['id']] = $graded;
+            }
+        }
+
+        $pointResults = [];
+
+        foreach (array_values($points) as $index => $point) {
+            $graded = $statuses[$index + 1] ?? [];
+            $status = (string) ($graded['status'] ?? 'none');
+
+            $pointResults[] = [
+                'position' => (int) ($point['position'] ?? $index + 1),
+                'text' => (string) ($point['text'] ?? ''),
+                'weight' => (float) ($point['weight'] ?? 1),
+                'status' => in_array($status, ['full', 'partial', 'none'], true) ? $status : 'none',
+                'evidence' => (string) ($graded['evidence'] ?? ''),
+            ];
+        }
+
         $question->forceFill([
             'score' => round($maxScore * $fraction, 2),
             'feedback' => $comment !== ''
                 ? $comment
                 : 'Зачтено '.round($fraction * 100).'% ответа.',
+            'point_results' => $pointResults,
         ])->save();
 
         return $question->refresh();

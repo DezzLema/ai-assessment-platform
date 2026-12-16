@@ -162,7 +162,7 @@ class AttemptPresenter
                     AttemptQuestion::STATUS_SKIPPED => 'skipped',
                     default => 'unanswered',
                 };
-                $item['pointResults'] = [];
+                $item['pointResults'] = self::pointResults($question);
 
                 return $item;
             })
@@ -208,10 +208,38 @@ class AttemptPresenter
                     'weight' => (float) ($point['weight'] ?? 1),
                 ];
             }, self::points($question), array_keys(self::points($question)))),
+            'pointResults' => self::pointResults($question),
             'answeredAt' => MobilePresenter::date($question->answered_at),
             'skippedAt' => MobilePresenter::date($question->skipped_at),
             'visitedAt' => MobilePresenter::date($question->visited_at),
         ];
+    }
+
+    /**
+     * Решение ИИ по каждому ключевому пункту: full/partial/none и цитата
+     * из ответа, на которой основано решение.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private static function pointResults(AttemptQuestion $question): array
+    {
+        if (! is_array($question->point_results)) {
+            return [];
+        }
+
+        return array_values(array_map(static function ($result, $index): array {
+            $result = is_array($result) ? $result : [];
+
+            return [
+                'position' => (int) ($result['position'] ?? $index + 1),
+                'text' => (string) ($result['text'] ?? ''),
+                'weight' => (float) ($result['weight'] ?? 1),
+                'status' => in_array(($result['status'] ?? ''), ['full', 'partial', 'none'], true)
+                    ? $result['status']
+                    : 'none',
+                'evidence' => (string) ($result['evidence'] ?? ''),
+            ];
+        }, $question->point_results, array_keys($question->point_results)));
     }
 
     /**
