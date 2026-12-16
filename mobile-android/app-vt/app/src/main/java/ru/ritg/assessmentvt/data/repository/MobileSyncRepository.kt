@@ -68,6 +68,7 @@ import ru.ritg.assessmentvt.data.remote.MobileApi
 import ru.ritg.assessmentvt.data.remote.MobileJson
 import ru.ritg.assessmentvt.data.remote.PromptDto
 import ru.ritg.assessmentvt.data.remote.QuestionDto
+import ru.ritg.assessmentvt.data.remote.AssessmentDto
 import ru.ritg.assessmentvt.data.remote.SubjectDto
 import ru.ritg.assessmentvt.data.remote.TokenStore
 import ru.ritg.assessmentvt.data.remote.UserDto
@@ -318,6 +319,17 @@ class MobileSyncRepository(
         bootstrap.subjects.forEach { applySubject(it) }
         applyUser(bootstrap.user)
         bootstrap.ai?.let { applyAi(it) }
+
+        // Предмет, которого больше нет на сервере, не должен висеть в админке
+        // и на главной: иначе повторное удаление даёт «No query result».
+        val serverIds = bootstrap.subjects.map { it.id }.toSet()
+        val now = nowMillis()
+        subjectDao.activeSubjectIds()
+            .filter { it !in serverIds }
+            .forEach { staleId ->
+                subjectDao.softDeleteAssessmentsForSubject(staleId, now)
+                subjectDao.softDeleteSubject(staleId, now)
+            }
     }
 
     private suspend fun applyDirection(dto: DirectionDto) {
@@ -384,8 +396,6 @@ class MobileSyncRepository(
     private suspend fun applySubject(dto: SubjectDto) {
         val now = nowMillis()
         val existing = subjectDao.subjectById(dto.id)
-        val assessmentId = dto.assessmentId
-        val existingAssessment = assessmentId?.let { subjectDao.assessmentById(it) }
         val createdAt = RemoteTime.toMillis(dto.createdAt) ?: existing?.createdAt ?: now
         val updatedAt = RemoteTime.toMillis(dto.updatedAt) ?: now
 
@@ -403,43 +413,93 @@ class MobileSyncRepository(
             )
         )
 
-        if (assessmentId != null) {
-            val status = AssessmentStatus.fromWire(dto.status)
-            subjectDao.upsertAssessment(
-                AssessmentEntity(
-                    id = assessmentId,
-                    subjectId = dto.id,
-                    title = dto.title,
-                    description = dto.description,
-                    type = AssessmentType.TEST,
-                    status = status,
-                    questionsCount = dto.questionsCount.coerceAtLeast(1),
-                    durationMinutes = dto.durationMinutes.coerceAtLeast(1),
-                    availableFrom = RemoteTime.toMillis(dto.availableFrom),
-                    availableUntil = RemoteTime.toMillis(dto.availableUntil),
-                    timezone = dto.timezone,
-                    maxAttempts = dto.maxAttempts,
-                    passingScore = dto.passingScore,
-                    gradeScaleId = existingAssessment?.gradeScaleId
-                        ?: gradeScaleDao.defaultScale()?.id,
-                    shuffleQuestions = dto.shuffleQuestions,
-                    showResultsImmediately = dto.showResultsImmediately,
-                    publishedAt = if (status == AssessmentStatus.PUBLISHED) {
-                        existingAssessment?.publishedAt ?: updatedAt
-                    } else {
-                        null
-                    },
-                    createdBy = existingAssessment?.createdBy ?: existing?.createdBy,
-                    createdAt = existingAssessment?.createdAt ?: createdAt,
-                    updatedAt = updatedAt,
-                    deletedAt = null
+        val serverTests = if (dto.assessments.isNotEmpty()) {
+            // Новый сервер отдаёт все тесты предмета. Пустой тест студенту не
+            // показываем: по предмету-контейнеру проходить нечего.
+            dto.assessments.filter { it.questionsTotal > 0 }
+        } else {
+            // Старый сервер: единственный тест приходит полями предмета.
+            if (dto.assessmentId != null) {
+                listOf(
+                    AssessmentDto(
+                        id = dto.assessmentId,
+                        subjectId = dto.id,
+                        name = dto.title,
+                        description = dto.description,
+                        status = dto.status,
+                        availableFrom = dto.availableFrom,
+                        availableUntil = dto.availableUntil,
+                        durationMinutes = dto.durationMinutes,
+                        questionsCount = dto.questionsCount,
+                        timezone = dto.timezone,
+                        passingScore = dto.passingScore,
+                        maxAttempts = dto.maxAttempts,
+                        shuffleQuestions = dto.shuffleQuestions,
+                        showResultsImmediately = dto.showResultsImmediately
+                    )
                 )
-            )
+            } else {
+                emptyList()
+            }
+        }
+
+        val keepIds = mutableSetOf<String>()
+
+        serverTests.forEach { test ->
+            keepIds += test.id
+            upsertAssessment(test, dto.id)
+        }
+
+        // Предмет — контейнер. Локальные тесты, которых сервер больше не отдаёт
+        // (например, пустой тест по умолчанию), скрываем, чтобы по предмету
+        // нельзя было начать попытку.
+        subjectDao.assessmentsForSubject(dto.id).forEach { localTest ->
+            if (localTest.id !in keepIds) {
+                subjectDao.updateAssessment(
+                    localTest.copy(deletedAt = now, updatedAt = now)
+                )
+            }
         }
 
         if (dto.questions.isNotEmpty()) {
             dto.questions.forEach { applyQuestion(it, dto.id) }
         }
+    }
+
+    private suspend fun upsertAssessment(dto: AssessmentDto, subjectId: String) {
+        val existing = subjectDao.assessmentById(dto.id)
+        val now = nowMillis()
+        val status = AssessmentStatus.fromWire(dto.status)
+
+        subjectDao.upsertAssessment(
+            AssessmentEntity(
+                id = dto.id,
+                subjectId = dto.subjectId ?: subjectId,
+                title = dto.name.ifBlank { existing?.title ?: "Тест" },
+                description = dto.description ?: existing?.description,
+                type = AssessmentType.TEST,
+                status = status,
+                questionsCount = dto.questionsCount.coerceAtLeast(1),
+                durationMinutes = dto.durationMinutes.coerceAtLeast(1),
+                availableFrom = RemoteTime.toMillis(dto.availableFrom) ?: existing?.availableFrom,
+                availableUntil = RemoteTime.toMillis(dto.availableUntil) ?: existing?.availableUntil,
+                timezone = dto.timezone,
+                maxAttempts = dto.maxAttempts,
+                passingScore = dto.passingScore,
+                gradeScaleId = existing?.gradeScaleId ?: gradeScaleDao.defaultScale()?.id,
+                shuffleQuestions = dto.shuffleQuestions,
+                showResultsImmediately = dto.showResultsImmediately,
+                publishedAt = if (status == AssessmentStatus.PUBLISHED) {
+                    existing?.publishedAt ?: now
+                } else {
+                    null
+                },
+                createdBy = existing?.createdBy,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+                deletedAt = null
+            )
+        )
     }
 
     private suspend fun applyQuestion(dto: QuestionDto, fallbackSubjectId: String) {

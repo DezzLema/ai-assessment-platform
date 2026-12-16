@@ -37,7 +37,10 @@ interface SubjectDao {
     @Query("SELECT * FROM subjects WHERE deletedAt IS NULL AND isActive = 1 ORDER BY title")
     suspend fun activeSubjects(): List<SubjectEntity>
 
-    @Query("UPDATE subjects SET deletedAt = :at, isActive = 0, updatedAt = :at WHERE id = :id")
+    @Query("SELECT id FROM subjects WHERE deletedAt IS NULL")
+    suspend fun activeSubjectIds(): List<String>
+
+@Query("UPDATE subjects SET deletedAt = :at, isActive = 0, updatedAt = :at WHERE id = :id")
     suspend fun softDeleteSubject(id: String, at: Long)
 
     @Query("SELECT COUNT(*) FROM subjects WHERE deletedAt IS NULL")
@@ -116,8 +119,8 @@ interface SubjectDao {
         """
         SELECT a.id AS assessmentId,
                a.subjectId AS subjectId,
-               s.title AS title,
-               s.description AS description,
+               a.title AS title,
+               a.description AS description,
                a.availableUntil AS availableUntil,
                a.durationMinutes AS durationMinutes,
                a.questionsCount AS questionsCount,
@@ -134,7 +137,7 @@ interface SubjectDao {
           AND a.status = 'published'
           AND s.deletedAt IS NULL
           AND s.isActive = 1
-        ORDER BY s.title
+        ORDER BY s.title, a.title
         """
     )
     suspend fun assessmentCards(userId: String): List<AssessmentCard>

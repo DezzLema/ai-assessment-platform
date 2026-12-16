@@ -810,7 +810,6 @@ fun AssessmentForm(
     var duration by remember { mutableStateOf((initial?.durationMinutes ?: 20).toString()) }
     var attempts by remember { mutableStateOf(initial?.maxAttempts?.toString() ?: "") }
     var deadline by remember { mutableStateOf(deadlineInput(initial?.availableUntil)) }
-    var passing by remember { mutableStateOf((initial?.passingScore ?: 60.0).toInt().toString()) }
 
     Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Text(
@@ -844,21 +843,13 @@ fun AssessmentForm(
                 modifier = Modifier.weight(1f)
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(
-                value = attempts,
-                onValueChange = { attempts = it.filter(Char::isDigit) },
-                label = { Text("Попыток") },
-                placeholder = { Text("без ограничения") },
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = passing,
-                onValueChange = { passing = it.filter(Char::isDigit) },
-                label = { Text("Порог, %") },
-                modifier = Modifier.weight(1f)
-            )
-        }
+        OutlinedTextField(
+            value = attempts,
+            onValueChange = { attempts = it.filter(Char::isDigit) },
+            label = { Text("Попыток") },
+            placeholder = { Text("без ограничения") },
+            modifier = Modifier.fillMaxWidth()
+        )
         OutlinedTextField(
             value = deadline,
             onValueChange = { deadline = it },
@@ -879,7 +870,7 @@ fun AssessmentForm(
                         duration.toIntOrNull() ?: 20,
                         attempts.toIntOrNull(),
                         deadline,
-                        passing.toIntOrNull() ?: 60
+                        60
                     )
                 }
             ) { Text("Сохранить") }
