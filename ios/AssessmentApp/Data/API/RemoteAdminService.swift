@@ -47,8 +47,15 @@ final class RemoteAdminService: AdminServiceProtocol {
 
     // MARK: - Серверная генерация вопросов
 
-    func startQuestionGeneration(subjectId: UUID, count: Int) async throws -> QuestionGenerationJobDto {
-        let body = QuestionGenerationRequestDto(count: count)
+    func startQuestionGeneration(
+        subjectId: UUID,
+        count: Int,
+        assessmentId: UUID? = nil
+    ) async throws -> QuestionGenerationJobDto {
+        let body = QuestionGenerationRequestDto(
+            count: count,
+            assessmentId: assessmentId?.uuidString.lowercased()
+        )
         let response: APIEnvelope<QuestionGenerationJobDto> = try await api.request(
             endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/questions/generate",
             method: .post,
@@ -136,10 +143,14 @@ final class RemoteAdminService: AdminServiceProtocol {
     
     // MARK: - CRUD вопросов и ключевых пунктов дисциплины
     
-    func fetchQuestions(for subjectId: UUID) async throws -> [TestQuestion] {
+    func fetchQuestions(for subjectId: UUID, assessmentId: UUID? = nil) async throws -> [TestQuestion] {
+        let queryItems = assessmentId.map {
+            [URLQueryItem(name: "assessment_id", value: $0.uuidString.lowercased())]
+        }
         let response: APIEnvelope<[QuestionDto]> = try await api.request(
             endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/questions",
             method: .get,
+            queryItems: queryItems,
             requiresAuth: true
         )
         return response.data.enumerated().map { idx, dto in
@@ -153,7 +164,8 @@ final class RemoteAdminService: AdminServiceProtocol {
         type: QuestionType,
         maxScore: Double,
         explanation: String?,
-        points: [QuestionPoint]
+        points: [QuestionPoint],
+        assessmentId: UUID? = nil
     ) async throws -> TestQuestion {
         let pointsDto = points.enumerated().map { idx, pt in
             QuestionPointDto(
@@ -170,7 +182,8 @@ final class RemoteAdminService: AdminServiceProtocol {
             type: type.rawValue,
             maxScore: maxScore,
             explanation: explanation?.trimmingCharacters(in: .whitespacesAndNewlines),
-            points: pointsDto
+            points: pointsDto,
+            assessmentId: assessmentId?.uuidString.lowercased()
         )
         
         let response: APIEnvelope<QuestionDto> = try await api.request(
@@ -189,7 +202,8 @@ final class RemoteAdminService: AdminServiceProtocol {
         type: QuestionType,
         maxScore: Double,
         explanation: String?,
-        points: [QuestionPoint]
+        points: [QuestionPoint],
+        assessmentId: UUID? = nil
     ) async throws -> TestQuestion {
         let pointsDto = points.enumerated().map { idx, pt in
             QuestionPointDto(
@@ -206,7 +220,8 @@ final class RemoteAdminService: AdminServiceProtocol {
             type: type.rawValue,
             maxScore: maxScore,
             explanation: explanation?.trimmingCharacters(in: .whitespacesAndNewlines),
-            points: pointsDto
+            points: pointsDto,
+            assessmentId: assessmentId?.uuidString.lowercased()
         )
         
         let response: APIEnvelope<QuestionDto> = try await api.request(
@@ -232,21 +247,139 @@ final class RemoteAdminService: AdminServiceProtocol {
         throw APIError.serverError(statusCode: 400, code: "file_required", message: "Выберите файл для загрузки.")
     }
     
-    func uploadMaterialFile(subjectId: UUID, fileURL: URL) async throws -> StudyMaterial {
+    func uploadMaterialFile(
+        subjectId: UUID,
+        fileURL: URL,
+        assessmentId: UUID? = nil
+    ) async throws -> StudyMaterial {
+        var fields: [String: String] = [:]
+        if let assessmentId {
+            fields["assessment_id"] = assessmentId.uuidString.lowercased()
+        }
         let response: APIEnvelope<MaterialDto> = try await api.uploadMultipart(
             endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/materials",
             fileURL: fileURL,
-            fieldName: "file"
+            fieldName: "file",
+            fields: fields
         )
         return response.data.toStudyMaterial()
     }
     
     func deleteMaterial(materialId: UUID) async throws {
+        try await deleteMaterial(materialId: materialId, assessmentId: nil)
+    }
+
+    func deleteMaterial(materialId: UUID, assessmentId: UUID? = nil) async throws {
+        let queryItems = assessmentId.map {
+            [URLQueryItem(name: "assessment_id", value: $0.uuidString.lowercased())]
+        }
         try await api.requestVoid(
             endpoint: "/api/mobile/admin/materials/\(materialId.uuidString.lowercased())",
             method: .delete,
+            queryItems: queryItems,
             requiresAuth: true
         )
+    }
+
+    // MARK: - Тесты предмета (/api/mobile/admin/assessments)
+
+    func fetchAssessments(subjectId: UUID) async throws -> [Assessment] {
+        let response: APIEnvelope<[AssessmentDto]> = try await api.request(
+            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/assessments",
+            method: .get,
+            requiresAuth: true
+        )
+        return response.data.map { $0.toDomain() }
+    }
+
+    func createAssessment(
+        subjectId: UUID,
+        name: String,
+        description: String?,
+        code: String?,
+        status: AssessmentStatus,
+        availableFrom: Date?,
+        availableUntil: Date?,
+        durationMinutes: Int,
+        questionsCount: Int,
+        timezone: String?,
+        passingScore: Decimal,
+        maxAttempts: Int?,
+        shuffleQuestions: Bool,
+        showResultsImmediately: Bool,
+        isDefault: Bool
+    ) async throws -> Assessment {
+        let body = AdminAssessmentRequestDto(
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            description: description,
+            code: code,
+            status: status.rawValue,
+            availableFrom: Self.isoString(availableFrom),
+            availableUntil: Self.isoString(availableUntil),
+            durationMinutes: durationMinutes,
+            questionsCount: questionsCount,
+            timezone: timezone,
+            passingScore: NSDecimalNumber(decimal: passingScore).doubleValue,
+            maxAttempts: maxAttempts,
+            shuffleQuestions: shuffleQuestions,
+            showResultsImmediately: showResultsImmediately,
+            isDefault: isDefault
+        )
+        let response: APIEnvelope<AssessmentDto> = try await api.request(
+            endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/assessments",
+            method: .post,
+            body: body,
+            requiresAuth: true
+        )
+        return response.data.toDomain()
+    }
+
+    func updateAssessment(
+        assessmentId: UUID,
+        request: AdminAssessmentRequestDto
+    ) async throws -> Assessment {
+        let response: APIEnvelope<AssessmentDto> = try await api.request(
+            endpoint: "/api/mobile/admin/assessments/\(assessmentId.uuidString.lowercased())",
+            method: .patch,
+            body: request,
+            requiresAuth: true
+        )
+        return response.data.toDomain()
+    }
+
+    func updateAssessment(_ assessment: Assessment) async throws -> Assessment {
+        let request = AdminAssessmentRequestDto(
+            name: assessment.name,
+            description: assessment.description,
+            code: assessment.code,
+            status: assessment.status.rawValue,
+            availableFrom: Self.isoString(assessment.availableFrom),
+            availableUntil: Self.isoString(assessment.availableUntil),
+            durationMinutes: assessment.durationMinutes,
+            questionsCount: assessment.questionsCount,
+            timezone: assessment.timezone,
+            passingScore: NSDecimalNumber(decimal: assessment.passingScore).doubleValue,
+            maxAttempts: assessment.maxAttempts,
+            shuffleQuestions: assessment.shuffleQuestions,
+            showResultsImmediately: assessment.showResultsImmediately,
+            isDefault: assessment.isDefault
+        )
+        return try await updateAssessment(assessmentId: assessment.id, request: request)
+    }
+
+    func deleteAssessment(assessmentId: UUID) async throws {
+        try await api.requestVoid(
+            endpoint: "/api/mobile/admin/assessments/\(assessmentId.uuidString.lowercased())",
+            method: .delete,
+            requiresAuth: true
+        )
+    }
+
+    private static func isoString(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
     }
     
     // MARK: - Результаты попыток (Преподаватель + Администратор)

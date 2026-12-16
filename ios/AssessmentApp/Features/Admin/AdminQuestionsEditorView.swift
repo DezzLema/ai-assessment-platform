@@ -13,12 +13,44 @@ struct AdminQuestionsEditorView: View {
     @State private var showCreateSheet = false
     @State private var showGenerationSheet = false
     @State private var lastHandledTerminalJobId: String?
+    @State private var selectedAssessmentId: UUID?
     
     private let adminService = RemoteAdminService.shared
     
     init(subject: Subject, adminVM: AdminViewModel) {
         self.subject = subject
         _adminVM = ObservedObject(wrappedValue: adminVM)
+        let liveAssessments = adminVM.subjects
+            .first(where: { $0.id == subject.id })?
+            .assessments ?? []
+        let assessments = liveAssessments.isEmpty ? subject.assessments : liveAssessments
+        let initial = assessments.first(where: { $0.isDefault }) ?? assessments.first
+        _selectedAssessmentId = State(initialValue: initial?.id)
+    }
+
+    private var assessments: [Assessment] {
+        let live = adminVM.subjects
+            .first(where: { $0.id == subject.id })?
+            .assessments ?? []
+        return live.isEmpty ? subject.assessments : live
+    }
+
+    private var selectedAssessment: Assessment? {
+        assessments.first(where: { $0.id == selectedAssessmentId })
+    }
+
+    private var scopedJob: QuestionGenerationJob? {
+        guard let job = adminVM.generationJobs[subject.id],
+              jobMatchesSelection(job) else { return nil }
+        return job
+    }
+
+    private func jobMatchesSelection(_ job: QuestionGenerationJob) -> Bool {
+        if let jobAssessmentId = job.assessmentId {
+            return jobAssessmentId == selectedAssessmentId
+        }
+        // Старые задачи без области относятся к тесту по умолчанию.
+        return selectedAssessment == nil || selectedAssessment?.isDefault == true
     }
 
     var body: some View {
@@ -31,7 +63,30 @@ struct AdminQuestionsEditorView: View {
                 }
             }
             
-            if let job = adminVM.generationJobs[subject.id] {
+            if !assessments.isEmpty {
+                Section("Тест") {
+                    Picker("Выбранный тест", selection: $selectedAssessmentId) {
+                        ForEach(assessments) { assessment in
+                            Text(assessment.name).tag(Optional(assessment.id))
+                        }
+                    }
+                    if let selectedAssessment {
+                        LabeledContent("Статус", value: selectedAssessment.statusTitle)
+                        LabeledContent(
+                            "Вопросов в тесте",
+                            value: "\(selectedAssessment.questionsCount)"
+                        )
+                    }
+                }
+            }
+
+            if let job = adminVM.generationJobs[subject.id], !jobMatchesSelection(job) {
+                Section("Генерация вопросов с ИИ") {
+                    Text("Задача генерации относится к другому тесту. Переключитесь на него, чтобы следить за ходом и результатом.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let job = scopedJob {
                 Section {
                     QuestionGenerationStatusSummary(
                         job: job,
@@ -87,7 +142,7 @@ struct AdminQuestionsEditorView: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Section("Вопросы дисциплины (\(questions.count))") {
+                Section("Вопросы теста (\(questions.count))") {
                     ForEach(questions) { q in
                         Button {
                             editingQuestion = q
@@ -138,11 +193,18 @@ struct AdminQuestionsEditorView: View {
         .task {
             await loadQuestions()
         }
+        .onChange(of: assessments) { _, _ in
+            syncSelection()
+        }
+        .onChange(of: selectedAssessmentId) { _, _ in
+            Task { await loadQuestions() }
+        }
         .refreshable {
             await loadQuestions()
         }
         .onChange(of: adminVM.generationJobs[subject.id]) { _, job in
             guard let job,
+                  jobMatchesSelection(job),
                   job.isTerminal,
                   job.created > 0,
                   job.jobId != lastHandledTerminalJobId else { return }
@@ -150,17 +212,32 @@ struct AdminQuestionsEditorView: View {
             Task { await loadQuestions() }
         }
         .sheet(isPresented: $showCreateSheet) {
-            QuestionFormSheet(subjectId: subject.id, existingQuestion: nil) {
+            QuestionFormSheet(
+                subjectId: subject.id,
+                assessmentId: selectedAssessmentId,
+                assessmentName: selectedAssessment?.name,
+                existingQuestion: nil
+            ) {
                 Task { await loadQuestions() }
             }
         }
         .sheet(item: $editingQuestion) { question in
-            QuestionFormSheet(subjectId: subject.id, existingQuestion: question) {
+            QuestionFormSheet(
+                subjectId: subject.id,
+                assessmentId: selectedAssessmentId,
+                assessmentName: selectedAssessment?.name,
+                existingQuestion: question
+            ) {
                 Task { await loadQuestions() }
             }
         }
         .sheet(isPresented: $showGenerationSheet) {
-            QuestionGenerationSheet(subject: subject, adminVM: adminVM)
+            QuestionGenerationSheet(
+                subject: subject,
+                assessment: selectedAssessment,
+                assessmentId: selectedAssessmentId,
+                adminVM: adminVM
+            )
         }
     }
     
@@ -168,19 +245,40 @@ struct AdminQuestionsEditorView: View {
         isLoading = true
         errorMessage = nil
         do {
-            questions = try await adminService.fetchQuestions(for: subject.id)
+            questions = try await adminService.fetchQuestions(
+                for: subject.id,
+                assessmentId: selectedAssessmentId
+            )
         } catch {
             errorMessage = error.localizedDescription
         }
         isLoading = false
     }
+
+    /// Если список тестов пришёл после открытия экрана или выбранный тест
+    /// исчез, возвращаем выбор к тесту по умолчанию (или первому доступному).
+    private func syncSelection() {
+        guard !assessments.isEmpty else {
+            selectedAssessmentId = nil
+            return
+        }
+        if let selectedAssessmentId,
+           assessments.contains(where: { $0.id == selectedAssessmentId }) {
+            return
+        }
+        selectedAssessmentId = assessments.first(where: \.isDefault)?.id
+            ?? assessments.first?.id
+    }
     
     private func deleteQuestions(at offsets: IndexSet) async {
-        for idx in offsets {
-            let q = questions[idx]
+        let targetIDs = offsets.compactMap { index -> UUID? in
+            guard questions.indices.contains(index) else { return nil }
+            return questions[index].id
+        }
+        for id in targetIDs {
             do {
-                try await adminService.deleteQuestion(subjectId: subject.id, questionId: q.id)
-                questions.remove(at: idx)
+                try await adminService.deleteQuestion(subjectId: subject.id, questionId: id)
+                questions.removeAll { $0.id == id }
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -266,6 +364,8 @@ private struct QuestionGenerationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var adminVM: AdminViewModel
     let subject: Subject
+    let assessment: Assessment?
+    let assessmentId: UUID?
 
     private let subjectService = RemoteSubjectService.shared
 
@@ -279,15 +379,36 @@ private struct QuestionGenerationSheet: View {
     @State private var uploadError: String?
     @State private var uploadedMaterialTitle: String?
 
-    init(subject: Subject, adminVM: AdminViewModel) {
+    init(
+        subject: Subject,
+        assessment: Assessment?,
+        assessmentId: UUID?,
+        adminVM: AdminViewModel
+    ) {
         self.subject = subject
+        self.assessment = assessment
+        self.assessmentId = assessmentId
         _adminVM = ObservedObject(wrappedValue: adminVM)
-        let defaultCount = subject.totalQuestions > 0 ? min(subject.totalQuestions, 50) : 10
+        let questionCount = assessment?.questionsCount ?? subject.totalQuestions
+        let defaultCount = questionCount > 0 ? min(questionCount, 50) : 10
         _countText = State(initialValue: String(defaultCount))
     }
 
-    private var job: QuestionGenerationJob? {
+    private var subjectJob: QuestionGenerationJob? {
         adminVM.generationJobs[subject.id]
+    }
+
+    private var job: QuestionGenerationJob? {
+        guard let subjectJob, jobMatchesSelection(subjectJob) else { return nil }
+        return subjectJob
+    }
+
+    private func jobMatchesSelection(_ job: QuestionGenerationJob) -> Bool {
+        if let jobAssessmentId = job.assessmentId {
+            return jobAssessmentId == assessmentId
+        }
+        // Старые задачи без области относятся к тесту по умолчанию.
+        return assessment == nil || assessment?.isDefault == true
     }
 
     private var isStarting: Bool {
@@ -304,8 +425,13 @@ private struct QuestionGenerationSheet: View {
     }
 
     private var hasUnfinishedJob: Bool {
-        guard let job else { return false }
-        return !job.isTerminal
+        guard let subjectJob else { return false }
+        return !subjectJob.isTerminal
+    }
+
+    private var hasUnfinishedJobInOtherAssessment: Bool {
+        guard let subjectJob, !jobMatchesSelection(subjectJob) else { return false }
+        return !subjectJob.isTerminal
     }
 
     private var isCountLocked: Bool {
@@ -328,8 +454,8 @@ private struct QuestionGenerationSheet: View {
     }
 
     private var canCancel: Bool {
-        guard let job else { return false }
-        return job.isActive && !job.jobId.isEmpty && !isCancelling
+        guard let subjectJob else { return false }
+        return subjectJob.isActive && !subjectJob.jobId.isEmpty && !isCancelling
     }
 
     private var modelText: String {
@@ -355,7 +481,7 @@ private struct QuestionGenerationSheet: View {
                 }
 
                 Section {
-                    Text("Вопросы генерируются на сервере по загруженным материалам дисциплины и сохраняются в банк вместе с ключевыми пунктами оценки.")
+                    Text("Вопросы генерируются на сервере по загруженным материалам выбранного теста и сохраняются в банк вместе с ключевыми пунктами оценки.")
                         .font(.subheadline)
                     Text("Задачу можно свернуть, а приложение — закрыть. Закрытие окна не отменяет генерацию.")
                         .font(.subheadline)
@@ -379,7 +505,7 @@ private struct QuestionGenerationSheet: View {
                             Task { await loadMaterials() }
                         }
                     } else if materials.isEmpty {
-                        Text("У дисциплины нет загруженных материалов. Добавьте файл, чтобы запустить генерацию.")
+                        Text("У выбранного теста нет загруженных материалов. Добавьте файл, чтобы запустить генерацию.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     } else {
@@ -417,7 +543,7 @@ private struct QuestionGenerationSheet: View {
                             .accessibilityIdentifier("generation-upload-error")
                     }
                 } header: {
-                    Text("Материалы дисциплины")
+                    Text(assessment == nil ? "Материалы дисциплины" : "Материалы теста")
                 } footer: {
                     Text("Выберите PDF, DOCX, TXT или MD-файл с устройства или из приложения «Файлы». После загрузки можно запускать генерацию.")
                 }
@@ -445,7 +571,13 @@ private struct QuestionGenerationSheet: View {
 
                     Button {
                         guard let count else { return }
-                        Task { await adminVM.startGeneration(for: subject.id, count: count) }
+                        Task {
+                            await adminVM.startGeneration(
+                                for: subject.id,
+                                count: count,
+                                assessmentId: assessmentId
+                            )
+                        }
                     } label: {
                         HStack {
                             Label("Сгенерировать", systemImage: "sparkles")
@@ -460,6 +592,9 @@ private struct QuestionGenerationSheet: View {
                     Text("Параметры")
                 } footer: {
                     Text("От 1 до 50 вопросов. Уже созданные вопросы будут дополнены новыми.")
+                    if hasUnfinishedJobInOtherAssessment {
+                        Text("В другом или удалённом тесте ещё идёт генерация. Дождитесь её завершения или отмените её ниже.")
+                    }
                 }
 
                 Section {
@@ -484,6 +619,9 @@ private struct QuestionGenerationSheet: View {
                                 Label("Сбросить задачу", systemImage: "trash")
                             }
                         }
+                    } else if subjectJob != nil {
+                        Text("Задача генерации относится к другому тесту.")
+                            .foregroundStyle(.secondary)
                     } else {
                         Text("Задача ещё не запущена.")
                             .foregroundStyle(.secondary)
@@ -509,7 +647,7 @@ private struct QuestionGenerationSheet: View {
                 } header: {
                     Text("Ход генерации")
                 } footer: {
-                    if let job, job.isActive && !job.jobId.isEmpty {
+                    if let subjectJob, subjectJob.isActive && !subjectJob.jobId.isEmpty {
                         Text("Отмена остановит задачу. Уже созданные вопросы сохранятся.")
                     }
                     if let job,
@@ -553,7 +691,10 @@ private struct QuestionGenerationSheet: View {
         isLoadingMaterials = true
         materialsError = nil
         do {
-            materials = try await subjectService.fetchMaterials(for: subject.id)
+            materials = try await subjectService.fetchMaterials(
+                for: subject.id,
+                assessmentId: assessmentId
+            )
         } catch {
             materialsError = "Не удалось загрузить материалы: \(error.localizedDescription)"
         }
@@ -566,7 +707,11 @@ private struct QuestionGenerationSheet: View {
         uploadError = nil
         uploadedMaterialTitle = nil
         do {
-            let material = try await adminVM.uploadMaterialFile(subjectId: subject.id, fileURL: url)
+            let material = try await adminVM.uploadMaterialFile(
+                subjectId: subject.id,
+                fileURL: url,
+                assessmentId: assessmentId
+            )
             uploadedMaterialTitle = material.title
             await loadMaterials()
         } catch {
@@ -579,6 +724,8 @@ private struct QuestionGenerationSheet: View {
 private struct QuestionFormSheet: View {
     @Environment(\.dismiss) private var dismiss
     let subjectId: UUID
+    let assessmentId: UUID?
+    let assessmentName: String?
     let existingQuestion: TestQuestion?
     let onSaved: () -> Void
     
@@ -595,8 +742,16 @@ private struct QuestionFormSheet: View {
         var weight: Double
     }
     
-    init(subjectId: UUID, existingQuestion: TestQuestion?, onSaved: @escaping () -> Void) {
+    init(
+        subjectId: UUID,
+        assessmentId: UUID?,
+        assessmentName: String?,
+        existingQuestion: TestQuestion?,
+        onSaved: @escaping () -> Void
+    ) {
         self.subjectId = subjectId
+        self.assessmentId = assessmentId
+        self.assessmentName = assessmentName
         self.existingQuestion = existingQuestion
         self.onSaved = onSaved
         
@@ -616,6 +771,15 @@ private struct QuestionFormSheet: View {
                         Text(errorMessage)
                             .font(.caption)
                             .foregroundStyle(.red)
+                    }
+                }
+
+                if assessmentId != nil || assessmentName != nil {
+                    Section {
+                        LabeledContent(
+                            "Тест",
+                            value: assessmentName ?? "Тест по умолчанию"
+                        )
                     }
                 }
                 
@@ -701,7 +865,8 @@ private struct QuestionFormSheet: View {
                     type: existing.type,
                     maxScore: maxScore,
                     explanation: explanation.isEmpty ? nil : explanation,
-                    points: domainPoints
+                    points: domainPoints,
+                    assessmentId: assessmentId
                 )
             } else {
                 _ = try await RemoteAdminService.shared.createQuestion(
@@ -710,7 +875,8 @@ private struct QuestionFormSheet: View {
                     type: .open,
                     maxScore: maxScore,
                     explanation: explanation.isEmpty ? nil : explanation,
-                    points: domainPoints
+                    points: domainPoints,
+                    assessmentId: assessmentId
                 )
             }
             onSaved()

@@ -54,6 +54,7 @@ struct StudyMaterial: Identifiable, Codable {
     let title: String
     let fileType: String
     let urlString: String
+    var assessmentId: UUID? = nil
 }
 
 /// Состояние проверки ключевого пункта ответа. `unknown` — сервер ещё не
@@ -106,8 +107,22 @@ struct QuestionPointReview: Identifiable, Codable, Hashable {
             results.map { ($0.position, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        // Позиция пункта — ключ для сопоставления с проверкой и идентификатор
+        // для SwiftUI. Если сервер не прислал позицию, подбираем свободный
+        // номер, чтобы он не совпал с уже указанной позицией другого пункта.
+        var usedPositions = Set(points.compactMap(\.position))
         return points.enumerated().map { index, point in
-            let position = point.position ?? (index + 1)
+            let position: Int
+            if let explicitPosition = point.position {
+                position = explicitPosition
+            } else {
+                var candidate = index + 1
+                while usedPositions.contains(candidate) {
+                    candidate += 1
+                }
+                usedPositions.insert(candidate)
+                position = candidate
+            }
             let result = resultsByPosition[position]
             let status = result.flatMap { PointReviewStatus(serverValue: $0.status ?? "") } ?? .unknown
             let trimmedEvidence = result?.evidence?.trimmingCharacters(in: .whitespacesAndNewlines)

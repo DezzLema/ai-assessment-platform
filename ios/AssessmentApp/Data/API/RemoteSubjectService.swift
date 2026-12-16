@@ -8,6 +8,12 @@ final class RemoteSubjectService: SubjectServiceProtocol {
     
     // Кэш вопросов по предметам, полученных из /api/mobile/bootstrap
     private var cachedQuestionsBySubject: [UUID: [TestQuestion]] = [:]
+    // Банк вопросов конкретного теста (предмет + тест). Ключ — пара UUID.
+    private var cachedQuestionsByAssessment: [String: [TestQuestion]] = [:]
+
+    private func assessmentCacheKey(subjectId: UUID, assessmentId: UUID?) -> String {
+        "\(subjectId.uuidString.lowercased()):\(assessmentId?.uuidString.lowercased() ?? "legacy")"
+    }
     
     // MARK: - Загрузка предметов, направлений и статистики через /api/mobile/bootstrap
     
@@ -60,12 +66,32 @@ final class RemoteSubjectService: SubjectServiceProtocol {
                     .map { Int($0.rounded()) }
                     .max()
                 
-                let subject = dto.toDomain(
+                var subject = dto.toDomain(
                     defaultModel: defaultModel,
                     defaultPrompt: defaultPrompt,
                     completedAttempts: completedCount,
                     bestScore: bestPct
                 )
+                // /api/mobile/attempts возвращает assessment_id. Разносим попытки
+                // по тестам, чтобы лимит и лучший результат на экране относились
+                // к выбранному тесту. Попытки без assessment_id считаются
+                // legacy-попытками теста по умолчанию.
+                if !subject.assessments.isEmpty {
+                    for index in subject.assessments.indices {
+                        let assessment = subject.assessments[index]
+                        let assessmentAttempts = subjectAttempts.filter { attempt in
+                            guard let attemptAssessmentId = attempt.assessmentId?.lowercased() else {
+                                return assessment.isDefault
+                            }
+                            return attemptAssessmentId == assessment.id.uuidString.lowercased()
+                        }
+                        subject.assessments[index].completedAttempts = assessmentAttempts.count
+                        subject.assessments[index].bestScore = assessmentAttempts
+                            .compactMap { $0.percent }
+                            .map { Int($0.rounded()) }
+                            .max()
+                    }
+                }
                 domainSubjects.append(subject)
                 
                 // Сохраняем вопросы предмета для старта тестирования
@@ -74,6 +100,14 @@ final class RemoteSubjectService: SubjectServiceProtocol {
                         qDto.toDomain(number: idx + 1)
                     }
                     cachedQuestionsBySubject[subjectUUID] = mappedQuestions
+                    // Вопросы теста, пришедшие в bootstrap, тоже можно использовать
+                    // как офлайн-кэш для конкретного теста.
+                    let grouped = Dictionary(grouping: mappedQuestions, by: { $0.assessmentId })
+                    for (assessmentId, questions) in grouped {
+                        cachedQuestionsByAssessment[
+                            assessmentCacheKey(subjectId: subjectUUID, assessmentId: assessmentId)
+                        ] = questions
+                    }
                 }
             }
             
@@ -103,31 +137,60 @@ final class RemoteSubjectService: SubjectServiceProtocol {
     func cachedQuestions(for subjectId: UUID) -> [TestQuestion]? {
         cachedQuestionsBySubject[subjectId]
     }
+
+    func cachedQuestions(for subjectId: UUID, assessmentId: UUID?) -> [TestQuestion]? {
+        if let questions = cachedQuestionsByAssessment[
+            assessmentCacheKey(subjectId: subjectId, assessmentId: assessmentId)
+        ] {
+            return questions
+        }
+        // Общий кэш bootstrap не содержит assessment_id у вопросов, поэтому
+        // подмешивать его к конкретному тесту нельзя: так можно показать
+        // вопросы другого теста. Для legacy-запроса без теста он подходит.
+        guard assessmentId == nil else { return nil }
+        return cachedQuestionsBySubject[subjectId]
+    }
     
     // MARK: - Банк вопросов предмета для студента
     //
     // `GET /api/mobile/subjects/{id}/questions` отдаёт только активные вопросы
     // доступного (опубликованного) предмета и не требует роли менеджера.
-    func fetchSubjectQuestions(for subjectId: UUID) async throws -> [TestQuestion] {
+    func fetchSubjectQuestions(for subjectId: UUID, assessmentId: UUID? = nil) async throws -> [TestQuestion] {
+        let queryItems = assessmentId.map {
+            [URLQueryItem(name: "assessment_id", value: $0.uuidString.lowercased())]
+        }
         let response: APIEnvelope<[QuestionDto]> = try await api.request(
             endpoint: "/api/mobile/subjects/\(subjectId.uuidString.lowercased())/questions",
             method: .get,
+            queryItems: queryItems,
             requiresAuth: true
         )
-        return response.data.enumerated().map { idx, dto in
+        let questions = response.data.enumerated().map { idx, dto in
             dto.toDomain(number: idx + 1)
         }
+        cachedQuestionsByAssessment[
+            assessmentCacheKey(subjectId: subjectId, assessmentId: assessmentId)
+        ] = questions
+        return questions
     }
     
     // MARK: - Материалы предмета (метаданные и скачивание файла)
     
     func fetchMaterials(for subjectId: UUID) async throws -> [StudyMaterial] {
+        try await fetchMaterials(for: subjectId, assessmentId: nil)
+    }
+
+    func fetchMaterials(for subjectId: UUID, assessmentId: UUID? = nil) async throws -> [StudyMaterial] {
         // Единый маршрут для студентов и менеджеров: студенту он отдаёт материалы
         // только опубликованного и активного предмета, менеджеру — любые
         // (docs/exam-flow.md §5.4). Менеджерский /admin/... больше не нужен.
+        let queryItems = assessmentId.map {
+            [URLQueryItem(name: "assessment_id", value: $0.uuidString.lowercased())]
+        }
         let response: APIEnvelope<[MaterialDto]> = try await api.request(
             endpoint: "/api/mobile/subjects/\(subjectId.uuidString.lowercased())/materials",
             method: .get,
+            queryItems: queryItems,
             requiresAuth: true
         )
         return response.data.map { $0.toStudyMaterial() }

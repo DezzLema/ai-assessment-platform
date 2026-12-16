@@ -1,9 +1,21 @@
 import Foundation
 import Combine
 
+enum AdminAssessmentValidationError: LocalizedError {
+    case invalid(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid(let message):
+            return message
+        }
+    }
+}
+
 struct QuestionGenerationJob: Equatable, Identifiable {
     let jobId: String
     let subjectId: UUID
+    var assessmentId: UUID?
     var status: String
     var requested: Int
     var created: Int
@@ -141,10 +153,12 @@ struct QuestionGenerationJob: Equatable, Identifiable {
         created: Int = 0,
         skipped: Int = 0,
         error: String? = nil,
-        isRestored: Bool = false
+        isRestored: Bool = false,
+        assessmentId: UUID? = nil
     ) {
         self.jobId = jobId
         self.subjectId = subjectId
+        self.assessmentId = assessmentId
         self.status = status
         self.requested = requested
         self.created = created
@@ -155,7 +169,12 @@ struct QuestionGenerationJob: Equatable, Identifiable {
         self.isRestored = isRestored
     }
 
-    init(dto: QuestionGenerationJobDto, subjectId: UUID, fallbackJobId: String = "") {
+    init(
+        dto: QuestionGenerationJobDto,
+        subjectId: UUID,
+        fallbackJobId: String = "",
+        assessmentId: UUID? = nil
+    ) {
         let dtoStatus = dto.status?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.init(
             jobId: dto.jobId.isEmpty ? fallbackJobId : dto.jobId,
@@ -164,16 +183,18 @@ struct QuestionGenerationJob: Equatable, Identifiable {
             requested: dto.requested ?? 0,
             created: dto.created ?? 0,
             skipped: dto.skipped ?? 0,
-            error: dto.error
+            error: dto.error,
+            assessmentId: assessmentId
         )
     }
 
-    init(restoredJobId: String, subjectId: UUID) {
+    init(restoredJobId: String, subjectId: UUID, assessmentId: UUID? = nil) {
         self.init(
             jobId: restoredJobId,
             subjectId: subjectId,
             status: "queued",
-            isRestored: true
+            isRestored: true,
+            assessmentId: assessmentId
         )
     }
 }
@@ -211,6 +232,7 @@ final class AdminViewModel: ObservableObject {
     private let subjectService = RemoteSubjectService.shared
 
     private let generationJobsDefaultsKey = "ai-assessment.admin.generationJobs"
+    private let generationAssessmentIdsDefaultsKey = "ai-assessment.admin.generationAssessmentIds"
     private let generationPollInterval: TimeInterval = 2
     private let generationSilenceTimeout: TimeInterval = 10 * 60
     private let generationTotalTimeout: TimeInterval = 30 * 60
@@ -394,9 +416,178 @@ final class AdminViewModel: ObservableObject {
         }
 
         if let idx = subjects.firstIndex(where: { $0.id == updated.id }) {
-            subjects[idx] = updated
+            var merged = updated
+            // Тесты предмета сохраняются отдельными запросами. Не затираем
+            // локальный список (и его счётчики) устаревшей копией экрана.
+            merged.assessments = subjects[idx].assessments
+            subjects[idx] = merged
         }
         return nil
+    }
+
+    // MARK: - CRUD тестов предмета
+
+    /// Загружает тесты предмета для админских форм и обновляет локальный список.
+    func loadAssessments(for subjectId: UUID) async throws -> [Assessment] {
+        let fetched = try await adminService.fetchAssessments(subjectId: subjectId)
+        applyAssessments(fetched, for: subjectId)
+        return subjects.first(where: { $0.id == subjectId })?.assessments ?? fetched
+    }
+
+    func createAssessment(for subjectId: UUID, from draft: Assessment) async throws -> Assessment {
+        let request = try validatedAssessmentRequest(from: draft)
+        let created = try await adminService.createAssessment(
+            subjectId: subjectId,
+            name: request.name ?? "",
+            description: request.description,
+            code: request.code,
+            status: draft.status,
+            availableFrom: draft.availableFrom,
+            availableUntil: draft.availableUntil,
+            durationMinutes: request.durationMinutes ?? draft.durationMinutes,
+            questionsCount: request.questionsCount ?? draft.questionsCount,
+            timezone: request.timezone,
+            passingScore: draft.passingScore,
+            maxAttempts: request.maxAttempts,
+            shuffleQuestions: draft.shuffleQuestions,
+            showResultsImmediately: draft.showResultsImmediately,
+            isDefault: draft.isDefault
+        )
+        upsertAssessment(created, for: subjectId)
+        if let fetched = try? await adminService.fetchAssessments(subjectId: subjectId) {
+            applyAssessments(fetched, for: subjectId)
+        }
+        return subjects.first(where: { $0.id == subjectId })?
+            .assessments.first(where: { $0.id == created.id }) ?? created
+    }
+
+    func updateAssessment(_ assessment: Assessment) async throws -> Assessment {
+        let request = try validatedAssessmentRequest(from: assessment)
+        let updated = try await adminService.updateAssessment(
+            assessmentId: assessment.id,
+            request: request
+        )
+        upsertAssessment(updated, for: updated.subjectId)
+        if let fetched = try? await adminService.fetchAssessments(subjectId: updated.subjectId) {
+            applyAssessments(fetched, for: updated.subjectId)
+        }
+        return subjects.first(where: { $0.id == updated.subjectId })?
+            .assessments.first(where: { $0.id == updated.id }) ?? updated
+    }
+
+    func deleteAssessment(_ assessment: Assessment) async throws {
+        if assessment.isDefault {
+            throw AdminAssessmentValidationError.invalid(
+                "Нельзя удалить тест по умолчанию. Сначала назначьте другой тест основным."
+            )
+        }
+        if let completedAttempts = assessment.completedAttempts, completedAttempts > 0 {
+            throw AdminAssessmentValidationError.invalid(
+                "Нельзя удалить тест, по которому уже есть попытки студентов."
+            )
+        }
+        if let subject = subjects.first(where: { $0.id == assessment.subjectId }),
+           subject.assessments.count <= 1 {
+            throw AdminAssessmentValidationError.invalid("У дисциплины должен остаться хотя бы один тест.")
+        }
+
+        try await adminService.deleteAssessment(assessmentId: assessment.id)
+        if let idx = subjects.firstIndex(where: { $0.id == assessment.subjectId }) {
+            subjects[idx].assessments.removeAll(where: { $0.id == assessment.id })
+        }
+        if let fetched = try? await adminService.fetchAssessments(subjectId: assessment.subjectId) {
+            applyAssessments(fetched, for: assessment.subjectId)
+        }
+    }
+
+    func validatedAssessmentRequest(
+        from assessment: Assessment
+    ) throws -> AdminAssessmentRequestDto {
+        let name = assessment.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            throw AdminAssessmentValidationError.invalid("Укажите название теста.")
+        }
+        guard (1...1440).contains(assessment.durationMinutes) else {
+            throw AdminAssessmentValidationError.invalid("Длительность теста должна быть от 1 до 1440 минут.")
+        }
+        guard (1...500).contains(assessment.questionsCount) else {
+            throw AdminAssessmentValidationError.invalid("Количество вопросов должно быть от 1 до 500.")
+        }
+        guard assessment.passingScore >= 0, assessment.passingScore <= 100 else {
+            throw AdminAssessmentValidationError.invalid("Проходной балл должен быть от 0 до 100.")
+        }
+        if let maxAttempts = assessment.maxAttempts, maxAttempts < 1 {
+            throw AdminAssessmentValidationError.invalid("Лимит попыток должен быть не меньше 1.")
+        }
+        if let from = assessment.availableFrom,
+           let until = assessment.availableUntil,
+           until < from {
+            throw AdminAssessmentValidationError.invalid(
+                "Дата окончания теста не может быть раньше даты начала."
+            )
+        }
+        let timezone = assessment.timezone.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !timezone.isEmpty else {
+            throw AdminAssessmentValidationError.invalid("Укажите часовой пояс теста.")
+        }
+
+        return AdminAssessmentRequestDto(
+            name: name,
+            description: Self.normalizedOptionalText(assessment.description),
+            code: Self.normalizedOptionalText(assessment.code),
+            status: assessment.status.rawValue,
+            availableFrom: Self.isoString(assessment.availableFrom),
+            availableUntil: Self.isoString(assessment.availableUntil),
+            durationMinutes: assessment.durationMinutes,
+            questionsCount: assessment.questionsCount,
+            timezone: timezone,
+            passingScore: NSDecimalNumber(decimal: assessment.passingScore).doubleValue,
+            maxAttempts: assessment.maxAttempts,
+            shuffleQuestions: assessment.shuffleQuestions,
+            showResultsImmediately: assessment.showResultsImmediately,
+            isDefault: assessment.isDefault
+        )
+    }
+
+    private static func normalizedOptionalText(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func isoString(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    private func upsertAssessment(_ assessment: Assessment, for subjectId: UUID) {
+        guard let idx = subjects.firstIndex(where: { $0.id == subjectId }) else { return }
+        if let assessmentIdx = subjects[idx].assessments.firstIndex(where: { $0.id == assessment.id }) {
+            let old = subjects[idx].assessments[assessmentIdx]
+            var merged = assessment
+            merged.completedAttempts = assessment.completedAttempts ?? old.completedAttempts
+            merged.bestScore = assessment.bestScore ?? old.bestScore
+            subjects[idx].assessments[assessmentIdx] = merged
+        } else {
+            subjects[idx].assessments.append(assessment)
+        }
+    }
+
+    private func applyAssessments(_ fetched: [Assessment], for subjectId: UUID) {
+        guard let idx = subjects.firstIndex(where: { $0.id == subjectId }) else { return }
+        let existing = Dictionary(
+            uniqueKeysWithValues: subjects[idx].assessments.map { ($0.id, $0) }
+        )
+        subjects[idx].assessments = fetched.map { fetchedAssessment in
+            var merged = fetchedAssessment
+            if let old = existing[fetchedAssessment.id] {
+                merged.completedAttempts = fetchedAssessment.completedAttempts ?? old.completedAttempts
+                merged.bestScore = fetchedAssessment.bestScore ?? old.bestScore
+            }
+            return merged
+        }
     }
 
     /// Глобальные настройки ИИ сохраняются отдельно от параметров дисциплины.
@@ -495,19 +686,24 @@ final class AdminViewModel: ObservableObject {
 
     // MARK: - Генерация вопросов
 
-    func startGeneration(for subjectId: UUID, count: Int) async {
+    func startGeneration(for subjectId: UUID, count: Int, assessmentId: UUID? = nil) async {
         guard (1...50).contains(count) else {
             generationErrors[subjectId] = "Укажите количество вопросов от 1 до 50."
             return
         }
-        guard subjects.contains(where: { $0.id == subjectId }) else { return }
+        guard let subject = subjects.first(where: { $0.id == subjectId }) else { return }
+        if let assessmentId,
+           !subject.assessments.contains(where: { $0.id == assessmentId }) {
+            generationErrors[subjectId] = "Выбранный тест не найден у дисциплины."
+            return
+        }
         guard !startingGenerationSubjectIds.contains(subjectId) else { return }
 
         if let existingJob = generationJobs[subjectId], !existingJob.isTerminal {
             if existingJob.jobId.isEmpty {
                 generationErrors[subjectId] = "Задача генерации уже запускается. Дождитесь ответа сервера."
             } else {
-                generationErrors[subjectId] = "Предыдущая задача генерации не завершена. Дождитесь её завершения или отмените её."
+                generationErrors[subjectId] = "Предыдущая задача генерации не завершена (в том числе в другом тесте). Дождитесь её завершения или отмените её."
             }
             return
         }
@@ -519,12 +715,17 @@ final class AdminViewModel: ObservableObject {
             jobId: "",
             subjectId: subjectId,
             status: "queued",
-            requested: count
+            requested: count,
+            assessmentId: assessmentId
         )
         defer { startingGenerationSubjectIds.remove(subjectId) }
 
         do {
-            let dto = try await adminService.startQuestionGeneration(subjectId: subjectId, count: count)
+            let dto = try await adminService.startQuestionGeneration(
+                subjectId: subjectId,
+                count: count,
+                assessmentId: assessmentId
+            )
 
             guard subjects.contains(where: { $0.id == subjectId }),
                   let currentJob = generationJobs[subjectId],
@@ -539,7 +740,12 @@ final class AdminViewModel: ObservableObject {
                 return
             }
 
-            let job = QuestionGenerationJob(dto: dto, subjectId: subjectId, fallbackJobId: jobId)
+            let job = QuestionGenerationJob(
+                dto: dto,
+                subjectId: subjectId,
+                fallbackJobId: jobId,
+                assessmentId: assessmentId
+            )
             applyGenerationJob(job)
 
             if job.isUnknownStatus {
@@ -592,7 +798,12 @@ final class AdminViewModel: ObservableObject {
                 return
             }
 
-            let job = QuestionGenerationJob(dto: dto, subjectId: subjectId, fallbackJobId: currentJob.jobId)
+            let job = QuestionGenerationJob(
+                dto: dto,
+                subjectId: subjectId,
+                fallbackJobId: currentJob.jobId,
+                assessmentId: currentJob.assessmentId
+            )
             applyGenerationJob(job)
 
             if job.isUnknownStatus {
@@ -727,7 +938,12 @@ final class AdminViewModel: ObservableObject {
                 }
 
                 lastResponseAt = Date()
-                let job = QuestionGenerationJob(dto: dto, subjectId: subjectId, fallbackJobId: jobId)
+                let job = QuestionGenerationJob(
+                    dto: dto,
+                    subjectId: subjectId,
+                    fallbackJobId: jobId,
+                    assessmentId: generationJobs[subjectId]?.assessmentId
+                )
                 applyGenerationJob(job)
 
                 if job.isTerminal {
@@ -834,12 +1050,29 @@ final class AdminViewModel: ObservableObject {
         var stored = loadPersistedGenerationJobs()
         stored[job.subjectId.uuidString] = job.jobId
         savePersistedGenerationJobs(stored)
+
+        let key = job.subjectId.uuidString
+        var scopes = loadPersistedGenerationAssessmentIds()
+        if let assessmentId = job.assessmentId {
+            scopes[key] = assessmentId.uuidString.lowercased()
+        } else {
+            scopes.removeValue(forKey: key)
+        }
+        savePersistedGenerationAssessmentIds(scopes)
     }
 
     private func removePersistedGenerationJob(for subjectId: UUID) {
+        let key = subjectId.uuidString
         var stored = loadPersistedGenerationJobs()
-        guard stored.removeValue(forKey: subjectId.uuidString) != nil else { return }
-        savePersistedGenerationJobs(stored)
+        let removedJob = stored.removeValue(forKey: key) != nil
+        if removedJob {
+            savePersistedGenerationJobs(stored)
+        }
+
+        var scopes = loadPersistedGenerationAssessmentIds()
+        if scopes.removeValue(forKey: key) != nil {
+            savePersistedGenerationAssessmentIds(scopes)
+        }
     }
 
     private func loadPersistedGenerationJobs() -> [String: String] {
@@ -852,6 +1085,19 @@ final class AdminViewModel: ObservableObject {
             UserDefaults.standard.removeObject(forKey: generationJobsDefaultsKey)
         } else {
             UserDefaults.standard.set(stored, forKey: generationJobsDefaultsKey)
+        }
+    }
+
+    private func loadPersistedGenerationAssessmentIds() -> [String: String] {
+        let raw = UserDefaults.standard.dictionary(forKey: generationAssessmentIdsDefaultsKey) ?? [:]
+        return raw.compactMapValues { $0 as? String }
+    }
+
+    private func savePersistedGenerationAssessmentIds(_ stored: [String: String]) {
+        if stored.isEmpty {
+            UserDefaults.standard.removeObject(forKey: generationAssessmentIdsDefaultsKey)
+        } else {
+            UserDefaults.standard.set(stored, forKey: generationAssessmentIdsDefaultsKey)
         }
     }
 
@@ -883,6 +1129,21 @@ final class AdminViewModel: ObservableObject {
         if storedChanged {
             savePersistedGenerationJobs(stored)
         }
+
+        var scopes = loadPersistedGenerationAssessmentIds()
+        var scopesChanged = false
+        for key in Array(scopes.keys) {
+            guard let subjectId = UUID(uuidString: key),
+                  subjectIds.contains(subjectId),
+                  stored[key] != nil else {
+                scopes.removeValue(forKey: key)
+                scopesChanged = true
+                continue
+            }
+        }
+        if scopesChanged {
+            savePersistedGenerationAssessmentIds(scopes)
+        }
     }
 
     private func restoreGenerationJobs() {
@@ -898,9 +1159,12 @@ final class AdminViewModel: ObservableObject {
                 continue
             }
 
+            let assessmentIds = loadPersistedGenerationAssessmentIds()
+            let assessmentId = assessmentIds[key].flatMap(UUID.init(uuidString:))
             generationJobs[subjectId] = QuestionGenerationJob(
                 restoredJobId: jobId,
-                subjectId: subjectId
+                subjectId: subjectId,
+                assessmentId: assessmentId
             )
             startGenerationPolling(for: subjectId, jobId: jobId, immediate: true)
         }
@@ -940,16 +1204,24 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
-    func fetchMaterials(for subjectId: UUID) async -> [StudyMaterial] {
-        (try? await subjectService.fetchMaterials(for: subjectId)) ?? []
+    func fetchMaterials(for subjectId: UUID, assessmentId: UUID? = nil) async -> [StudyMaterial] {
+        (try? await subjectService.fetchMaterials(for: subjectId, assessmentId: assessmentId)) ?? []
     }
 
-    func uploadMaterialFile(subjectId: UUID, fileURL: URL) async throws -> StudyMaterial {
-        try await adminService.uploadMaterialFile(subjectId: subjectId, fileURL: fileURL)
+    func uploadMaterialFile(
+        subjectId: UUID,
+        fileURL: URL,
+        assessmentId: UUID? = nil
+    ) async throws -> StudyMaterial {
+        try await adminService.uploadMaterialFile(
+            subjectId: subjectId,
+            fileURL: fileURL,
+            assessmentId: assessmentId
+        )
     }
 
-    func deleteMaterial(materialId: UUID) async throws {
-        try await adminService.deleteMaterial(materialId: materialId)
+    func deleteMaterial(materialId: UUID, assessmentId: UUID? = nil) async throws {
+        try await adminService.deleteMaterial(materialId: materialId, assessmentId: assessmentId)
     }
 
     /// Скачивание материала во временный файл для предпросмотра/шаринга.

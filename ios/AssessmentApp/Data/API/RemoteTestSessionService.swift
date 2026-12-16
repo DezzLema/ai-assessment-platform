@@ -16,7 +16,36 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         guard let user = localDB.fetchCurrentUserProfile() else {
             throw Self.error("Пользователь не найден")
         }
-        let assessment = cachedSubject.toDomain()
+        let cachedDomain = cachedSubject.toDomain()
+        // Выбранный тест мог прийти из свежего bootstrap, а кэш мог быть
+        // сохранён до появления assessments. Объединяем оба источника:
+        // описание из свежего bootstrap важнее, а тесты, которых там нет,
+        // остаются доступными из кэша.
+        let freshByID = Dictionary(
+            subject.assessments.map { ($0.id, $0) },
+            uniquingKeysWith: { _, fresh in fresh }
+        )
+        var assessments = cachedDomain.assessments.map { freshByID[$0.id] ?? $0 }
+        let cachedIDs = Set(assessments.map(\.id))
+        assessments.append(contentsOf: subject.assessments.filter { !cachedIDs.contains($0.id) })
+
+        let requestedAssessmentID = subject.assessmentId
+            ?? assessments.first(where: \.isDefault)?.id
+            ?? assessments.first?.id
+        let selectedAssessment = requestedAssessmentID.flatMap { selectedId in
+            assessments.first(where: { $0.id == selectedId })
+        }
+        // Если сервер уже прислал список тестов, но выбранного в нём нет,
+        // это устаревший выбор. Не подменяем его молча первым тестом.
+        if let requestedAssessmentID, !assessments.isEmpty, selectedAssessment == nil {
+            throw Self.error("Тест не найден")
+        }
+        let assessment = selectedAssessment.map { cachedDomain.scoped(to: $0) } ?? cachedDomain
+        // Старые попытки без assessment_id относятся к тесту по умолчанию
+        // (так же, как legacy-вопросы и legacy-материалы на сервере).
+        let selectedIsDefault = selectedAssessment?.isDefault
+            ?? (assessment.assessments.isEmpty || assessment.assessmentId == nil)
+        let includeLegacyAttempts = selectedIsDefault
         let userID = user.id
         let now = Date()
         let assessmentID = assessment.assessmentId ?? assessment.id
@@ -56,18 +85,31 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             throw Self.error("Срок сдачи истёк")
         }
         if let maxAttempts = assessment.maxAttempts {
-            let used = localDB.countAttempts(subjectId: assessment.id, userId: userID)
+            let used = localDB.countAttempts(
+                subjectId: assessment.id,
+                userId: userID,
+                assessmentId: assessment.assessmentId,
+                includeUnscoped: includeLegacyAttempts
+            )
             if used >= maxAttempts {
                 throw Self.error("Использованы все попытки")
             }
         }
 
-        let bank = await selectQuestionBank(for: assessment)
+        let bank = await selectQuestionBank(
+            for: assessment,
+            fallbackToSubjectCache: includeLegacyAttempts
+        )
         guard !bank.isEmpty else {
             throw Self.error("Вопросы ещё не добавлены. Администратор может сгенерировать их по материалу")
         }
 
-        let attemptNumber = localDB.maxAttemptNumber(subjectId: assessment.id, userId: userID) + 1
+        let attemptNumber = localDB.maxAttemptNumber(
+            subjectId: assessment.id,
+            userId: userID,
+            assessmentId: assessment.assessmentId,
+            includeUnscoped: includeLegacyAttempts
+        ) + 1
         let attemptID = localDB.createAttempt(
             userId: userID,
             subject: assessment,
@@ -82,14 +124,28 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         return session
     }
 
-    private func selectQuestionBank(for subject: Subject) async -> [TestQuestion] {
+    private func selectQuestionBank(
+        for subject: Subject,
+        fallbackToSubjectCache: Bool
+    ) async -> [TestQuestion] {
         var bank: [TestQuestion]
         do {
             // Серверный список имеет приоритет и используется как есть, даже если
             // он пуст: локальный кэш подмешивается только при ошибке запроса.
-            bank = try await subjectService.fetchSubjectQuestions(for: subject.id)
+            bank = try await subjectService.fetchSubjectQuestions(
+                for: subject.id,
+                assessmentId: subject.assessmentId
+            )
         } catch {
-            bank = subjectService.cachedQuestions(for: subject.id) ?? []
+            bank = subjectService.cachedQuestions(
+                for: subject.id,
+                assessmentId: subject.assessmentId
+            ) ?? []
+            // Bootstrap-вопросы не содержат assessment_id. Они подходят только
+            // как офлайн-fallback для legacy-предмета или теста по умолчанию.
+            if bank.isEmpty, fallbackToSubjectCache {
+                bank = subjectService.cachedQuestions(for: subject.id) ?? []
+            }
         }
 
         let limit = max(subject.totalQuestions, 1)

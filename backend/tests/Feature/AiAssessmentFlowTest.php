@@ -321,8 +321,8 @@ class AiAssessmentFlowTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('data.question.pointResults', [
-                ['position' => 1, 'status' => 'full', 'evidence' => 'Первое свойство системы'],
-                ['position' => 2, 'status' => 'partial', 'evidence' => 'Второе свойство'],
+                ['position' => 1, 'text' => 'Первое свойство системы', 'weight' => 1, 'status' => 'full', 'evidence' => 'Первое свойство системы'],
+                ['position' => 2, 'text' => 'Второе свойство системы', 'weight' => 1, 'status' => 'partial', 'evidence' => 'Второе свойство'],
             ]);
 
         $stored = AttemptQuestion::query()
@@ -330,8 +330,8 @@ class AiAssessmentFlowTest extends TestCase
             ->firstOrFail()
             ->point_results;
         $this->assertSame([
-            ['position' => 1, 'status' => 'full', 'evidence' => 'Первое свойство системы'],
-            ['position' => 2, 'status' => 'partial', 'evidence' => 'Второе свойство'],
+            ['position' => 1, 'text' => 'Первое свойство системы', 'weight' => 1, 'status' => 'full', 'evidence' => 'Первое свойство системы'],
+            ['position' => 2, 'text' => 'Второе свойство системы', 'weight' => 1, 'status' => 'partial', 'evidence' => 'Второе свойство'],
         ], $stored);
 
         $this->actingAs($user)
@@ -384,7 +384,7 @@ class AiAssessmentFlowTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('data.question.pointResults', [
-                ['position' => 1, 'status' => 'none', 'evidence' => ''],
+                ['position' => 1, 'text' => 'Свойство системы', 'weight' => 1, 'status' => 'none', 'evidence' => ''],
             ]);
     }
 
@@ -425,8 +425,8 @@ class AiAssessmentFlowTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('data.question.pointResults', [
-                ['position' => 1, 'status' => 'full', 'evidence' => ''],
-                ['position' => 2, 'status' => 'none', 'evidence' => ''],
+                ['position' => 1, 'text' => 'Первое свойство системы', 'weight' => 1, 'status' => 'full', 'evidence' => ''],
+                ['position' => 2, 'text' => 'Второе свойство системы', 'weight' => 1, 'status' => 'none', 'evidence' => ''],
             ]);
 
         $this->actingAs($user)

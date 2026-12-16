@@ -715,6 +715,12 @@ struct SubjectSettingsEditorView: View {
     @State private var downloadedFileURL: URL?
     @State private var isSaving = false
     @State private var saveError: String?
+    @State private var selectedAssessmentId: UUID?
+    @State private var isLoadingAssessments = false
+    @State private var assessmentError: String?
+    @State private var editingAssessment: Assessment?
+    @State private var pendingAssessmentDeletion: Assessment?
+    @State private var assessmentActionInProgress = false
     
     var body: some View {
         Form {
@@ -724,6 +730,76 @@ struct SubjectSettingsEditorView: View {
                         .font(.callout)
                         .foregroundStyle(.red)
                 }
+            }
+
+            Section("Тесты дисциплины") {
+                if let assessmentError {
+                    Text(assessmentError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                if isLoadingAssessments {
+                    ProgressView()
+                } else if subject.assessments.isEmpty {
+                    Text("У дисциплины пока нет тестов.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(subject.assessments) { assessment in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(assessment.name)
+                                        .font(.subheadline)
+                                    if assessment.isDefault {
+                                        Text("Основной")
+                                            .font(.caption2)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(themeManager.accentColor.opacity(0.15))
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                Text(assessment.statusTitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                editingAssessment = assessment
+                            } label: {
+                                Image(systemName: "pencil")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Редактировать тест")
+
+                            if !assessment.isDefault {
+                                Button {
+                                    Task { await makeDefault(assessment) }
+                                } label: {
+                                    Image(systemName: "star")
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(assessmentActionInProgress)
+                                .accessibilityLabel("Сделать тестом по умолчанию")
+
+                                Button(role: .destructive) {
+                                    pendingAssessmentDeletion = assessment
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(assessmentActionInProgress)
+                                .accessibilityLabel("Удалить тест")
+                            }
+                        }
+                    }
+                }
+                Button {
+                    editingAssessment = newAssessmentDraft()
+                } label: {
+                    Label("Добавить тест", systemImage: "plus.circle")
+                }
+                .disabled(assessmentActionInProgress)
             }
 
             Section("Параметры тестирования") {
@@ -752,6 +828,13 @@ struct SubjectSettingsEditorView: View {
             }
             
             Section("Учебные материалы") {
+                if !subject.assessments.isEmpty {
+                    Picker("Тест", selection: $selectedAssessmentId) {
+                        ForEach(subject.assessments) { assessment in
+                            Text(assessment.name).tag(Optional(assessment.id))
+                        }
+                    }
+                }
                 if let materialError {
                     Text(materialError)
                         .font(.caption)
@@ -812,9 +895,22 @@ struct SubjectSettingsEditorView: View {
         .navigationTitle("Настройка дисциплины")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            isLoadingMaterials = true
-            materials = await adminVM.fetchMaterials(for: subject.id)
-            isLoadingMaterials = false
+            await loadAssessments()
+            await reloadMaterials()
+        }
+        .onChange(of: selectedAssessmentId) { _, _ in
+            Task { await reloadMaterials() }
+        }
+        .fullScreenCover(item: $editingAssessment) { assessment in
+            NavigationStack {
+                AssessmentEditorView(
+                    draft: assessment,
+                    isNew: !subject.assessments.contains(where: { $0.id == assessment.id }),
+                    adminVM: adminVM
+                ) { saved in
+                    Task { await handleSavedAssessment(saved) }
+                }
+            }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -841,6 +937,23 @@ struct SubjectSettingsEditorView: View {
                 .disabled(isSaving)
             }
         }
+        .confirmationDialog(
+            "Удалить тест «\(pendingAssessmentDeletion?.name ?? "")»?",
+            isPresented: Binding(
+                get: { pendingAssessmentDeletion != nil },
+                set: { if !$0 { pendingAssessmentDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Удалить", role: .destructive) {
+                guard let assessment = pendingAssessmentDeletion else { return }
+                pendingAssessmentDeletion = nil
+                Task { await deleteAssessment(assessment) }
+            }
+            Button("Отмена", role: .cancel) {
+                pendingAssessmentDeletion = nil
+            }
+        }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.pdf, .plainText, .data],
@@ -859,6 +972,103 @@ struct SubjectSettingsEditorView: View {
             }
         }
     }
+
+    private func loadAssessments() async {
+        isLoadingAssessments = true
+        assessmentError = nil
+        do {
+            let loaded = try await adminVM.loadAssessments(for: subject.id)
+            subject.assessments = loaded
+            if let selectedAssessmentId,
+               loaded.contains(where: { $0.id == selectedAssessmentId }) {
+                // Выбор сохраняем.
+            } else {
+                self.selectedAssessmentId = subject.defaultAssessment?.id
+            }
+        } catch {
+            assessmentError = error.localizedDescription
+        }
+        isLoadingAssessments = false
+    }
+
+    private func reloadMaterials() async {
+        isLoadingMaterials = true
+        materialError = nil
+        materials = await adminVM.fetchMaterials(
+            for: subject.id,
+            assessmentId: selectedAssessmentId
+        )
+        isLoadingMaterials = false
+    }
+
+    private func newAssessmentDraft() -> Assessment {
+        Assessment(
+            id: UUID(),
+            subjectId: subject.id,
+            name: "",
+            description: nil,
+            isDefault: subject.assessments.isEmpty,
+            code: nil,
+            status: .draft,
+            availableFrom: nil,
+            availableUntil: nil,
+            durationMinutes: subject.timeLimitMinutes,
+            questionsCount: max(1, subject.totalQuestions),
+            timezone: subject.timezone,
+            passingScore: subject.passingScore,
+            maxAttempts: subject.maxAttempts,
+            shuffleQuestions: subject.shuffleQuestions,
+            showResultsImmediately: subject.showResultsImmediately,
+            questionsTotal: 0,
+            materialsTotal: 0,
+            createdBy: nil,
+            publishedAt: nil,
+            createdAt: nil,
+            updatedAt: nil
+        )
+    }
+
+    private func handleSavedAssessment(_ saved: Assessment) async {
+        assessmentError = nil
+        if let updated = adminVM.subjects
+            .first(where: { $0.id == subject.id })?
+            .assessments {
+            subject.assessments = updated
+        }
+        selectedAssessmentId = saved.id
+        editingAssessment = nil
+        await reloadMaterials()
+    }
+
+    private func makeDefault(_ assessment: Assessment) async {
+        assessmentActionInProgress = true
+        assessmentError = nil
+        defer { assessmentActionInProgress = false }
+        var updated = assessment
+        updated.isDefault = true
+        do {
+            _ = try await adminVM.updateAssessment(updated)
+            await loadAssessments()
+        } catch {
+            assessmentError = error.localizedDescription
+        }
+    }
+
+    private func deleteAssessment(_ assessment: Assessment) async {
+        assessmentActionInProgress = true
+        assessmentError = nil
+        defer { assessmentActionInProgress = false }
+        do {
+            try await adminVM.deleteAssessment(assessment)
+            if selectedAssessmentId == assessment.id {
+                selectedAssessmentId = nil
+            }
+            await loadAssessments()
+            await reloadMaterials()
+        } catch {
+            assessmentError = error.localizedDescription
+        }
+    }
     
     private func downloadMaterial(_ material: StudyMaterial) async {
         downloadingMaterialId = material.id
@@ -875,7 +1085,11 @@ struct SubjectSettingsEditorView: View {
         isUploadingMaterial = true
         materialError = nil
         do {
-            let uploaded = try await adminVM.uploadMaterialFile(subjectId: subject.id, fileURL: url)
+            let uploaded = try await adminVM.uploadMaterialFile(
+                subjectId: subject.id,
+                fileURL: url,
+                assessmentId: selectedAssessmentId
+            )
             materials.append(uploaded)
         } catch {
             materialError = error.localizedDescription
@@ -887,12 +1101,207 @@ struct SubjectSettingsEditorView: View {
         for idx in offsets {
             let item = materials[idx]
             do {
-                try await adminVM.deleteMaterial(materialId: item.id)
+                try await adminVM.deleteMaterial(
+                    materialId: item.id,
+                    assessmentId: selectedAssessmentId
+                )
                 materials.remove(at: idx)
             } catch {
                 materialError = error.localizedDescription
             }
         }
+    }
+}
+
+// Редактор теста внутри дисциплины (создание и изменение параметров).
+private struct AssessmentEditorView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: Assessment
+    @ObservedObject var adminVM: AdminViewModel
+    private let isNew: Bool
+    private let onSaved: (Assessment) -> Void
+
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    init(
+        draft: Assessment,
+        isNew: Bool,
+        adminVM: AdminViewModel,
+        onSaved: @escaping (Assessment) -> Void
+    ) {
+        self._draft = State(initialValue: draft)
+        self.isNew = isNew
+        self.adminVM = adminVM
+        self.onSaved = onSaved
+    }
+
+    var body: some View {
+        Form {
+            if let errorMessage {
+                Section {
+                    Text(errorMessage)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            Section("Основное") {
+                TextField("Название теста", text: $draft.name)
+                TextField(
+                    "Описание",
+                    text: Binding(
+                        get: { draft.description ?? "" },
+                        set: { newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            draft.description = trimmed.isEmpty ? nil : newValue
+                        }
+                    ),
+                    axis: .vertical
+                )
+                TextField(
+                    "Код (необязательно)",
+                    text: Binding(
+                        get: { draft.code ?? "" },
+                        set: { newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            draft.code = trimmed.isEmpty ? nil : trimmed
+                        }
+                    )
+                )
+                Picker("Статус", selection: $draft.status) {
+                    Text("Черновик").tag(AssessmentStatus.draft)
+                    Text("Опубликован").tag(AssessmentStatus.published)
+                    Text("В архиве").tag(AssessmentStatus.archived)
+                }
+                Toggle("Тест по умолчанию", isOn: $draft.isDefault)
+            }
+
+            Section("Параметры прохождения") {
+                Stepper(
+                    "Длительность: \(draft.durationMinutes) мин",
+                    value: $draft.durationMinutes,
+                    in: 1...1440,
+                    step: 5
+                )
+                Stepper(
+                    "Вопросов в тесте: \(draft.questionsCount)",
+                    value: $draft.questionsCount,
+                    in: 1...500
+                )
+                Stepper(
+                    "Проходной балл: \(passingScoreValue.wrappedValue)",
+                    value: passingScoreValue,
+                    in: 0...100
+                )
+                Toggle(
+                    "Ограничить число попыток",
+                    isOn: Binding(
+                        get: { draft.maxAttempts != nil },
+                        set: { draft.maxAttempts = $0 ? (draft.maxAttempts ?? 1) : nil }
+                    )
+                )
+                if draft.maxAttempts != nil {
+                    Stepper(
+                        "Попыток: \(draft.maxAttempts ?? 1)",
+                        value: Binding(
+                            get: { draft.maxAttempts ?? 1 },
+                            set: { draft.maxAttempts = $0 }
+                        ),
+                        in: 1...100
+                    )
+                }
+                Toggle("Перемешивать вопросы", isOn: $draft.shuffleQuestions)
+                Toggle("Показывать результат сразу", isOn: $draft.showResultsImmediately)
+                TextField("Часовой пояс", text: $draft.timezone)
+            }
+
+            Section("Доступность") {
+                Toggle(
+                    "Ограничить дату начала",
+                    isOn: Binding(
+                        get: { draft.availableFrom != nil },
+                        set: { draft.availableFrom = $0 ? Date() : nil }
+                    )
+                )
+                if draft.availableFrom != nil {
+                    DatePicker(
+                        "Начало",
+                        selection: Binding(
+                            get: { draft.availableFrom ?? Date() },
+                            set: { draft.availableFrom = $0 }
+                        ),
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                }
+                Toggle(
+                    "Ограничить дату окончания",
+                    isOn: Binding(
+                        get: { draft.availableUntil != nil },
+                        set: { draft.availableUntil = $0 ? Date() : nil }
+                    )
+                )
+                if draft.availableUntil != nil {
+                    DatePicker(
+                        "Окончание",
+                        selection: Binding(
+                            get: { draft.availableUntil ?? Date() },
+                            set: { draft.availableUntil = $0 }
+                        ),
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                }
+            }
+        }
+        .navigationTitle(isNew ? "Новый тест" : "Параметры теста")
+        .navigationBarTitleDisplayMode(.inline)
+        .disabled(isSaving)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Отмена") {
+                    dismiss()
+                }
+                .disabled(isSaving)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await save() }
+                } label: {
+                    if isSaving {
+                        ProgressView()
+                    } else {
+                        Text("Сохранить")
+                    }
+                }
+                .fontWeight(.semibold)
+                .disabled(isSaving)
+            }
+        }
+    }
+
+    private var passingScoreValue: Binding<Int> {
+        Binding(
+            get: { NSDecimalNumber(decimal: draft.passingScore).intValue },
+            set: { draft.passingScore = Decimal($0) }
+        )
+    }
+
+    private func save() async {
+        isSaving = true
+        errorMessage = nil
+        do {
+            let saved: Assessment
+            if isNew {
+                saved = try await adminVM.createAssessment(for: draft.subjectId, from: draft)
+            } else {
+                saved = try await adminVM.updateAssessment(draft)
+            }
+            onSaved(saved)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isSaving = false
     }
 }
 

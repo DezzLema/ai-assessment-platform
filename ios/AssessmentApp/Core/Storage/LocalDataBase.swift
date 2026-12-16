@@ -85,6 +85,9 @@ final class CachedSubjectEntity {
     var bestScore: Int?
     var selectedModel: String
     var systemPrompt: String
+    /// Список тестов предмета в JSON. Отдельная колонка, а не массив SwiftData,
+    /// чтобы старые базы мигрировали без ручной схемы.
+    var assessmentsData: Data?
     var updatedAt: Date
     
     init(from subject: Subject) {
@@ -107,11 +110,14 @@ final class CachedSubjectEntity {
         self.bestScore = subject.bestScore
         self.selectedModel = subject.selectedModel
         self.systemPrompt = subject.systemPrompt
+        self.assessmentsData = try? JSONEncoder().encode(subject.assessments)
         self.updatedAt = Date()
     }
     
     func toDomain() -> Subject {
-        Subject(
+        let assessments = assessmentsData
+            .flatMap { try? JSONDecoder().decode([Assessment].self, from: $0) } ?? []
+        return Subject(
             id: id,
             assessmentId: assessmentId,
             code: code,
@@ -130,7 +136,8 @@ final class CachedSubjectEntity {
             completedAttempts: completedAttempts,
             bestScore: bestScore,
             selectedModel: selectedModel,
-            systemPrompt: systemPrompt
+            systemPrompt: systemPrompt,
+            assessments: assessments
         )
     }
 }
@@ -475,18 +482,38 @@ final class LocalDatabaseManager {
         return (try? context.fetch(descriptor)) ?? []
     }
 
-    func countAttempts(subjectId: UUID, userId: UUID) -> Int {
+    func countAttempts(
+        subjectId: UUID,
+        userId: UUID,
+        assessmentId: UUID? = nil,
+        includeUnscoped: Bool = false
+    ) -> Int {
         let descriptor = FetchDescriptor<CachedAttemptEntity>(
             predicate: #Predicate { $0.subjectId == subjectId && $0.userId == userId }
         )
-        return (try? context.fetchCount(descriptor)) ?? 0
+        let attempts = (try? context.fetch(descriptor)) ?? []
+        guard let assessmentId else { return attempts.count }
+        return attempts.filter {
+            $0.assessmentId == assessmentId || (includeUnscoped && $0.assessmentId == nil)
+        }.count
     }
 
-    func maxAttemptNumber(subjectId: UUID, userId: UUID) -> Int {
+    func maxAttemptNumber(
+        subjectId: UUID,
+        userId: UUID,
+        assessmentId: UUID? = nil,
+        includeUnscoped: Bool = false
+    ) -> Int {
         let descriptor = FetchDescriptor<CachedAttemptEntity>(
             predicate: #Predicate { $0.subjectId == subjectId && $0.userId == userId }
         )
-        return ((try? context.fetch(descriptor)) ?? []).map(\.attemptNumber).max() ?? 0
+        let attempts = (try? context.fetch(descriptor)) ?? []
+        let scoped = assessmentId.map { id in
+            attempts.filter {
+                $0.assessmentId == id || (includeUnscoped && $0.assessmentId == nil)
+            }
+        } ?? attempts
+        return scoped.map(\.attemptNumber).max() ?? 0
     }
 
     func closeExpiredAttempt(attemptId: UUID, at: Date = Date()) {

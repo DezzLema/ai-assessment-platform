@@ -328,6 +328,7 @@ struct QuestionPointDto: Codable {
 struct QuestionDto: Decodable {
     let id: String
     let subjectId: String?
+    let assessmentId: String?
     let text: String
     let type: String?
     let maxScore: Double?
@@ -349,6 +350,7 @@ struct QuestionDto: Decodable {
 
         return TestQuestion(
             id: qUUID,
+            assessmentId: assessmentId.flatMap { UUID(uuidString: $0) },
             subjectId: sUUID,
             number: number,
             text: text,
@@ -360,6 +362,139 @@ struct QuestionDto: Decodable {
             answerFormat: .text,
             status: .notAnswered
         )
+    }
+}
+
+struct AssessmentDto: Decodable {
+    let id: String
+    let subjectId: String
+    let name: String
+    let description: String?
+    let isDefault: Bool?
+    let code: String?
+    let status: String?
+    let availableFrom: String?
+    let availableUntil: String?
+    let durationMinutes: Int?
+    let questionsCount: Int?
+    let timezone: String?
+    let passingScore: Double?
+    let maxAttempts: Int?
+    let shuffleQuestions: Bool?
+    let showResultsImmediately: Bool?
+    let questionsTotal: Int?
+    let materialsTotal: Int?
+    let createdBy: FlexibleStringID?
+    let publishedAt: String?
+    let createdAt: String?
+    let updatedAt: String?
+
+    func toDomain() -> Assessment {
+        Assessment(
+            id: UUID(uuidString: id) ?? UUID(),
+            subjectId: UUID(uuidString: subjectId) ?? UUID(),
+            name: name,
+            description: description,
+            isDefault: isDefault ?? false,
+            code: code,
+            status: AssessmentStatus(rawValue: (status ?? "draft").lowercased()) ?? .draft,
+            availableFrom: MobileDateParser.parse(availableFrom),
+            availableUntil: MobileDateParser.parse(availableUntil),
+            durationMinutes: durationMinutes ?? 20,
+            questionsCount: questionsCount ?? 10,
+            timezone: timezone ?? "Europe/Samara",
+            passingScore: Decimal(passingScore ?? 60.0),
+            maxAttempts: maxAttempts,
+            shuffleQuestions: shuffleQuestions ?? true,
+            showResultsImmediately: showResultsImmediately ?? true,
+            questionsTotal: questionsTotal ?? 0,
+            materialsTotal: materialsTotal ?? 0,
+            createdBy: createdBy?.value,
+            publishedAt: MobileDateParser.parse(publishedAt),
+            createdAt: MobileDateParser.parse(createdAt),
+            updatedAt: MobileDateParser.parse(updatedAt)
+        )
+    }
+}
+
+/// Идентификатор создателя в ответе API. В текущем бэкенде это внутренний
+/// числовой id пользователя, но старые/другие endpoint могут вернуть строку
+/// (внешний UUID). Принимаем оба варианта, чтобы не ломать декодирование
+/// всего списка тестов из-за одного служебного поля.
+struct FlexibleStringID: Decodable {
+    let value: String
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) {
+            value = string
+        } else if let int = try? container.decode(Int.self) {
+            value = String(int)
+        } else {
+            throw DecodingError.typeMismatch(
+                String.self,
+                DecodingError.Context(
+                    codingPath: container.codingPath,
+                    debugDescription: "Ожидалась строка или целое число"
+                )
+            )
+        }
+    }
+}
+
+/// Тело запроса создания/обновления теста. Сервер не принимает `published_at`
+/// и `created_by`, поэтому клиент их не отправляет.
+struct AdminAssessmentRequestDto: Encodable {
+    let name: String?
+    let description: String?
+    let code: String?
+    let status: String?
+    let availableFrom: String?
+    let availableUntil: String?
+    let durationMinutes: Int?
+    let questionsCount: Int?
+    let timezone: String?
+    let passingScore: Double?
+    let maxAttempts: Int?
+    let shuffleQuestions: Bool?
+    let showResultsImmediately: Bool?
+    let isDefault: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case description
+        case code
+        case status
+        case availableFrom = "available_from"
+        case availableUntil = "available_until"
+        case durationMinutes = "duration_minutes"
+        case questionsCount = "questions_count"
+        case timezone
+        case passingScore = "passing_score"
+        case maxAttempts = "max_attempts"
+        case shuffleQuestions = "shuffle_questions"
+        case showResultsImmediately = "show_results_immediately"
+        case isDefault = "is_default"
+    }
+
+    /// Поля, которые сервер принимает как nullable, отправляются явно:
+    /// иначе очистить описание/код/даты/лимит попыток через PATCH нельзя.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encode(description, forKey: .description)
+        try container.encode(code, forKey: .code)
+        try container.encodeIfPresent(status, forKey: .status)
+        try container.encode(availableFrom, forKey: .availableFrom)
+        try container.encode(availableUntil, forKey: .availableUntil)
+        try container.encodeIfPresent(durationMinutes, forKey: .durationMinutes)
+        try container.encodeIfPresent(questionsCount, forKey: .questionsCount)
+        try container.encodeIfPresent(timezone, forKey: .timezone)
+        try container.encodeIfPresent(passingScore, forKey: .passingScore)
+        try container.encode(maxAttempts, forKey: .maxAttempts)
+        try container.encodeIfPresent(shuffleQuestions, forKey: .shuffleQuestions)
+        try container.encodeIfPresent(showResultsImmediately, forKey: .showResultsImmediately)
+        try container.encodeIfPresent(isDefault, forKey: .isDefault)
     }
 }
 
@@ -382,6 +517,7 @@ struct SubjectDto: Decodable {
     let showResultsImmediately: Bool?
     let questionsTotal: Int?
     let questions: [QuestionDto]?
+    let assessments: [AssessmentDto]?
 
     func toDomain(
         defaultModel: String = "",
@@ -412,7 +548,8 @@ struct SubjectDto: Decodable {
             completedAttempts: completedAttempts,
             bestScore: bestScore,
             selectedModel: defaultModel,
-            systemPrompt: defaultPrompt
+            systemPrompt: defaultPrompt,
+            assessments: (assessments ?? []).map { $0.toDomain() }
         )
     }
 }
@@ -420,6 +557,7 @@ struct SubjectDto: Decodable {
 struct MaterialDto: Decodable {
     let id: String
     let subjectId: String?
+    let assessmentId: String?
     let originalName: String
     let mimeType: String?
     let sizeBytes: Int64?
@@ -434,7 +572,8 @@ struct MaterialDto: Decodable {
             id: UUID(uuidString: id) ?? UUID(),
             title: originalName,
             fileType: ext.isEmpty ? (mimeType ?? "FILE") : ext,
-            urlString: downloadUrl ?? "/api/mobile/materials/\(id)/download"
+            urlString: downloadUrl ?? "/api/mobile/materials/\(id)/download",
+            assessmentId: assessmentId.flatMap { UUID(uuidString: $0) }
         )
     }
 
@@ -442,6 +581,7 @@ struct MaterialDto: Decodable {
         MaterialMetadata(
             id: UUID(uuidString: id) ?? UUID(),
             subjectId: subjectId.flatMap { UUID(uuidString: $0) } ?? fallbackSubjectId,
+            assessmentId: assessmentId.flatMap { UUID(uuidString: $0) },
             originalName: originalName,
             mimeType: mimeType ?? "application/octet-stream",
             sizeBytes: sizeBytes ?? 0,
@@ -634,6 +774,7 @@ struct AttemptSettingsSnapshotDto: Codable {
 
 struct AttemptDto: Decodable {
     let id: String
+    let assessmentId: String?
     let userId: String?
     let userName: String?
     let userEmail: String?
@@ -701,6 +842,7 @@ struct AttemptDto: Decodable {
 
         return StudentAttemptRecord(
             id: UUID(uuidString: id) ?? UUID(),
+            assessmentId: assessmentId.flatMap { UUID(uuidString: $0) },
             userId: userId.flatMap { UUID(uuidString: $0) },
             studentName: userName ?? userEmail ?? "Пользователь",
             direction: "",
@@ -861,6 +1003,23 @@ struct AdminQuestionRequestDto: Encodable {
     let maxScore: Double
     let explanation: String?
     let points: [QuestionPointDto]
+    let assessmentId: String?
+
+    init(
+        text: String,
+        type: String,
+        maxScore: Double,
+        explanation: String?,
+        points: [QuestionPointDto],
+        assessmentId: String? = nil
+    ) {
+        self.text = text
+        self.type = type
+        self.maxScore = maxScore
+        self.explanation = explanation
+        self.points = points
+        self.assessmentId = assessmentId
+    }
 
     enum CodingKeys: String, CodingKey {
         case text
@@ -868,6 +1027,7 @@ struct AdminQuestionRequestDto: Encodable {
         case maxScore = "max_score"
         case explanation
         case points
+        case assessmentId = "assessment_id"
     }
 }
 
@@ -889,6 +1049,17 @@ struct SavePromptRequestDto: Encodable {
 
 struct QuestionGenerationRequestDto: Encodable {
     let count: Int
+    let assessmentId: String?
+
+    init(count: Int, assessmentId: String? = nil) {
+        self.count = count
+        self.assessmentId = assessmentId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case count
+        case assessmentId = "assessment_id"
+    }
 }
 
 struct QuestionGenerationJobDto: Decodable {

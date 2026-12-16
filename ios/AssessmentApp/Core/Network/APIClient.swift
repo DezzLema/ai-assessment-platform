@@ -115,10 +115,11 @@ final class APIClient {
     func requestVoid(
         endpoint: String,
         method: HTTPMethod = .post,
+        queryItems: [URLQueryItem]? = nil,
         body: Encodable? = nil,
         requiresAuth: Bool = true
     ) async throws {
-        let url = try buildURL(endpoint: endpoint, queryItems: nil)
+        let url = try buildURL(endpoint: endpoint, queryItems: queryItems)
         
         var request = URLRequest(url: url)
         request.httpMethod = method.rawValue
