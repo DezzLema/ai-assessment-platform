@@ -77,7 +77,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         /** v11 — отметка отправки попытки на сервер (syncedAt). */
-        const val VERSION = 11
+        const val VERSION = 12
         const val NAME = "assessment_database"
     }
 }
