@@ -122,6 +122,12 @@ const materialsSubjectId = ref('')
 const questionsAssessmentId = ref('')
 const materialsAssessmentId = ref('')
 const assessmentDialogOpen = ref(false)
+const assessmentMaterialFiles = reactive({})
+const assessmentMaterialInputKeys = reactive({})
+
+function assessmentMaterialKey(subject, assessment) {
+  return `${subject.id}:${assessment.id}`
+}
 const assessmentSaving = ref(false)
 const assessmentFormError = ref('')
 const assessmentChoices = reactive({})
@@ -2627,10 +2633,6 @@ async function saveSubject() {
     max_attempts:
       subjectForm.max_attempts === '' ? null : Number(subjectForm.max_attempts),
     status: subjectForm.status,
-    available_from: fromDateTimeLocal(subjectForm.available_from),
-    available_until: fromDateTimeLocal(subjectForm.available_until),
-    duration_minutes: Number(subjectForm.duration_minutes) || 20,
-    questions_count: Number(subjectForm.questions_count) || 10,
   }
 
   try {
@@ -2660,6 +2662,47 @@ async function saveSubject() {
 
 function selectMaterial(subject, event) {
   materialFiles[subject.id] = event.target.files?.[0] || null
+}
+
+function selectAssessmentMaterial(subject, assessment, event) {
+  assessmentMaterialFiles[assessmentMaterialKey(subject, assessment)] = event.target.files?.[0] || null
+}
+
+async function uploadAssessmentMaterial(subject, assessment) {
+  const key = assessmentMaterialKey(subject, assessment)
+  const file = assessmentMaterialFiles[key]
+
+  if (!file || busy.value || !assessment.id) {
+    if (!file) errorMessage.value = 'Выберите файл материала теста.'
+    return
+  }
+
+  busy.value = true
+  message.value = ''
+  errorMessage.value = ''
+
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('assessment_id', assessment.id)
+
+    const result = await apiRequest(
+      `/api/mobile/admin/subjects/${subject.id}/materials`,
+      { method: 'POST', body: formData },
+    )
+
+    assessmentMaterialFiles[key] = null
+    assessmentMaterialInputKeys[key] = (assessmentMaterialInputKeys[key] || 0) + 1
+    await loadAdminSubjects({ silent: true })
+
+    message.value = result.data?.status === 'ready'
+      ? 'Материал теста загружен и обработан.'
+      : 'Материал теста загружен. Нарезка на фрагменты идёт в фоне.'
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function uploadMaterial(subject) {
@@ -4115,58 +4158,6 @@ onBeforeUnmount(() => {
                   <textarea v-model="subjectForm.description" rows="3" maxlength="10000" />
                 </label>
 
-                <div class="field-grid">
-                  <label>
-                    Вопросов в попытке
-                    <input v-model.number="subjectForm.questions_count" type="number" min="1" max="500">
-                  </label>
-
-                  <label>
-                    Время на попытку, мин
-                    <input v-model.number="subjectForm.duration_minutes" type="number" min="1" max="1440">
-                  </label>
-                </div>
-
-                <div class="field-grid">
-                  <label>
-                    Доступ с
-                    <input v-model="subjectForm.available_from" type="datetime-local">
-                    <small class="muted">Пустое поле — без ограничения.</small>
-                  </label>
-
-                  <label>
-                    Дедлайн (можно начать до)
-                    <input v-model="subjectForm.available_until" type="datetime-local">
-                    <small class="muted">Пустое поле — без дедлайна.</small>
-                  </label>
-                </div>
-
-                <div class="field-grid">
-                  <label>
-                    Лимит попыток
-                    <input
-                      v-model="subjectForm.max_attempts"
-                      type="number"
-                      min="1"
-                      placeholder="Без ограничения"
-                    >
-                  </label>
-
-                  <label>
-                    Статус
-                    <select v-model="subjectForm.status">
-                      <option value="published">Опубликован</option>
-                      <option value="draft">Черновик</option>
-                      <option value="archived">Архив</option>
-                    </select>
-                  </label>
-                </div>
-
-                <label class="checkbox-label">
-                  <input v-model="subjectForm.is_active" type="checkbox">
-                  Предмет активен и доступен обучающимся
-                </label>
-
                 <div class="button-row">
                   <button :disabled="busy" type="submit">
                     {{ busy ? 'Сохраняем…' : editingSubjectId ? 'Сохранить изменения' : 'Создать предмет' }}
@@ -4307,29 +4298,11 @@ onBeforeUnmount(() => {
                 </span>
               </p>
               <p class="muted">
-                Вопросов: {{ subject.questions_total ?? subject.questions_count ?? 0 }}
-                · В попытке: {{ subject.questions_count }}
-                · Время: {{ subject.duration_minutes }} мин
-                <span v-if="subject.available_until">
-                  · Дедлайн: {{ formatDate(subject.available_until) }}
+                Тестов: {{ subjectAssessments(subject).length }}
+                <span v-if="subjectAssessments(subject).length">
+                  · вопросы и материалы задаются внутри теста
                 </span>
               </p>
-              <p v-if="subject.material_original_name" class="muted">
-                Учебный материал: {{ subject.material_original_name }}
-                <span v-if="subject.material_uploaded_at">
-                  · загружен {{ formatDate(subject.material_uploaded_at) }}
-                </span>
-                <button
-                  class="link-button"
-                  type="button"
-                  :disabled="busy"
-                  @click="deleteSubjectMaterial(subject)"
-                >
-                  Удалить файл
-                </button>
-              </p>
-              <p v-else class="muted">Учебный материал ещё не загружен.</p>
-
               <div class="assessment-block">
                 <div class="assessment-block__head">
                   <h4>Тесты предмета</h4>
@@ -4397,34 +4370,46 @@ onBeforeUnmount(() => {
                         Удалить
                       </button>
                     </div>
+
+                    <div class="assessment-materials">
+                      <p class="muted">
+                        Материалы теста: {{ assessment.materialsTotal ?? 0 }}
+                        <span v-if="assessment.materialsTotal">· по ним ИИ генерирует вопросы</span>
+                      </p>
+
+                      <form
+                        class="material-upload"
+                        @submit.prevent="uploadAssessmentMaterial(subject, assessment)"
+                      >
+                        <label>
+                          Файл материала
+                          <input
+                            :key="assessmentMaterialInputKeys[assessmentMaterialKey(subject, assessment)] || 0"
+                            type="file"
+                            accept=".pdf,.txt,.md,.doc,.docx"
+                            :disabled="busy || !assessment.id"
+                            @change="selectAssessmentMaterial(subject, assessment, $event)"
+                          >
+                          <small class="muted">
+                            PDF, TXT, MD, DOC и DOCX, до 50 МБ. Материал привязан к этому тесту,
+                            а не ко всему предмету.
+                          </small>
+                        </label>
+                        <button
+                          class="secondary-button"
+                          type="submit"
+                          :disabled="busy || !assessment.id || !assessmentMaterialFiles[assessmentMaterialKey(subject, assessment)]"
+                        >
+                          {{ busy ? 'Загружаем…' : 'Загрузить в тест' }}
+                        </button>
+                      </form>
+                    </div>
                   </li>
                 </ul>
               </div>
             </div>
 
-            <form class="material-upload" @submit.prevent="uploadMaterial(subject)">
-              <label>
-                Учебный материал для генерации вопросов
-                <input
-                  :key="materialInputKeys[subject.id] || 0"
-                  type="file"
-                  accept=".pdf,.txt,.md,.doc,.docx"
-                  :disabled="busy"
-                  @change="selectMaterial(subject, $event)"
-                >
-                <small class="muted">
-                  PDF, TXT, MD, DOC и DOCX, до 50 МБ. Сервер режет файл на фрагменты
-                  для ИИ; в общий банк материалов он не попадает.
-                </small>
-              </label>
-              <button
-                class="secondary-button"
-                type="submit"
-                :disabled="busy || !materialFiles[subject.id]"
-              >
-                {{ busy ? 'Обрабатываем…' : 'Загрузить и обработать' }}
-              </button>
-            </form>
+
 
             <div class="button-row">
               <button
@@ -6270,6 +6255,16 @@ button:disabled {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.assessment-materials {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.assessment-materials .material-upload {
+  margin: 6px 0 0;
 }
 
 .assessment-card {

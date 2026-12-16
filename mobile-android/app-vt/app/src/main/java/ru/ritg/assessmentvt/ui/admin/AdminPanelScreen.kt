@@ -1,7 +1,11 @@
 package ru.ritg.assessmentvt.ui.admin
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -10,6 +14,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +26,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import ru.ritg.assessmentvt.data.local.AssessmentEntity
 import ru.ritg.assessmentvt.data.local.DirectionEntity
 import ru.ritg.assessmentvt.data.local.QuestionEntity
 import ru.ritg.assessmentvt.data.local.SubjectCard
@@ -305,6 +311,7 @@ fun SubjectsTab(
     var editingSubject by remember { mutableStateOf<SubjectCard?>(null) }
     val materialsState by viewModel.materialsState.collectAsState()
     val materialSubject = subjects.firstOrNull { it.subjectId == materialsState.subjectId }
+    var testsSubject by remember { mutableStateOf<SubjectCard?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         if (canCreateOrDelete) {
@@ -351,10 +358,10 @@ fun SubjectsTab(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { viewModel.openMaterials(subject.subjectId) }) {
+                        IconButton(onClick = { testsSubject = subject }) {
                             Icon(
-                                Icons.Default.AttachFile,
-                                contentDescription = "Материалы",
+                                Icons.Default.List,
+                                contentDescription = "Тесты",
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -377,6 +384,14 @@ fun SubjectsTab(
                 subject = materialSubject,
                 viewModel = viewModel,
                 onClose = viewModel::closeMaterials
+            )
+        }
+
+        testsSubject?.let { subject ->
+            AssessmentManagerDialog(
+                subject = subject,
+                viewModel = viewModel,
+                onClose = { testsSubject = null }
             )
         }
 
@@ -650,6 +665,224 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
                 viewModel = viewModel,
                 onClose = { showGenerationDialog = false }
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AssessmentManagerDialog(
+    subject: SubjectCard,
+    viewModel: AdminViewModel,
+    onClose: () -> Unit
+) {
+    val assessmentsBySubject by viewModel.assessments.collectAsState()
+    val tests = assessmentsBySubject[subject.subjectId].orEmpty()
+    var editing by remember { mutableStateOf<AssessmentEntity?>(null) }
+    var showForm by remember { mutableStateOf(false) }
+    var uploadTarget by remember { mutableStateOf<AssessmentEntity?>(null) }
+
+    LaunchedEffect(subject.subjectId) {
+        viewModel.loadAssessments(subject.subjectId)
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val target = uploadTarget
+        if (uri != null && target != null) {
+            viewModel.uploadAssessmentMaterial(subject.subjectId, target.id, uri)
+        }
+        uploadTarget = null
+    }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Тесты предмета «${subject.title}»") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (tests.isEmpty()) {
+                    Text(
+                        "Тестов пока нет. Добавьте тест и прикрепите к нему материал.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                tests.forEach { test ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp).fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(test.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(
+                                    "Попыток: ${test.maxAttempts ?: "без ограничения"} · " +
+                                        "Вопросов: ${test.questionsCount} · ${test.durationMinutes} мин",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { editing = test; showForm = true }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Изменить тест")
+                            }
+                            IconButton(onClick = {
+                                uploadTarget = test
+                                picker.launch("application/pdf")
+                            }) {
+                                Icon(Icons.Default.AttachFile, contentDescription = "Материал теста")
+                            }
+                            IconButton(onClick = { viewModel.deleteAssessment(subject.subjectId, test) }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Удалить тест",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (!showForm) {
+                    TextButton(onClick = { editing = null; showForm = true }) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Добавить тест")
+                    }
+                } else {
+                    AssessmentForm(
+                        initial = editing,
+                        onCancel = { showForm = false; editing = null },
+                        onSave = { title, description, questions, duration, attempts, deadline, passing ->
+                            if (editing == null) {
+                                viewModel.createAssessment(
+                                    subject.subjectId,
+                                    title,
+                                    description,
+                                    questions,
+                                    duration,
+                                    attempts,
+                                    deadline,
+                                    passing
+                                )
+                            } else {
+                                viewModel.updateAssessment(
+                                    subject.subjectId,
+                                    editing!!,
+                                    title,
+                                    description,
+                                    questions,
+                                    duration,
+                                    attempts,
+                                    deadline,
+                                    passing
+                                )
+                            }
+                            showForm = false
+                            editing = null
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) { Text("Закрыть") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AssessmentForm(
+    initial: AssessmentEntity?,
+    onCancel: () -> Unit,
+    onSave: (String, String, Int, Int, Int?, String, Int) -> Unit
+) {
+    var title by remember { mutableStateOf(initial?.title ?: "") }
+    var description by remember { mutableStateOf(initial?.description ?: "") }
+    var questions by remember { mutableStateOf((initial?.questionsCount ?: 10).toString()) }
+    var duration by remember { mutableStateOf((initial?.durationMinutes ?: 20).toString()) }
+    var attempts by remember { mutableStateOf(initial?.maxAttempts?.toString() ?: "") }
+    var deadline by remember { mutableStateOf(deadlineInput(initial?.availableUntil)) }
+    var passing by remember { mutableStateOf((initial?.passingScore ?: 60.0).toInt().toString()) }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text(
+            if (initial == null) "Новый тест" else "Изменить тест",
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp
+        )
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text("Название теста") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = description,
+            onValueChange = { description = it },
+            label = { Text("Описание") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                value = questions,
+                onValueChange = { questions = it.filter(Char::isDigit) },
+                label = { Text("Вопросов") },
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = duration,
+                onValueChange = { duration = it.filter(Char::isDigit) },
+                label = { Text("Минут") },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                value = attempts,
+                onValueChange = { attempts = it.filter(Char::isDigit) },
+                label = { Text("Попыток") },
+                placeholder = { Text("без ограничения") },
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = passing,
+                onValueChange = { passing = it.filter(Char::isDigit) },
+                label = { Text("Порог, %") },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        OutlinedTextField(
+            value = deadline,
+            onValueChange = { deadline = it },
+            label = { Text("Дедлайн ДД.ММ.ГГГГ") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(onClick = onCancel) { Text("Отмена") }
+            TextButton(
+                onClick = {
+                    onSave(
+                        title,
+                        description,
+                        questions.toIntOrNull() ?: 10,
+                        duration.toIntOrNull() ?: 20,
+                        attempts.toIntOrNull(),
+                        deadline,
+                        passing.toIntOrNull() ?: 60
+                    )
+                }
+            ) { Text("Сохранить") }
         }
     }
 }

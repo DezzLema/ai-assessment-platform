@@ -99,6 +99,24 @@ interface MobileApi {
     @DELETE("api/mobile/admin/subjects/{id}")
     suspend fun deleteSubject(@Path("id") id: String): MessageResponse
 
+    @GET("api/mobile/admin/subjects/{id}/assessments")
+    suspend fun assessments(@Path("id") subjectId: String): AssessmentsResponse
+
+    @POST("api/mobile/admin/subjects/{id}/assessments")
+    suspend fun createAssessment(
+        @Path("id") subjectId: String,
+        @Body body: JsonObject
+    ): AssessmentResponse
+
+    @PATCH("api/mobile/admin/assessments/{id}")
+    suspend fun updateAssessment(
+        @Path("id") assessmentId: String,
+        @Body body: JsonObject
+    ): AssessmentResponse
+
+    @DELETE("api/mobile/admin/assessments/{id}")
+    suspend fun deleteAssessment(@Path("id") assessmentId: String): MessageResponse
+
     @POST("api/mobile/admin/subjects/{id}/questions")
     suspend fun createQuestion(
         @Path("id") subjectId: String,
@@ -139,7 +157,8 @@ interface MobileApi {
         @Path("id") subjectId: String,
         @Part file: MultipartBody.Part,
         @Part("id") materialId: RequestBody,
-        @Part("checksum_sha256") checksum: RequestBody
+        @Part("checksum_sha256") checksum: RequestBody,
+        @Part("assessment_id") assessmentId: RequestBody? = null
     ): MaterialResponse
 
     @DELETE("api/mobile/admin/materials/{id}")

@@ -644,6 +644,28 @@ class MobileSyncRepository(
         Unit
     }
 
+    suspend fun pullAssessments(subjectId: String): RemoteResult<List<ru.ritg.assessmentvt.data.remote.AssessmentDto>> =
+        authorizedCall { api.assessments(subjectId).data }
+
+    suspend fun createAssessment(
+        subjectId: String,
+        body: kotlinx.serialization.json.JsonObject
+    ): RemoteResult<ru.ritg.assessmentvt.data.remote.AssessmentDto> = authorizedCall {
+        api.createAssessment(subjectId, body).data
+    }
+
+    suspend fun updateAssessment(
+        assessmentId: String,
+        body: kotlinx.serialization.json.JsonObject
+    ): RemoteResult<ru.ritg.assessmentvt.data.remote.AssessmentDto> = authorizedCall {
+        api.updateAssessment(assessmentId, body).data
+    }
+
+    suspend fun deleteAssessment(assessmentId: String): RemoteResult<Unit> = authorizedCall {
+        api.deleteAssessment(assessmentId)
+        Unit
+    }
+
     suspend fun saveQuestion(
         subjectId: String,
         question: QuestionEntity,
@@ -685,7 +707,10 @@ class MobileSyncRepository(
             Unit
         }
 
-    suspend fun uploadMaterial(material: MaterialEntity): RemoteResult<Unit> =
+    suspend fun uploadMaterial(
+        material: MaterialEntity,
+        assessmentId: String? = null
+    ): RemoteResult<Unit> =
         authorizedCall {
             val file = materialStorage.fileFor(material)
             if (!file.exists()) {
@@ -702,7 +727,8 @@ class MobileSyncRepository(
                 material.subjectId,
                 part,
                 material.id.toRequestBody("text/plain".toMediaTypeOrNull()),
-                material.checksumSha256.toRequestBody("text/plain".toMediaTypeOrNull())
+                material.checksumSha256.toRequestBody("text/plain".toMediaTypeOrNull()),
+                assessmentId?.toRequestBody("text/plain".toMediaTypeOrNull())
             )
             Unit
         }
