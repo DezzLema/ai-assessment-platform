@@ -9,6 +9,12 @@ final class AuthViewModel: ObservableObject {
     }
     @Published var isLoading = false
     @Published var errorMessage: String?
+    /// Отдельные состояния форм редактирования профиля нужны для индикаторов
+    /// загрузки и защиты от повторной отправки. Смена направления в UI
+    /// блокируется на время запроса ФИО, чтобы не перезаписать `direction_id`.
+    @Published var isSavingFullName = false
+    @Published var isChangingPassword = false
+    @Published var profileSuccessMessage: String?
     
     // Состояние подтверждения регистрации (6-значный код)
     @Published var isAwaitingVerification = false
@@ -26,6 +32,14 @@ final class AuthViewModel: ObservableObject {
     
     init(authService: RemoteAuthCapable = RemoteAuthService.shared) {
         self.authService = authService
+        #if DEBUG
+        // Детерминированный старт UI-тестов: без этого запуск после
+        // авторизованного сценария зависел бы от содержимого Keychain.
+        if ProcessInfo.processInfo.environment["UITEST_RESET_SESSION"] == "1" {
+            keychain.clearAllTokens()
+            localDB.clearAllUserData()
+        }
+        #endif
         restoreSession()
         observeUnauthorizedEvents()
     }
@@ -97,9 +111,76 @@ final class AuthViewModel: ObservableObject {
     func updateDirection(_ directionId: UUID) async -> Bool {
         isLoading = true
         errorMessage = nil
+        profileSuccessMessage = nil
         defer { isLoading = false }
         do {
             currentUser = try await authService.updateDirection(directionId: directionId)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - Редактирование профиля
+
+    /// `PATCH /api/mobile/me` с новым `full_name`.
+    /// Текущее направление передаётся явно, чтобы не сбросить его.
+    func saveFullName(_ fullName: String) async -> Bool {
+        let trimmed = ProfileEditingValidator.normalizedFullName(fullName)
+        if let validationError = ProfileEditingValidator.fullNameValidationError(for: trimmed) {
+            profileSuccessMessage = nil
+            errorMessage = validationError
+            return false
+        }
+        guard !isSavingFullName else { return false }
+
+        isSavingFullName = true
+        errorMessage = nil
+        profileSuccessMessage = nil
+        defer { isSavingFullName = false }
+
+        do {
+            currentUser = try await authService.updateFullName(
+                trimmed,
+                directionId: currentUser?.directionId
+            )
+            profileSuccessMessage = "ФИО сохранено."
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    /// `POST /api/mobile/me/password`. Пароли не логируются и не сохраняются.
+    func changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmation: String
+    ) async -> Bool {
+        if let validationError = ProfileEditingValidator.passwordValidationError(
+            currentPassword: currentPassword,
+            newPassword: newPassword,
+            confirmation: confirmation
+        ) {
+            profileSuccessMessage = nil
+            errorMessage = validationError
+            return false
+        }
+        guard !isChangingPassword else { return false }
+
+        isChangingPassword = true
+        errorMessage = nil
+        profileSuccessMessage = nil
+        defer { isChangingPassword = false }
+
+        do {
+            profileSuccessMessage = try await authService.changePassword(
+                currentPassword: currentPassword,
+                newPassword: newPassword,
+                confirmation: confirmation
+            )
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -255,6 +336,9 @@ final class AuthViewModel: ObservableObject {
         keychain.clearAllTokens()
         localDB.clearAllUserData()
         currentUser = nil
+        profileSuccessMessage = nil
+        isSavingFullName = false
+        isChangingPassword = false
         isAwaitingVerification = false
         pendingEmail = ""
         pendingPassword = ""
@@ -265,6 +349,7 @@ final class AuthViewModel: ObservableObject {
     func deleteAccount() async {
         isLoading = true
         errorMessage = nil
+        profileSuccessMessage = nil
         do {
             try await authService.deleteAccount()
             forceLocalLogout()

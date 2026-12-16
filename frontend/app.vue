@@ -119,6 +119,14 @@ const adminQuestions = ref([])
 const adminMaterials = ref([])
 const questionsSubjectId = ref('')
 const materialsSubjectId = ref('')
+const questionsAssessmentId = ref('')
+const materialsAssessmentId = ref('')
+const assessmentDialogOpen = ref(false)
+const assessmentSaving = ref(false)
+const assessmentFormError = ref('')
+const assessmentChoices = reactive({})
+const disciplineAssessments = ref([])
+const disciplineAssessmentId = ref('')
 const aiGenerateCount = ref(3)
 const aiGenerateNote = ref('')
 const generation = ref(null)
@@ -294,6 +302,24 @@ const subjectForm = reactive({
   passing_score: 60,
 })
 
+const assessmentForm = reactive({
+  id: null,
+  subjectId: null,
+  subjectExternalId: '',
+  name: '',
+  description: '',
+  code: '',
+  status: 'published',
+  duration_minutes: 20,
+  questions_count: 10,
+  passing_score: 60,
+  max_attempts: '',
+  available_from: '',
+  available_until: '',
+  shuffle_questions: true,
+  show_results_immediately: true,
+})
+
 const newUserForm = reactive({
   name: '',
   email: '',
@@ -378,6 +404,39 @@ function readCsrfToken() {
   return decodeURIComponent(cookie.substring('XSRF-TOKEN='.length))
 }
 
+/*
+ * API живёт на том же компьютере, что и веб-клиент. Если страницу открыли
+ * с телефона по LAN-адресу, localhost из конфигурации указывал бы на сам
+ * телефон. Подставляем имя хоста страницы, сохраняя порт backend.
+ */
+function apiBase() {
+  const configured = String(config.public.apiBase || '')
+
+  if (typeof window === 'undefined') {
+    return configured
+  }
+
+  try {
+    const url = new URL(configured)
+    const localHosts = ['localhost', '127.0.0.1']
+
+    /*
+     * Cookie сессии привязана к имени хоста, а не к порту. Если страницу
+     * открыли по 127.0.0.1, запросы к localhost:8000 уйдут на другой хост,
+     * и браузер не отдаст им CSRF-cookie. Поэтому loopback-адрес API всегда
+     * выравниваем по имени хоста страницы.
+     */
+    if (localHosts.includes(url.hostname) && window.location.hostname) {
+      url.hostname = window.location.hostname
+      return url.origin
+    }
+  } catch {
+    // Некорректный baseURL оставляем как есть: ошибку покажет $fetch.
+  }
+
+  return configured
+}
+
 async function apiRequest(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase()
   const headers = {
@@ -387,7 +446,7 @@ async function apiRequest(path, options = {}) {
 
   if (method !== 'GET') {
     await $fetch('/sanctum/csrf-cookie', {
-      baseURL: config.public.apiBase,
+      baseURL: apiBase(),
       credentials: 'include',
     })
 
@@ -395,7 +454,7 @@ async function apiRequest(path, options = {}) {
   }
 
   return await $fetch(path, {
-    baseURL: config.public.apiBase,
+    baseURL: apiBase(),
     credentials: 'include',
     ...options,
     headers,
@@ -457,10 +516,299 @@ function aiRequestErrorMessage(error) {
 | Загрузка данных
 |--------------------------------------------------------------------------
 */
+function normalizeAssessment(raw) {
+  if (!raw) return null
+  const id = raw.id ?? raw.external_id ?? raw.externalId ?? null
+  const duration = raw.durationMinutes ?? raw.duration_minutes ?? raw.duration
+  const maxAttempts = raw.maxAttempts ?? raw.max_attempts
+
+  return {
+    id,
+    subjectId: raw.subjectId ?? raw.subject_id ?? raw.subject?.id ?? null,
+    name: raw.name || raw.title || 'Тест',
+    description: raw.description || '',
+    isDefault: Boolean(raw.isDefault ?? raw.is_default),
+    code: raw.code || null,
+    status: raw.status || 'published',
+    availableFrom: raw.availableFrom ?? raw.available_from ?? null,
+    availableUntil: raw.availableUntil ?? raw.available_until ?? null,
+    durationMinutes: Number(duration) || 20,
+    questionsCount: Number(raw.questionsCount ?? raw.questions_count ?? 10) || 10,
+    timezone: raw.timezone || 'Europe/Moscow',
+    passingScore: Number(raw.passingScore ?? raw.passing_score ?? 60),
+    maxAttempts: maxAttempts === null || maxAttempts === undefined || maxAttempts === ''
+      ? null
+      : Number(maxAttempts),
+    shuffleQuestions: Boolean(raw.shuffleQuestions ?? raw.shuffle_questions ?? true),
+    showResultsImmediately: Boolean(raw.showResultsImmediately ?? raw.show_results_immediately ?? true),
+    questionsTotal: Number(raw.questionsTotal ?? raw.questions_total ?? raw.questionsCount ?? raw.questions_count ?? 0),
+    materialsTotal: Number(raw.materialsTotal ?? raw.materials_total ?? 0),
+    virtual: Boolean(raw.virtual),
+  }
+}
+
+// Тесты предмета. Если backend ещё не прислал вложенный список, строим
+// совместимый тест по умолчанию из legacy-полей предмета.
+function subjectAssessments(subject) {
+  if (!subject) return []
+  const rawList = Array.isArray(subject.assessments) ? subject.assessments : []
+
+  if (rawList.length > 0) {
+    return rawList
+      .map((item) => normalizeAssessment(item))
+      .filter((item) => item && item.id)
+      .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+  }
+
+  const fallbackId = subject.defaultAssessmentId ?? subject.default_assessment_id
+    ?? subject.assessmentId ?? subject.assessment_id ?? null
+
+  return [normalizeAssessment({
+    id: fallbackId,
+    subjectId: subject.id,
+    name: subject.name,
+    description: subject.description,
+    isDefault: true,
+    status: subject.status || 'published',
+    availableFrom: subject.available_from,
+    availableUntil: subject.available_until,
+    durationMinutes: subject.duration_minutes,
+    questionsCount: subject.questions_count,
+    passingScore: subject.passing_score,
+    maxAttempts: subject.max_attempts,
+    shuffleQuestions: subject.shuffle_questions,
+    showResultsImmediately: subject.show_results_immediately,
+    questionsTotal: subject.questions_total,
+    virtual: !fallbackId,
+  })]
+}
+
+function findAdminSubject(subjectExternalId) {
+  return (adminSubjects.value || []).find((item) => item.external_id === subjectExternalId) || null
+}
+
+function defaultAssessmentFor(subject) {
+  const list = subjectAssessments(subject)
+  return list.find((item) => item.isDefault) || list[0] || null
+}
+
+function publishedAssessments(subject) {
+  const list = subjectAssessments(subject)
+  const published = list.filter((item) => item.status === 'published')
+  return published.length > 0 ? published : list.filter((item) => item.status !== 'archived')
+}
+
+function chosenStudentAssessment(subject) {
+  const list = publishedAssessments(subject)
+  if (list.length === 0) return null
+  const chosenId = assessmentChoices[subject.id]
+  return list.find((item) => item.id === chosenId)
+    || list.find((item) => item.isDefault)
+    || list[0]
+}
+
+// Держим выбранный тест в каталоге валидным: после обновления списка
+// предметов выбранный ранее тест мог быть снят с публикации или удалён.
+function syncAssessmentChoices() {
+  const existingIds = new Set((subjects.value || []).map((subject) => subject.id))
+
+  Object.keys(assessmentChoices).forEach((rawId) => {
+    if (!existingIds.has(Number(rawId))) delete assessmentChoices[rawId]
+  })
+
+  ;(subjects.value || []).forEach((subject) => {
+    const list = publishedAssessments(subject)
+    const current = assessmentChoices[subject.id]
+
+    if (!list.some((assessment) => assessment.id === current)) {
+      assessmentChoices[subject.id] = (list.find((assessment) => assessment.isDefault) || list[0])?.id || ''
+    }
+  })
+}
+
+function assessmentStatusLabel(status) {
+  if (status === 'draft') return 'Черновик'
+  if (status === 'archived') return 'Архив'
+  return 'Опубликован'
+}
+
+function assessmentQuery(assessmentId) {
+  return assessmentId ? `?assessment_id=${encodeURIComponent(assessmentId)}` : ''
+}
+
+const questionAssessments = computed(() => subjectAssessments(findAdminSubject(questionsSubjectId.value)))
+const materialAssessments = computed(() => subjectAssessments(findAdminSubject(materialsSubjectId.value)))
+
+const questionsAssessment = computed(() => {
+  const list = questionAssessments.value
+  return list.find((item) => item.id === questionsAssessmentId.value)
+    || defaultAssessmentFor(findAdminSubject(questionsSubjectId.value))
+})
+
+function selectQuestionsAssessment(assessmentId) {
+  questionsAssessmentId.value = assessmentId || ''
+  loadQuestions(questionsSubjectId.value, { assessmentId: questionsAssessmentId.value || null })
+}
+
+function selectMaterialsAssessment(assessmentId) {
+  materialsAssessmentId.value = assessmentId || ''
+  loadMaterials(materialsSubjectId.value, { assessmentId: materialsAssessmentId.value || null })
+}
+
+function resetAssessmentForm() {
+  assessmentForm.id = null
+  assessmentForm.subjectId = null
+  assessmentForm.subjectExternalId = ''
+  assessmentForm.name = ''
+  assessmentForm.description = ''
+  assessmentForm.code = ''
+  assessmentForm.status = 'published'
+  assessmentForm.duration_minutes = 20
+  assessmentForm.questions_count = 10
+  assessmentForm.passing_score = 60
+  assessmentForm.max_attempts = ''
+  assessmentForm.available_from = ''
+  assessmentForm.available_until = ''
+  assessmentForm.shuffle_questions = true
+  assessmentForm.show_results_immediately = true
+  assessmentFormError.value = ''
+}
+
+function openAssessmentCreate(subject) {
+  resetAssessmentForm()
+  assessmentForm.subjectId = subject.id
+  assessmentForm.subjectExternalId = subject.external_id
+  assessmentForm.name = subject.name ? `${subject.name} — тест` : 'Новый тест'
+  assessmentForm.questions_count = subject.questions_count ?? 10
+  assessmentForm.duration_minutes = subject.duration_minutes ?? 20
+  assessmentDialogOpen.value = true
+  message.value = ''
+  errorMessage.value = ''
+}
+
+function openAssessmentEdit(subject, assessment) {
+  resetAssessmentForm()
+  assessmentForm.id = assessment.id
+  assessmentForm.subjectId = subject.id
+  assessmentForm.subjectExternalId = subject.external_id
+  assessmentForm.name = assessment.name
+  assessmentForm.description = assessment.description || ''
+  assessmentForm.code = assessment.code || ''
+  assessmentForm.status = assessment.status || 'published'
+  assessmentForm.duration_minutes = assessment.durationMinutes
+  assessmentForm.questions_count = assessment.questionsCount
+  assessmentForm.passing_score = assessment.passingScore
+  assessmentForm.max_attempts = assessment.maxAttempts ?? ''
+  assessmentForm.available_from = toDateTimeLocal(assessment.availableFrom)
+  assessmentForm.available_until = toDateTimeLocal(assessment.availableUntil)
+  assessmentForm.shuffle_questions = assessment.shuffleQuestions
+  assessmentForm.show_results_immediately = assessment.showResultsImmediately
+  assessmentDialogOpen.value = true
+  message.value = ''
+  errorMessage.value = ''
+}
+
+function closeAssessmentDialog() {
+  assessmentDialogOpen.value = false
+  resetAssessmentForm()
+}
+
+async function saveAssessment() {
+  if (assessmentSaving.value) return
+
+  if (!assessmentForm.subjectId) {
+    assessmentFormError.value = 'Не выбран предмет.'
+    return
+  }
+
+  if (!assessmentForm.name.trim()) {
+    assessmentFormError.value = 'Укажите название теста.'
+    return
+  }
+
+  assessmentSaving.value = true
+  assessmentFormError.value = ''
+  message.value = ''
+  errorMessage.value = ''
+
+  const payload = {
+    name: assessmentForm.name.trim(),
+    description: assessmentForm.description.trim() || null,
+    code: assessmentForm.code.trim() || null,
+    status: assessmentForm.status,
+    duration_minutes: Number(assessmentForm.duration_minutes) || 20,
+    questions_count: Math.max(1, Number(assessmentForm.questions_count) || 10),
+    passing_score: Math.min(100, Math.max(0, Number(assessmentForm.passing_score) || 0)),
+    max_attempts: assessmentForm.max_attempts === '' ? null : Number(assessmentForm.max_attempts),
+    available_from: fromDateTimeLocal(assessmentForm.available_from),
+    available_until: fromDateTimeLocal(assessmentForm.available_until),
+    shuffle_questions: assessmentForm.shuffle_questions,
+    show_results_immediately: assessmentForm.show_results_immediately,
+  }
+
+  try {
+    if (assessmentForm.id) {
+      await apiRequest(`/api/admin/assessments/${assessmentForm.id}`, {
+        method: 'PATCH',
+        body: payload,
+      })
+      message.value = 'Тест обновлён.'
+    } else {
+      await apiRequest(`/api/admin/subjects/${assessmentForm.subjectId}/assessments`, {
+        method: 'POST',
+        body: payload,
+      })
+      message.value = 'Тест создан.'
+    }
+
+    const subjectExternalId = assessmentForm.subjectExternalId
+    assessmentDialogOpen.value = false
+    resetAssessmentForm()
+    await Promise.all([loadAdminSubjects({ silent: true }), loadSubjects({ silent: true })])
+
+    if (subjectExternalId && screen.value === 'admin-questions' && questionsSubjectId.value === subjectExternalId) {
+      await loadQuestions(subjectExternalId, { silent: true })
+    }
+  } catch (error) {
+    assessmentFormError.value = getErrorMessage(error)
+  } finally {
+    assessmentSaving.value = false
+  }
+}
+
+async function deleteAssessment(subject, assessment) {
+  if (assessment.isDefault) {
+    errorMessage.value = 'Тест по умолчанию удалить нельзя. Сделайте тестом по умолчанию другой тест.'
+    return
+  }
+
+  if (!window.confirm(`Удалить тест «${assessment.name}»?`)) return
+
+  try {
+    await apiRequest(`/api/admin/assessments/${assessment.id}`, { method: 'DELETE' })
+    message.value = 'Тест удалён.'
+    errorMessage.value = ''
+    await Promise.all([loadAdminSubjects({ silent: true }), loadSubjects({ silent: true })])
+
+    if (questionsSubjectId.value === subject.external_id) {
+      if (questionsAssessmentId.value === assessment.id) questionsAssessmentId.value = ''
+      await loadQuestions(subject.external_id, { silent: true })
+    }
+  } catch (error) {
+    errorMessage.value = getErrorMessage(error)
+  }
+}
+
+function manageAssessment(subject, assessment) {
+  screen.value = 'admin-questions'
+  loadQuestions(subject.external_id, { assessmentId: assessment.id })
+}
+
 async function loadSubjects({ silent = false } = {}) {
   try {
     const result = await apiRequest('/api/subjects')
     subjects.value = result.data
+    syncAssessmentChoices()
     return true
   } catch (error) {
     if (!silent) errorMessage.value = getErrorMessage(error)
@@ -607,22 +955,39 @@ async function loadDirections() {
   }
 }
 
-async function loadQuestions(subjectId, { silent = false } = {}) {
+async function loadQuestions(subjectId, { assessmentId = null, silent = false } = {}) {
+  const subjectChanged = questionsSubjectId.value !== subjectId
   questionsSubjectId.value = subjectId
   if (!subjectId) {
     adminQuestions.value = []
+    questionsAssessmentId.value = ''
     return true
   }
 
+  const options = subjectAssessments(findAdminSubject(subjectId))
+  if (assessmentId) {
+    questionsAssessmentId.value = assessmentId
+  } else if (subjectChanged || !options.some((item) => item.id === questionsAssessmentId.value)) {
+    questionsAssessmentId.value = defaultAssessmentFor(findAdminSubject(subjectId))?.id || ''
+  }
+
   try {
-    const result = await apiRequest(`/api/mobile/admin/subjects/${subjectId}/questions`)
+    const result = await apiRequest(
+      `/api/mobile/admin/subjects/${subjectId}/questions${assessmentQuery(questionsAssessmentId.value)}`,
+    )
     adminQuestions.value = result.data
-    await resumeGeneration(subjectId)
+    await resumeGeneration(subjectId, questionsAssessmentId.value)
 
     // Один предмет — один контекст, как на вкладках Android: материалы
     // переключаются вместе с вопросами.
-    if (materialsSubjectId.value !== subjectId) {
-      await loadMaterials(subjectId, { silent: true })
+    if (
+      materialsSubjectId.value !== subjectId
+      || materialsAssessmentId.value !== questionsAssessmentId.value
+    ) {
+      await loadMaterials(subjectId, {
+        assessmentId: questionsAssessmentId.value,
+        silent: true,
+      })
     }
 
     return true
@@ -632,29 +997,29 @@ async function loadQuestions(subjectId, { silent = false } = {}) {
   }
 }
 
-function generationStorageKey(subjectId) {
-  return `aiplat.generation.${subjectId}`
+function generationStorageKey(subjectId, assessmentId = '') {
+  return `aiplat.generation.${subjectId}${assessmentId ? `.${assessmentId}` : ''}`
 }
 
-function rememberGeneration(subjectId, jobId) {
+function rememberGeneration(subjectId, jobId, assessmentId = '') {
   try {
-    window.localStorage.setItem(generationStorageKey(subjectId), jobId)
+    window.localStorage.setItem(generationStorageKey(subjectId, assessmentId), jobId)
   } catch {
     // localStorage может быть недоступен — не критично
   }
 }
 
-function forgetGeneration(subjectId) {
+function forgetGeneration(subjectId, assessmentId = '') {
   try {
-    window.localStorage.removeItem(generationStorageKey(subjectId))
+    window.localStorage.removeItem(generationStorageKey(subjectId, assessmentId))
   } catch {
     // ignore
   }
 }
 
-function storedGeneration(subjectId) {
+function storedGeneration(subjectId, assessmentId = '') {
   try {
-    return window.localStorage.getItem(generationStorageKey(subjectId))
+    return window.localStorage.getItem(generationStorageKey(subjectId, assessmentId))
   } catch {
     return null
   }
@@ -683,7 +1048,7 @@ async function pollGeneration() {
 
   try {
     const result = await apiRequest(`/api/mobile/admin/questions/generate/${job.jobId}`)
-    generation.value = { ...result.data, subjectId: job.subjectId }
+    generation.value = { ...result.data, subjectId: job.subjectId, assessmentId: job.assessmentId }
     generationWarning.value = ''
 
     if (generationActive.value) {
@@ -691,7 +1056,7 @@ async function pollGeneration() {
     }
 
     stopGenerationPolling()
-    forgetGeneration(job.subjectId)
+    forgetGeneration(job.subjectId, job.assessmentId)
 
     if (result.data.status === 'done') {
       const createdCount = Number(result.data.created || 0)
@@ -712,7 +1077,10 @@ async function pollGeneration() {
 
       aiGenerateNote.value = note
 
-      if (questionsSubjectId.value === job.subjectId) {
+      if (
+        questionsSubjectId.value === job.subjectId
+        && (!job.assessmentId || questionsAssessmentId.value === job.assessmentId)
+      ) {
         await loadQuestions(job.subjectId, { silent: true })
       }
 
@@ -722,7 +1090,10 @@ async function pollGeneration() {
 
       aiGenerateNote.value = `Генерация отменена. Сохранено вопросов: ${createdCount}.`
 
-      if (questionsSubjectId.value === job.subjectId) {
+      if (
+        questionsSubjectId.value === job.subjectId
+        && (!job.assessmentId || questionsAssessmentId.value === job.assessmentId)
+      ) {
         await loadQuestions(job.subjectId, { silent: true })
       }
 
@@ -742,6 +1113,7 @@ async function startQuestionGeneration() {
   if (!questionsSubjectId.value || generationActive.value) return
 
   const subjectId = questionsSubjectId.value
+  const assessmentId = questionsAssessmentId.value
   const count = Math.min(50, Math.max(1, Number(aiGenerateCount.value) || 3))
 
   aiGenerateNote.value = ''
@@ -750,11 +1122,14 @@ async function startQuestionGeneration() {
   try {
     const result = await apiRequest(
       `/api/mobile/admin/subjects/${subjectId}/questions/generate`,
-      { method: 'POST', body: { count } },
+      {
+        method: 'POST',
+        body: { count, ...(assessmentId ? { assessment_id: assessmentId } : {}) },
+      },
     )
 
-    generation.value = { ...result.data, subjectId }
-    rememberGeneration(subjectId, result.data.jobId)
+    generation.value = { ...result.data, subjectId, assessmentId }
+    rememberGeneration(subjectId, result.data.jobId, assessmentId)
     startGenerationPolling()
   } catch (error) {
     aiGenerateNote.value = getErrorMessage(error)
@@ -774,8 +1149,8 @@ async function cancelQuestionGeneration() {
   }
 }
 
-async function resumeGeneration(subjectId) {
-  const stored = storedGeneration(subjectId)
+async function resumeGeneration(subjectId, assessmentId = '') {
+  const stored = storedGeneration(subjectId, assessmentId)
 
   if (!stored || generationActive.value) return
   if (generation.value?.jobId === stored) return
@@ -786,21 +1161,31 @@ async function resumeGeneration(subjectId) {
     requested: aiGenerateCount.value,
     created: 0,
     subjectId,
+    assessmentId,
   }
 
   startGenerationPolling()
 }
 
-async function loadMaterials(subjectId, { silent = false } = {}) {
+async function loadMaterials(subjectId, { assessmentId = null, silent = false } = {}) {
+  const subjectChanged = materialsSubjectId.value !== subjectId
   materialsSubjectId.value = subjectId
   if (!subjectId) {
     adminMaterials.value = []
+    materialsAssessmentId.value = ''
     return true
+  }
+
+  const options = subjectAssessments(findAdminSubject(subjectId))
+  if (assessmentId) {
+    materialsAssessmentId.value = assessmentId
+  } else if (subjectChanged || !options.some((item) => item.id === materialsAssessmentId.value)) {
+    materialsAssessmentId.value = defaultAssessmentFor(findAdminSubject(subjectId))?.id || ''
   }
 
   try {
     const result = await apiRequest(
-      `/api/mobile/admin/subjects/${subjectId}/materials`,
+      `/api/mobile/admin/subjects/${subjectId}/materials${assessmentQuery(materialsAssessmentId.value)}`,
     )
     adminMaterials.value = result.data
     adminMaterialsMeta.value = { chunks: Number(result.meta?.chunksCount || 0) }
@@ -826,6 +1211,8 @@ const exam = reactive({
   loading: false,
   attemptId: null,
   subjectName: '',
+  assessmentId: null,
+  assessmentName: '',
   status: 'in_progress',
   startedAt: null,
   expiresAt: null,
@@ -913,6 +1300,8 @@ function normalizeAttempt(payload) {
   return {
     id: data.id ?? data.externalId ?? data.external_id ?? null,
     subjectName: data.subjectTitle ?? data.subject?.name ?? data.subject_name ?? '',
+    assessmentId: data.assessmentId ?? data.assessment_id ?? null,
+    assessmentName: data.assessmentTitle ?? data.assessment_title ?? '',
     status: data.status || 'in_progress',
     startedAt: data.startedAt ?? data.started_at ?? null,
     expiresAt: data.expiresAt ?? data.expires_at ?? null,
@@ -1130,6 +1519,8 @@ function hydrateExam(attempt) {
   exam.visible = true
   exam.attemptId = attempt.id
   exam.subjectName = attempt.subjectName || labels.value.exam
+  exam.assessmentId = attempt.assessmentId || null
+  exam.assessmentName = attempt.assessmentName || ''
   exam.status = attempt.status
   exam.startedAt = attempt.startedAt
   exam.expiresAt = attempt.expiresAt
@@ -1194,6 +1585,9 @@ async function openAttempt(summary) {
     if (!attempt.subjectName) {
       attempt.subjectName = summary?.subject?.name ?? summary?.subjectTitle ?? ''
     }
+    if (!attempt.assessmentName) {
+      attempt.assessmentName = summary?.assessmentTitle ?? summary?.assessment?.name ?? ''
+    }
     hydrateExam(attempt)
     await nextTick()
     document.getElementById('exam-shell')?.scrollIntoView({
@@ -1207,11 +1601,17 @@ async function openAttempt(summary) {
   }
 }
 
-async function startExam(subject) {
+async function startExam(subject, assessment = null) {
   if (busy.value) return
 
+  const targetAssessment = assessment || chosenStudentAssessment(subject)
+  const assessmentId = targetAssessment?.id ?? null
   const active = attempts.value.find(
     (attempt) => (attempt.subject_id ?? attempt.subjectId) === subject.id
+      && (
+        assessmentId === null
+        || (attempt.assessment_id ?? attempt.assessmentId ?? null) === assessmentId
+      )
       && attempt.status === 'in_progress',
   )
 
@@ -1228,9 +1628,12 @@ async function startExam(subject) {
   try {
     const result = await apiRequest(`/api/subjects/${subject.id}/attempts`, {
       method: 'POST',
+      body: assessmentId ? { assessment_id: assessmentId } : {},
     })
     const attempt = normalizeAttempt(result.data)
     if (!attempt.subjectName) attempt.subjectName = subject.name
+    if (!attempt.assessmentName) attempt.assessmentName = targetAssessment?.name || ''
+    if (!attempt.assessmentId) attempt.assessmentId = assessmentId
     hydrateExam(attempt)
 
     // §4.1 не обязан содержать remainingSeconds/messages: если таймера нет,
@@ -1754,9 +2157,13 @@ const filterStudents = computed(
   () => (isManager.value ? adminUsers.value : []),
 )
 
-function activeAttemptFor(subjectId) {
+function activeAttemptFor(subjectId, assessmentId = null) {
   return attempts.value.find(
     (attempt) => (attempt.subject_id ?? attempt.subjectId) === subjectId
+      && (
+        assessmentId === null
+        || (attempt.assessment_id ?? attempt.assessmentId ?? null) === assessmentId
+      )
       && attempt.status === 'in_progress',
   ) || null
 }
@@ -1835,6 +2242,7 @@ async function submitQuestionForm() {
       text: questionForm.text.trim(),
       max_score: Number(questionForm.max_score) || 1,
       points: parsePointsInput(questionForm.points),
+      ...(questionsAssessmentId.value ? { assessment_id: questionsAssessmentId.value } : {}),
     }
 
     if (editingQuestionId.value) {
@@ -1872,7 +2280,7 @@ async function deleteQuestion(question) {
       { method: 'DELETE' },
     )
     await loadQuestions(questionsSubjectId.value)
-    message.value = 'Вопрос переведён в архив.'
+    message.value = 'Вопрос удалён.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -1882,9 +2290,9 @@ async function deleteQuestion(question) {
 
 async function downloadMaterial(material) {
   try {
-    const path = new URL(material.downloadUrl, config.public.apiBase).pathname
+    const path = new URL(material.downloadUrl, apiBase()).pathname
     const blob = await $fetch(path, {
-      baseURL: config.public.apiBase,
+      baseURL: apiBase(),
       credentials: 'include',
       responseType: 'blob',
     })
@@ -1922,6 +2330,9 @@ async function uploadBankMaterial() {
   try {
     const formData = new FormData()
     formData.append('file', file)
+    if (materialsAssessmentId.value) {
+      formData.append('assessment_id', materialsAssessmentId.value)
+    }
 
     const result = await apiRequest(
       `/api/mobile/admin/subjects/${subjectId}/materials`,
@@ -1956,9 +2367,12 @@ async function deleteMaterial(material) {
   errorMessage.value = ''
 
   try {
-    await apiRequest(`/api/mobile/admin/materials/${material.id}`, {
+    await apiRequest(
+      `/api/mobile/admin/materials/${material.id}${assessmentQuery(materialsAssessmentId.value)}`,
+      {
       method: 'DELETE',
-    })
+      },
+    )
     await loadMaterials(materialsSubjectId.value)
     message.value = 'Материал удалён из общего банка.'
   } catch (error) {
@@ -2600,8 +3014,11 @@ const profileStats = computed(() => {
   return { total: list.length, passed: passed.length, average }
 })
 
-async function openDiscipline(subject) {
+async function openDiscipline(subject, assessment = null) {
   discipline.value = subject
+  disciplineAssessments.value = publishedAssessments(subject)
+  const target = assessment || chosenStudentAssessment(subject)
+  disciplineAssessmentId.value = target?.id || ''
   disciplineMaterials.value = []
   disciplineLoading.value = true
   screen.value = 'discipline'
@@ -2612,8 +3029,18 @@ async function openDiscipline(subject) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  await loadDisciplineMaterials()
+}
+
+async function loadDisciplineMaterials() {
+  if (!discipline.value) return
+
+  disciplineLoading.value = true
+
   try {
-    const result = await apiRequest(`/api/mobile/subjects/${subject.id}/materials`)
+    const result = await apiRequest(
+      `/api/mobile/subjects/${discipline.value.id}/materials${assessmentQuery(disciplineAssessmentId.value)}`,
+    )
     disciplineMaterials.value = result.data || []
     materialsMeta.value = { chunks: Number(result.meta?.chunksCount || 0) }
   } catch (error) {
@@ -2623,16 +3050,31 @@ async function openDiscipline(subject) {
   }
 }
 
-function subjectAttemptsCount(subjectId) {
-  return disciplineHistory(subjectId).length
+function selectDisciplineAssessment(assessmentId) {
+  disciplineAssessmentId.value = assessmentId || ''
+  loadDisciplineMaterials()
 }
 
-function disciplineHistory(subjectId) {
-  return (attempts.value || []).filter((attempt) => (attempt.subject_id ?? attempt.subjectId) === subjectId)
+function selectedDisciplineAssessment() {
+  return disciplineAssessments.value.find(
+    (assessment) => assessment.id === disciplineAssessmentId.value,
+  ) || null
 }
 
-function disciplineBest(subjectId) {
-  const graded = disciplineHistory(subjectId).filter((attempt) => attempt.percent !== null && attempt.percent !== undefined)
+function subjectAttemptsCount(subjectId, assessmentId = null) {
+  return disciplineHistory(subjectId, assessmentId).length
+}
+
+function disciplineHistory(subjectId, assessmentId = null) {
+  return (attempts.value || []).filter((attempt) => {
+    if ((attempt.subject_id ?? attempt.subjectId) !== subjectId) return false
+    if (!assessmentId) return true
+    return (attempt.assessment_id ?? attempt.assessmentId ?? null) === assessmentId
+  })
+}
+
+function disciplineBest(subjectId, assessmentId = null) {
+  const graded = disciplineHistory(subjectId, assessmentId).filter((attempt) => attempt.percent !== null && attempt.percent !== undefined)
 
   if (graded.length === 0) return null
 
@@ -3265,6 +3707,7 @@ onBeforeUnmount(() => {
             <div class="exam-head-copy">
               <p class="section-kicker">{{ labels.exam }}</p>
               <h2>{{ exam.subjectName || labels.exam }}</h2>
+              <p v-if="exam.assessmentName" class="exam-assessment-name">{{ exam.assessmentName }}</p>
               <p v-if="exam.readOnly" class="muted">
                 Режим просмотра<template v-if="exam.userName"> · {{ exam.userName }}</template><template v-if="exam.userEmail"> · {{ exam.userEmail }}</template>
               </p>
@@ -3605,7 +4048,7 @@ onBeforeUnmount(() => {
             а также управление пользователями доступно только администратору.
           </p>
 
-          <div class="section-actions">
+          <div class="section-actions section-actions--center">
             <button v-if="isAdmin" type="button" @click="openSubjectCreate">
               Добавить предмет
             </button>
@@ -3698,6 +4141,107 @@ onBeforeUnmount(() => {
             Создание новых предметов доступно администратору.
           </p>
 
+          <div v-if="assessmentDialogOpen" class="modal-backdrop" @click.self="closeAssessmentDialog">
+            <div class="modal" role="dialog" aria-modal="true" aria-labelledby="assessment-dialog-title">
+              <header class="modal-head">
+                <h3 id="assessment-dialog-title">{{ assessmentForm.id ? 'Редактировать тест' : 'Новый тест' }}</h3>
+                <button class="modal-close" type="button" aria-label="Закрыть" @click="closeAssessmentDialog">×</button>
+              </header>
+
+              <form class="subject-form" @submit.prevent="saveAssessment">
+                <label>
+                  Название теста
+                  <input v-model.trim="assessmentForm.name" type="text" maxlength="255" required>
+                </label>
+
+                <label>
+                  Описание
+                  <textarea v-model="assessmentForm.description" rows="3" maxlength="10000" />
+                </label>
+
+                <div class="field-grid">
+                  <label>
+                    Код (необязательно)
+                    <input v-model.trim="assessmentForm.code" type="text" maxlength="64">
+                  </label>
+
+                  <label>
+                    Статус
+                    <select v-model="assessmentForm.status">
+                      <option value="published">Опубликован</option>
+                      <option value="draft">Черновик</option>
+                      <option value="archived">Архив</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="field-grid">
+                  <label>
+                    Вопросов в попытке
+                    <input v-model.number="assessmentForm.questions_count" type="number" min="1" max="500">
+                  </label>
+
+                  <label>
+                    Время на попытку, мин
+                    <input v-model.number="assessmentForm.duration_minutes" type="number" min="1" max="1440">
+                  </label>
+                </div>
+
+                <div class="field-grid">
+                  <label>
+                    Проходной балл, %
+                    <input v-model.number="assessmentForm.passing_score" type="number" min="0" max="100">
+                  </label>
+
+                  <label>
+                    Лимит попыток
+                    <input
+                      v-model="assessmentForm.max_attempts"
+                      type="number"
+                      min="1"
+                      placeholder="Без ограничения"
+                    >
+                  </label>
+                </div>
+
+                <div class="field-grid">
+                  <label>
+                    Доступ с
+                    <input v-model="assessmentForm.available_from" type="datetime-local">
+                    <small class="muted">Пустое поле — без ограничения.</small>
+                  </label>
+
+                  <label>
+                    Дедлайн (можно начать до)
+                    <input v-model="assessmentForm.available_until" type="datetime-local">
+                    <small class="muted">Пустое поле — без дедлайна.</small>
+                  </label>
+                </div>
+
+                <label class="checkbox-label">
+                  <input v-model="assessmentForm.shuffle_questions" type="checkbox">
+                  Перемешивать вопросы
+                </label>
+
+                <label class="checkbox-label">
+                  <input v-model="assessmentForm.show_results_immediately" type="checkbox">
+                  Показывать результат сразу после завершения
+                </label>
+
+                <p v-if="assessmentFormError" class="error" role="alert">{{ assessmentFormError }}</p>
+
+                <div class="button-row">
+                  <button :disabled="assessmentSaving" type="submit">
+                    {{ assessmentSaving ? 'Сохраняем…' : assessmentForm.id ? 'Сохранить тест' : 'Создать тест' }}
+                  </button>
+                  <button class="secondary-button" type="button" @click="closeAssessmentDialog">
+                    Отмена
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+
           <h3 class="subsection-title">Все предметы</h3>
 
           <p v-if="adminSubjects.length === 0" class="muted">
@@ -3742,6 +4286,77 @@ onBeforeUnmount(() => {
                 </button>
               </p>
               <p v-else class="muted">Учебный материал ещё не загружен.</p>
+
+              <div class="assessment-block">
+                <div class="assessment-block__head">
+                  <h4>Тесты предмета</h4>
+                  <button
+                    class="secondary-button"
+                    type="button"
+                    @click="openAssessmentCreate(subject)"
+                  >
+                    Добавить тест
+                  </button>
+                </div>
+
+                <p v-if="subjectAssessments(subject).length === 0" class="muted">
+                  Тестов пока нет.
+                </p>
+
+                <ul class="assessment-list">
+                  <li
+                    v-for="assessment in subjectAssessments(subject)"
+                    :key="assessment.id"
+                    class="assessment-card"
+                  >
+                    <div>
+                      <p class="assessment-card__title">
+                        <strong>{{ assessment.name }}</strong>
+                        <span class="assessment-chip">{{ assessmentStatusLabel(assessment.status) }}</span>
+                        <span v-if="assessment.isDefault" class="assessment-chip assessment-chip--default">
+                          По умолчанию
+                        </span>
+                      </p>
+                      <p class="muted">
+                        Вопросов: {{ assessment.questionsTotal }}
+                        · В попытке: {{ assessment.questionsCount }}
+                        · Время: {{ assessment.durationMinutes }} мин
+                        · Порог: {{ assessment.passingScore }}%
+                      </p>
+                      <p v-if="assessment.availableFrom || assessment.availableUntil" class="muted">
+                        <span v-if="assessment.availableFrom">Доступ с {{ formatDate(assessment.availableFrom) }}</span>
+                        <span v-if="assessment.availableUntil"> · до {{ formatDate(assessment.availableUntil) }}</span>
+                      </p>
+                    </div>
+                    <div class="button-row">
+                      <button
+                        class="secondary-button"
+                        type="button"
+                        :disabled="busy || !assessment.id"
+                        @click="manageAssessment(subject, assessment)"
+                      >
+                        Вопросы и материалы
+                      </button>
+                      <button
+                        class="secondary-button"
+                        type="button"
+                        :disabled="busy || !assessment.id"
+                        @click="openAssessmentEdit(subject, assessment)"
+                      >
+                        Изменить
+                      </button>
+                      <button
+                        class="danger-button"
+                        type="button"
+                        :disabled="busy || assessment.isDefault || !assessment.id"
+                        @click="deleteAssessment(subject, assessment)"
+                      >
+                        Удалить
+                      </button>
+                    </div>
+                  </li>
+                </ul>
+              </div>
             </div>
 
             <form class="material-upload" @submit.prevent="uploadMaterial(subject)">
@@ -3812,7 +4427,7 @@ onBeforeUnmount(() => {
               когда backend разрешит просмотр преподавателю.
             </p>
 
-            <div class="section-actions">
+            <div class="section-actions section-actions--center">
             <button v-if="isAdmin" type="button" @click="userDialogOpen = true">
               Добавить пользователя
             </button>
@@ -4034,6 +4649,22 @@ onBeforeUnmount(() => {
               </select>
             </label>
 
+            <label v-if="questionsSubjectId && questionAssessments.length > 1">
+              Тест
+              <select
+                :value="questionsAssessmentId"
+                @change="selectQuestionsAssessment($event.target.value)"
+              >
+                <option
+                  v-for="assessment in questionAssessments"
+                  :key="assessment.id"
+                  :value="assessment.id"
+                >
+                  {{ assessment.name }}{{ assessment.isDefault ? ' (по умолчанию)' : '' }}
+                </option>
+              </select>
+            </label>
+
             <button
               v-if="questionsSubjectId"
               type="button"
@@ -4150,7 +4781,7 @@ onBeforeUnmount(() => {
                     :disabled="busy"
                     @click="deleteQuestion(question)"
                   >
-                    В архив
+                    Удалить
                   </button>
                 </div>
               </article>
@@ -4166,6 +4797,22 @@ onBeforeUnmount(() => {
             <p class="muted">
               Общий банк материалов: те же файлы видит и Android-приложение.
             </p>
+
+            <label v-if="materialAssessments.length > 1">
+              Тест
+              <select
+                :value="materialsAssessmentId"
+                @change="selectMaterialsAssessment($event.target.value)"
+              >
+                <option
+                  v-for="assessment in materialAssessments"
+                  :key="assessment.id"
+                  :value="assessment.id"
+                >
+                  {{ assessment.name }}{{ assessment.isDefault ? ' (по умолчанию)' : '' }}
+                </option>
+              </select>
+            </label>
 
             <form class="material-upload" @submit.prevent="uploadBankMaterial">
               <label>
@@ -4375,29 +5022,64 @@ onBeforeUnmount(() => {
             >
               <div>
                 <h3>{{ subject.name }}</h3>
-                <p v-if="subject.description">{{ subject.description }}</p>
-                <p v-if="subject.max_attempts" class="muted">
-                  Максимум попыток: {{ subject.max_attempts }}
+                <p v-if="chosenStudentAssessment(subject)?.description || subject.description">
+                  {{ chosenStudentAssessment(subject)?.description || subject.description }}
                 </p>
-                <p v-if="subject.available_from" class="subject-meta">
-                  <span class="chip chip--muted">доступ с {{ formatDate(subject.available_from) }}</span>
+                <label v-if="publishedAssessments(subject).length > 1" class="subject-assessment-select">
+                  Тест
+                  <select v-model="assessmentChoices[subject.id]">
+                    <option
+                      v-for="assessment in publishedAssessments(subject)"
+                      :key="assessment.id"
+                      :value="assessment.id"
+                    >
+                      {{ assessment.name }}
+                    </option>
+                  </select>
+                </label>
+                <p v-if="chosenStudentAssessment(subject)?.maxAttempts || subject.max_attempts" class="muted">
+                  Максимум попыток: {{ chosenStudentAssessment(subject)?.maxAttempts || subject.max_attempts }}
+                </p>
+                <p v-if="chosenStudentAssessment(subject)?.availableFrom || subject.available_from" class="subject-meta">
+                  <span class="chip chip--muted">
+                    доступ с {{ formatDate(chosenStudentAssessment(subject)?.availableFrom || subject.available_from) }}
+                  </span>
                 </p>
                 <p class="subject-meta">
-                  <span v-if="disciplineBest(subject.id) !== null" class="chip chip--accent">
-                    лучший {{ disciplineBest(subject.id) }}%
+                  <span
+                    v-if="disciplineBest(subject.id, chosenStudentAssessment(subject)?.id) !== null"
+                    class="chip chip--accent"
+                  >
+                    лучший {{ disciplineBest(subject.id, chosenStudentAssessment(subject)?.id) }}%
                   </span>
-                  <span class="chip chip--muted">попыток: {{ subjectAttemptsCount(subject.id) }}</span>
-                  <span v-if="subject.available_until" class="chip chip--muted">
-                    до {{ formatDate(subject.available_until) }}
+                  <span class="chip chip--muted">
+                    попыток: {{ subjectAttemptsCount(subject.id, chosenStudentAssessment(subject)?.id) }}
+                  </span>
+                  <span v-if="chosenStudentAssessment(subject)?.availableUntil || subject.available_until" class="chip chip--muted">
+                    до {{ formatDate(chosenStudentAssessment(subject)?.availableUntil || subject.available_until) }}
                   </span>
                 </p>
               </div>
               <div class="subject-actions">
-                <button type="button" class="secondary-button" @click="openDiscipline(subject)">
+                <button
+                  type="button"
+                  class="secondary-button"
+                  @click="openDiscipline(subject, chosenStudentAssessment(subject))"
+                >
                   Подробнее
                 </button>
-                <button type="button" :disabled="busy" @click="startExam(subject)">
-                  {{ busy ? 'Подождите…' : activeAttemptFor(subject.id) ? `Продолжить ${labels.examAccusative}` : labels.examAction }}
+                <button
+                  type="button"
+                  :disabled="busy"
+                  @click="startExam(subject, chosenStudentAssessment(subject))"
+                >
+                  {{
+                    busy
+                      ? 'Подождите…'
+                      : activeAttemptFor(subject.id, chosenStudentAssessment(subject)?.id)
+                        ? `Продолжить ${labels.examAccusative}`
+                        : labels.examAction
+                  }}
                 </button>
               </div>
             </article>
@@ -4687,6 +5369,12 @@ onBeforeUnmount(() => {
                 >
                   <span class="attempt-main">
                     <strong>{{ attempt.subject?.name || attempt.subjectTitle || labels.subject }}</strong>
+                    <span
+                      v-if="attempt.assessmentName || attempt.assessmentTitle || attempt.assessment_name"
+                      class="attempt-assessment"
+                    >
+                      {{ attempt.assessmentName || attempt.assessmentTitle || attempt.assessment_name }}
+                    </span>
                     <span v-if="isManager && attempt.user" class="muted">
                       {{ attempt.user.name }} · {{ attempt.user.email }}
                     </span>
@@ -4759,15 +5447,43 @@ onBeforeUnmount(() => {
               <div>
                 <p class="section-kicker">Дисциплина</p>
                 <h2>{{ discipline.name }}</h2>
-                <p v-if="discipline.description" class="muted">{{ discipline.description }}</p>
+                <p
+                  v-if="selectedDisciplineAssessment()?.description || discipline.description"
+                  class="muted"
+                >
+                  {{ selectedDisciplineAssessment()?.description || discipline.description }}
+                </p>
+                <label v-if="disciplineAssessments.length > 1" class="discipline-assessment-select">
+                  Тест
+                  <select
+                    :value="disciplineAssessmentId"
+                    @change="selectDisciplineAssessment($event.target.value)"
+                  >
+                    <option
+                      v-for="assessment in disciplineAssessments"
+                      :key="assessment.id"
+                      :value="assessment.id"
+                    >
+                      {{ assessment.name }}
+                    </option>
+                  </select>
+                </label>
               </div>
               <div class="discipline-hero__side">
-                <p v-if="disciplineBest(discipline.id) !== null" class="discipline-score">
-                  {{ disciplineBest(discipline.id) }}%
+                <p v-if="disciplineBest(discipline.id, disciplineAssessmentId) !== null" class="discipline-score">
+                  {{ disciplineBest(discipline.id, disciplineAssessmentId) }}%
                   <small>лучший результат</small>
                 </p>
-                <button type="button" :disabled="busy" @click="startExam(discipline)">
-                  {{ activeAttemptFor(discipline.id) ? `Продолжить ${labels.examAccusative}` : labels.examAction }}
+                <button
+                  type="button"
+                  :disabled="busy"
+                  @click="startExam(discipline, selectedDisciplineAssessment())"
+                >
+                  {{
+                    activeAttemptFor(discipline.id, disciplineAssessmentId)
+                      ? `Продолжить ${labels.examAccusative}`
+                      : labels.examAction
+                  }}
                 </button>
               </div>
             </header>
@@ -4803,11 +5519,11 @@ onBeforeUnmount(() => {
 
               <article class="panel">
                 <h3>Мои попытки</h3>
-                <p v-if="disciplineHistory(discipline.id).length === 0" class="muted">
+                <p v-if="disciplineHistory(discipline.id, disciplineAssessmentId).length === 0" class="muted">
                   По этой дисциплине попыток ещё не было.
                 </p>
                 <ul v-else class="attempt-history">
-                  <li v-for="attempt in disciplineHistory(discipline.id)" :key="attempt.id">
+                  <li v-for="attempt in disciplineHistory(discipline.id, disciplineAssessmentId)" :key="attempt.id">
                     <div>
                       <strong>{{ formatDate(attempt.started_at) }}</strong>
                       <p class="muted">{{ attempt.status === 'in_progress' ? 'Не завершена' : `${attempt.percent ?? 0}%` }}</p>
@@ -5207,6 +5923,7 @@ button:disabled {
   --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 5%);
 
   min-height: 100vh;
+  min-height: 100dvh;
   display: block;
   padding: 24px 18px 48px;
   color: var(--text);
@@ -5252,11 +5969,13 @@ button:disabled {
 }
 
 .card {
+  --card-pad-x: 28px;
+
   position: relative;
   width: min(100%, 1240px);
   min-width: 0;
   margin: 0 auto;
-  padding: 0 28px 32px;
+  padding: 0 var(--card-pad-x) 32px;
   overflow: visible;
   border: 1px solid var(--border);
   border-radius: 18px;
@@ -5277,18 +5996,23 @@ button:disabled {
 /* Верхняя навигация в духе Android: иконка + подпись, активный пункт — синий. */
 .app-nav {
   position: sticky;
-  max-width: 100%;
+  max-width: none;
   top: 0;
   z-index: 20;
   display: flex;
   gap: 6px;
-  margin: 0 -28px;
-  padding: 10px 22px;
+  margin: 0 calc(var(--card-pad-x) * -1);
+  padding: 10px var(--card-pad-x);
+  padding-left: max(var(--card-pad-x), env(safe-area-inset-left));
+  padding-right: max(var(--card-pad-x), env(safe-area-inset-right));
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(10px);
   scrollbar-width: thin;
+  scroll-padding-inline: var(--card-pad-x);
+  -webkit-overflow-scrolling: touch;
 }
 
 .app-nav__item {
@@ -5462,6 +6186,100 @@ button:disabled {
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
 }
 
+.subject-assessment-select,
+.discipline-assessment-select {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 360px);
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.subject-assessment-select select,
+.discipline-assessment-select select {
+  width: 100%;
+}
+
+.assessment-block {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.assessment-block__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.assessment-block__head h4 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.assessment-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assessment-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.assessment-card__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 4px;
+}
+
+.assessment-card .button-row {
+  margin-top: 10px;
+}
+
+.assessment-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.assessment-chip--default {
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+  color: var(--primary);
+}
+
+.attempt-assessment {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.exam-assessment-name {
+  margin: 2px 0 8px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .material-list,
 .attempt-history {
   display: grid;
@@ -5522,6 +6340,10 @@ button.log-toggle,
   margin: 6px 0 14px;
 }
 
+.section-actions--center {
+  justify-content: center;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -5530,11 +6352,14 @@ button.log-toggle,
   place-items: center;
   padding: 20px;
   background: rgb(0 0 0 / 45%);
+  overscroll-behavior: contain;
 }
 
 .modal {
   width: min(100%, 620px);
+  max-width: 100%;
   max-height: 90vh;
+  max-height: 90dvh;
   overflow: auto;
   padding: 20px;
   border: 1px solid var(--border);
@@ -5573,19 +6398,32 @@ button.log-toggle,
   gap: 12px;
   flex-wrap: wrap;
   margin: 8px 0 4px;
+  min-width: 0;
 }
 
 .question-subject-bar label {
-  flex: 1 1 260px;
+  flex: 1 1 min(260px, 100%);
+  min-width: 0;
+}
+
+.question-subject-bar select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.question-subject-bar > button {
+  flex: 0 0 auto;
 }
 
 .modal--wide {
   width: min(100%, 860px);
+  max-width: 100%;
 }
 
 .question-manager {
   display: grid;
   gap: 14px;
+  min-width: 0;
 }
 
 .modal .subject-form {
@@ -5789,7 +6627,9 @@ button.log-toggle,
 .admin-section,
 .dashboard {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 19px;
+  min-width: 0;
 }
 
 .admin-section,
@@ -5808,17 +6648,30 @@ button.log-toggle,
   border-top: 1px solid var(--border);
 }
 
+.admin-section > *,
+.dashboard-section > *,
+.stats-section > * {
+  min-width: 0;
+}
+
 .section-heading {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin: 3px 0;
+  min-width: 0;
+}
+
+.section-heading > div {
+  min-width: 0;
 }
 
 .section-heading h2 {
   margin: 0;
   font-size: 22px;
   letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
 }
 
 .section-number {
@@ -5841,6 +6694,7 @@ button.log-toggle,
 
 .role-note {
   margin: 0;
+  min-width: 0;
   padding: 12px 14px;
   border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
   border-radius: 11px;
@@ -5848,6 +6702,7 @@ button.log-toggle,
   background: var(--surface-soft);
   font-size: 13px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .subject-form,
@@ -5870,7 +6725,8 @@ button.log-toggle,
 }
 
 .ai-generate label {
-  flex: 1 1 240px;
+  flex: 1 1 min(240px, 100%);
+  min-width: 0;
 }
 
 .ai-generate__note {
@@ -5900,11 +6756,13 @@ button.log-toggle,
 .generation-chip {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--text);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .ai-generate .ghost {
@@ -5927,13 +6785,15 @@ button.log-toggle,
 
 .field-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 14px;
 }
 
 label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
+  min-width: 0;
   color: var(--text);
   font-size: 13px;
   font-weight: 650;
@@ -5943,6 +6803,8 @@ input,
 textarea,
 select {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 42px;
   padding: 10px 12px;
   border: 1px solid var(--border);
@@ -5967,6 +6829,7 @@ select:disabled {
 
 .ai-hint {
   margin-top: 18px;
+  min-width: 0;
   padding: 16px;
   border-radius: 16px;
   background: var(--surface-soft);
@@ -5978,6 +6841,7 @@ select:disabled {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .ai-hint .ai-hint__title {
@@ -6151,6 +7015,8 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
+  min-width: 0;
+  overflow-wrap: anywhere;
   transition:
     border-color 150ms ease,
     box-shadow 150ms ease;
@@ -6174,6 +7040,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 .user-item {
   display: grid;
   gap: 13px;
+  min-width: 0;
 }
 
 .material-upload {
@@ -7248,6 +8115,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 .muted {
   color: var(--muted);
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .inline-note {
@@ -7310,7 +8178,41 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 
   .card {
     padding: 23px 18px;
+    --card-pad-x: 18px;
     border-radius: 17px;
+  }
+
+  .app-nav {
+    gap: 5px;
+  }
+
+  .admin-section,
+  .dashboard-section,
+  .stats-section {
+    padding: 16px 14px;
+  }
+
+  .modal-backdrop {
+    padding: 12px;
+  }
+
+  .modal {
+    padding: 16px;
+    border-radius: 14px;
+    max-height: calc(100dvh - 24px);
+  }
+
+  .question-subject-bar label,
+  .ai-generate label {
+    flex-basis: 100%;
+  }
+
+  .question-subject-bar > button {
+    width: 100%;
+  }
+
+  .ai-generate {
+    padding: 12px;
   }
 
   .brand-header {
@@ -7347,6 +8249,21 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 
   .subject-card button {
     width: 100%;
+  }
+
+  .subject-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .subject-assessment-select,
+  .discipline-assessment-select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .assessment-card .button-row > button {
+    flex: 1 1 auto;
   }
 
   .attempt-meta {
@@ -7475,6 +8392,58 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   .exam-head-side {
     grid-auto-flow: row;
     justify-items: stretch;
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Низкий ландшафт (телефон повёрнут): экономим вертикаль и убираем
+| «прилипший» навбар, который иначе съедает половину экрана.
+|--------------------------------------------------------------------------
+*/
+@media (orientation: landscape) and (max-height: 540px) {
+  .page {
+    padding-top: 10px;
+    padding-bottom: 20px;
+  }
+
+  .card {
+    padding-bottom: 20px;
+  }
+
+  .brand-header {
+    gap: 16px;
+    padding-top: 12px;
+    padding-bottom: 10px;
+  }
+
+  .app-nav {
+    position: static;
+  }
+
+  .welcome-block {
+    margin-top: 12px;
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+
+  .admin-section {
+    margin-top: 16px;
+    padding-top: 14px;
+  }
+
+  .modal-backdrop {
+    padding: 8px;
+  }
+
+  .modal {
+    max-height: calc(100dvh - 16px);
+    padding: 16px;
+  }
+
+  .discipline-hero,
+  .exam-shell {
+    padding: 14px;
   }
 }
 

@@ -722,6 +722,11 @@ struct TestSessionView: View {
                                         .foregroundStyle(.primary)
                                         .padding(.top, 2)
                                 }
+                                
+                                if !item.pointReviews.isEmpty {
+                                    PointReviewListView(points: item.pointReviews)
+                                        .padding(.top, 4)
+                                }
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)

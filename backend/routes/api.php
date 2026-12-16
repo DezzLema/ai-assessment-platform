@@ -1,9 +1,11 @@
 <?php
 
 use App\Http\Controllers\Api\AdminStatsController;
+use App\Http\Controllers\Api\AdminAssessmentController;
 use App\Http\Controllers\Api\AssessmentAttemptController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\MobileAiController;
+use App\Http\Controllers\Api\MobileAssessmentController;
 use App\Http\Controllers\Api\MobileAttemptController;
 use App\Http\Controllers\Api\MobileAuthController;
 use App\Http\Controllers\Api\MobileBootstrapController;
@@ -99,6 +101,7 @@ Route::prefix('mobile')->group(function (): void {
 
         // Админ/преподаватель.
         Route::prefix('admin')->group(function (): void {
+            Route::get('/stats', AdminStatsController::class);
             Route::get('/users', [MobileUserController::class, 'index']);
             Route::post('/users', [MobileUserController::class, 'store']);
             Route::patch('/users/{externalId}', [MobileUserController::class, 'update']);
@@ -108,6 +111,11 @@ Route::prefix('mobile')->group(function (): void {
             Route::post('/subjects', [MobileSubjectController::class, 'store']);
             Route::patch('/subjects/{externalId}', [MobileSubjectController::class, 'update']);
             Route::delete('/subjects/{externalId}', [MobileSubjectController::class, 'destroy']);
+
+            Route::get('/subjects/{externalId}/assessments', [MobileAssessmentController::class, 'index']);
+            Route::post('/subjects/{externalId}/assessments', [MobileAssessmentController::class, 'store']);
+            Route::patch('/assessments/{externalId}', [MobileAssessmentController::class, 'update']);
+            Route::delete('/assessments/{externalId}', [MobileAssessmentController::class, 'destroy']);
 
             Route::get('/subjects/{externalId}/questions', [MobileSubjectController::class, 'questions']);
             Route::get('/subjects/{externalId}/generation', [MobileSubjectController::class, 'generationHistory'])
@@ -135,6 +143,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/admin/subjects', [SubjectController::class, 'index']);
     Route::post('/admin/subjects', [SubjectController::class, 'store']);
     Route::patch('/admin/subjects/{subject}', [SubjectController::class, 'update']);
+    Route::get('/admin/subjects/{subject}/assessments', [AdminAssessmentController::class, 'index']);
+    Route::post('/admin/subjects/{subject}/assessments', [AdminAssessmentController::class, 'store']);
+    Route::patch('/admin/assessments/{assessment}', [AdminAssessmentController::class, 'update']);
+    Route::delete('/admin/assessments/{assessment}', [AdminAssessmentController::class, 'destroy']);
     Route::delete('/admin/subjects/{subject}/material', [SubjectController::class, 'destroyMaterial'])
         ->middleware('throttle:30,1');
     Route::post(

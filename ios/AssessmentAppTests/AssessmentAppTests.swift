@@ -15,12 +15,6 @@ import Testing
 
 struct AssessmentAppTests {
 
-    @Test func example() async throws {
-        // Write your test here and use APIs like `#expect(...)` to check expected conditions.
-        // Swift Testing Documentation
-        // https://developer.apple.com/documentation/testing
-    }
-
     /// Итог попытки приходит только с сервера: без ответа сервера результат не
     /// должен содержать локально придуманных процента/оценки (docs/exam-flow.md §1).
     @Test func resultHasNoLocallyInventedGrade() {

@@ -33,6 +33,7 @@ class AttemptQuestion extends Model
         'position',
         'text',
         'points',
+        'point_results',
         'max_score',
         'status',
         'answer',
@@ -49,6 +50,7 @@ class AttemptQuestion extends Model
         return [
             'position' => 'integer',
             'points' => 'array',
+            'point_results' => 'array',
             'max_score' => 'float',
             'score' => 'float',
             'answered_at' => 'immutable_datetime',

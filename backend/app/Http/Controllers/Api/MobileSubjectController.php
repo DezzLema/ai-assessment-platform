@@ -5,14 +5,17 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
 use App\Jobs\GenerateQuestionsJob;
+use App\Models\Assessment;
 use App\Models\GenerationJob;
 use App\Models\Question;
 use App\Models\Subject;
+use App\Services\AssessmentService;
 use App\Services\QuestionGenerationService;
 use App\Support\AuditLogger;
 use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -39,7 +42,7 @@ class MobileSubjectController extends Controller
         ]);
     }
 
-    public function store(Request $request, AuditLogger $audit): JsonResponse
+    public function store(Request $request, AuditLogger $audit, AssessmentService $assessments): JsonResponse
     {
         $this->ensureAdmin($request);
 
@@ -61,6 +64,8 @@ class MobileSubjectController extends Controller
 
         $this->fillSubject($subject, $validated);
         $subject->save();
+        $assessments->syncDefaultFromSubject($subject, $this->assessmentChanges($validated));
+        $this->applyAssessmentId($subject, $validated, $assessments);
 
         $audit->log(
             $request->user(),
@@ -75,8 +80,12 @@ class MobileSubjectController extends Controller
         return response()->json(['data' => MobilePresenter::subject($subject->refresh())], 201);
     }
 
-    public function update(Request $request, string $externalId, AuditLogger $audit): JsonResponse
-    {
+    public function update(
+        Request $request,
+        string $externalId,
+        AuditLogger $audit,
+        AssessmentService $assessments
+    ): JsonResponse {
         $this->ensureManager($request);
 
         $subject = Subject::where('external_id', $externalId)->firstOrFail();
@@ -90,6 +99,8 @@ class MobileSubjectController extends Controller
 
         $this->fillSubject($subject, $validated);
         $subject->save();
+        $assessments->syncDefaultFromSubject($subject, $this->assessmentChanges($validated));
+        $this->applyAssessmentId($subject, $validated, $assessments);
 
         $audit->log(
             $request->user(),
@@ -136,14 +147,19 @@ class MobileSubjectController extends Controller
         return response()->json(['message' => 'Предмет удалён.']);
     }
 
-    public function questions(Request $request, string $externalId): JsonResponse
-    {
+    public function questions(
+        Request $request,
+        string $externalId,
+        AssessmentService $assessments
+    ): JsonResponse {
         $this->ensureManager($request);
 
         $subject = Subject::where('external_id', $externalId)->firstOrFail();
+        $assessment = $assessments->resolve($subject, $request->query('assessment_id'));
 
         $questions = $subject->questions()
             ->whereNull('deleted_at')
+            ->where('assessment_id', $assessment->id)
             ->with('points')
             ->orderBy('id')
             ->get();
@@ -160,18 +176,27 @@ class MobileSubjectController extends Controller
      * но по одному предмету. Нужны мобильным клиентам, чтобы открыть предмет
      * без полной перезагрузки снимка.
      */
-    public function subjectQuestions(Request $request, string $externalId): JsonResponse
-    {
+    public function subjectQuestions(
+        Request $request,
+        string $externalId,
+        AssessmentService $assessments
+    ): JsonResponse {
         $subject = Subject::where('external_id', $externalId)
             ->whereNull('deleted_at')
             ->firstOrFail();
 
+        $assessment = $assessments->resolve($subject, $request->query('assessment_id'));
+
         if (! $request->user()?->isManager()) {
-            abort_unless($subject->is_active && $subject->status === 'published', 404);
+            abort_unless(
+                $subject->is_active && $subject->status === 'published' && $assessment->isPublished(),
+                404
+            );
         }
 
         $questions = $subject->questions()
             ->whereNull('deleted_at')
+            ->where('assessment_id', $assessment->id)
             ->where('status', 'active')
             ->with('points')
             ->orderBy('id')
@@ -187,14 +212,16 @@ class MobileSubjectController extends Controller
     public function storeQuestion(
         Request $request,
         string $externalId,
-        AuditLogger $audit
+        AuditLogger $audit,
+        AssessmentService $assessments
     ): JsonResponse {
         $this->ensureManager($request);
 
         $subject = Subject::where('external_id', $externalId)->firstOrFail();
         $validated = $this->validateQuestion($request, true);
 
-        $question = $this->upsertQuestion($subject, $validated);
+        $assessment = $this->questionAssessment($subject, $validated, $assessments);
+        $question = $this->upsertQuestion($subject, $assessment, $validated);
 
         $audit->log(
             $request->user(),
@@ -213,7 +240,8 @@ class MobileSubjectController extends Controller
         Request $request,
         string $externalId,
         string $questionExternalId,
-        AuditLogger $audit
+        AuditLogger $audit,
+        AssessmentService $assessments
     ): JsonResponse {
         $this->ensureManager($request);
 
@@ -223,6 +251,20 @@ class MobileSubjectController extends Controller
             ->firstOrFail();
 
         $validated = $this->validateQuestion($request, false);
+
+        $assessment = $this->questionAssessment($subject, $validated, $assessments);
+
+        if ($assessment !== null && $question->assessment_id !== null && $question->assessment_id !== $assessment->id) {
+            throw ValidationException::withMessages([
+                'assessment_id' => ['Вопрос принадлежит другому тесту.'],
+            ]);
+        }
+
+        if ($assessment !== null) {
+            $question->assessment_id = $assessment->id;
+        } elseif ($question->assessment_id === null) {
+            $question->assessment_id = $subject->ensureDefaultAssessment()->id;
+        }
 
         if (array_key_exists('text', $validated)) {
             $question->text = $validated['text'];
@@ -294,7 +336,8 @@ class MobileSubjectController extends Controller
     public function batchQuestions(
         Request $request,
         string $externalId,
-        AuditLogger $audit
+        AuditLogger $audit,
+        AssessmentService $assessments
     ): JsonResponse {
         $this->ensureManager($request);
 
@@ -303,11 +346,13 @@ class MobileSubjectController extends Controller
         $validated = $request->validate([
             'questions' => ['required', 'array', 'max:200'],
             'questions.*' => ['array'],
+            'questions.*.assessment_id' => ['sometimes', 'nullable', 'uuid'],
         ]);
 
-        $saved = DB::transaction(function () use ($subject, $validated, $request, $audit) {
-            return collect($validated['questions'])->map(function (array $item) use ($subject, $request, $audit) {
-                $question = $this->upsertQuestion($subject, $item);
+        $saved = DB::transaction(function () use ($subject, $validated, $request, $audit, $assessments) {
+            return collect($validated['questions'])->map(function (array $item) use ($subject, $request, $audit, $assessments) {
+                $assessment = $this->questionAssessment($subject, $item, $assessments);
+                $question = $this->upsertQuestion($subject, $assessment, $item);
 
                 $audit->log(
                     $request->user(),
@@ -339,7 +384,8 @@ class MobileSubjectController extends Controller
     public function generateQuestions(
         Request $request,
         string $externalId,
-        AuditLogger $audit
+        AuditLogger $audit,
+        AssessmentService $assessments
     ): JsonResponse {
         $this->ensureManager($request);
 
@@ -349,12 +395,15 @@ class MobileSubjectController extends Controller
 
         $validated = $request->validate([
             'count' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'assessment_id' => ['nullable', 'uuid'],
         ]);
 
         $count = (int) ($validated['count'] ?? 5);
+        $assessment = $assessments->resolve($subject, $validated['assessment_id'] ?? null);
 
         $job = GenerationJob::create([
             'subject_id' => $subject->id,
+            'assessment_id' => $assessment->id,
             'user_id' => $request->user()?->id,
             'requested' => $count,
             'created_count' => 0,
@@ -453,7 +502,58 @@ class MobileSubjectController extends Controller
         ];
     }
 
-    private function upsertQuestion(Subject $subject, array $payload): Question
+    /**
+     * Старый идентификатор теста из формы предмета переносим на тест по умолчанию.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function applyAssessmentId(
+        Subject $subject,
+        array $validated,
+        AssessmentService $assessments
+    ): void {
+        $externalId = $validated['assessment_id'] ?? null;
+
+        if (is_string($externalId) && $externalId !== '') {
+            $assessments->adoptExternalId($subject, $externalId);
+        }
+    }
+
+    /**
+     * Тест, к которому клиент относит вопрос: передан assessment_id — берём его,
+     * не передан — вопрос остаётся в своём тесте (или попадает в тест по умолчанию).
+     */
+    private function questionAssessment(
+        Subject $subject,
+        array $payload,
+        AssessmentService $assessments
+    ): ?Assessment {
+        $externalId = $payload['assessment_id'] ?? null;
+
+        if ($externalId === null || $externalId === '') {
+            return null;
+        }
+
+        return $assessments->resolve($subject, (string) $externalId);
+    }
+
+    /**
+     * Поля старой формы предмета, которые дублируются в тесте по умолчанию.
+     *
+     * @return array<string, mixed>
+     */
+    private function assessmentChanges(array $validated): array
+    {
+        $changes = Arr::except($validated, ['id', 'assessment_id', 'title', 'is_active']);
+
+        if (array_key_exists('title', $validated)) {
+            $changes['name'] = $validated['title'];
+        }
+
+        return $changes;
+    }
+
+    private function upsertQuestion(Subject $subject, ?Assessment $assessment, array $payload): Question
     {
         $question = isset($payload['id'])
             ? Question::where('external_id', $payload['id'])->first()
@@ -465,10 +565,24 @@ class MobileSubjectController extends Controller
             ]);
         }
 
+        if (
+            $question !== null
+            && $assessment !== null
+            && $question->assessment_id !== null
+            && $question->assessment_id !== $assessment->id
+        ) {
+            throw ValidationException::withMessages([
+                'assessment_id' => ['Вопрос принадлежит другому тесту.'],
+            ]);
+        }
+
         $isNew = $question === null;
         $question ??= new Question;
 
         $question->subject_id = $subject->id;
+        $question->assessment_id = $assessment?->id
+            ?? $question->assessment_id
+            ?? $subject->ensureDefaultAssessment()->id;
         $question->external_id = $payload['id'] ?? $question->external_id ?? (string) Str::uuid();
         $question->text = $payload['text'];
         $question->type = $payload['type'] ?? 'open';
@@ -612,6 +726,7 @@ class MobileSubjectController extends Controller
 
         return $request->validate([
             'id' => ['nullable', 'uuid'],
+            'assessment_id' => ['sometimes', 'nullable', 'uuid'],
             'text' => [$required, 'string', 'max:20000'],
             'type' => ['sometimes', Rule::in(['open', 'single_choice', 'multiple_choice'])],
             'max_score' => ['sometimes', 'numeric', 'min:0.01', 'max:1000'],

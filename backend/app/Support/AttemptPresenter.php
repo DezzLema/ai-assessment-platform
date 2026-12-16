@@ -24,6 +24,7 @@ class AttemptPresenter
         $attempt->loadMissing([
             'subject',
             'user',
+            'assessment',
             'questions.question',
             'messages',
         ]);
@@ -46,6 +47,9 @@ class AttemptPresenter
                 'id' => $attempt->subject->external_id,
                 'title' => $attempt->subject->name,
             ],
+            'assessmentId' => $attempt->assessment?->external_id,
+            'assessmentTitle' => $attempt->assessment?->name,
+            'assessment' => $attempt->assessment === null ? null : MobilePresenter::assessment($attempt->assessment),
             'attemptNumber' => (int) $attempt->attempt_number,
             'status' => $attempt->status,
             'source' => $attempt->source,
@@ -157,7 +161,9 @@ class AttemptPresenter
                     AttemptQuestion::STATUS_SKIPPED => 'skipped',
                     default => 'unanswered',
                 };
-                $item['pointResults'] = [];
+                $item['pointResults'] = is_array($question->point_results)
+                    ? $question->point_results
+                    : [];
 
                 return $item;
             })
@@ -204,6 +210,9 @@ class AttemptPresenter
                         'weight' => (float) ($point['weight'] ?? 1),
                     ];
                 }, $question->points, array_keys($question->points)))
+                : [],
+            'pointResults' => is_array($question->point_results)
+                ? $question->point_results
                 : [],
             'answeredAt' => MobilePresenter::date($question->answered_at),
             'skippedAt' => MobilePresenter::date($question->skipped_at),

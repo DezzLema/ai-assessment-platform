@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AssessmentAttempt;
 use App\Models\Direction;
 use App\Models\Subject;
+use App\Models\User;
 use App\Services\AttemptScoringService;
 use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
@@ -35,6 +36,7 @@ class AdminStatsController extends Controller
         $filters = $request->validate([
             'subject_id' => ['nullable', 'string', 'max:64'],
             'direction_id' => ['nullable', 'string', 'max:64'],
+            'student_id' => ['nullable', 'string', 'max:64'],
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date'],
         ]);
@@ -46,6 +48,10 @@ class AdminStatsController extends Controller
         $directionId = empty($filters['direction_id'])
             ? null
             : $this->resolveId(Direction::class, $filters['direction_id'], 'external_id');
+
+        $studentId = empty($filters['student_id'])
+            ? null
+            : $this->resolveId(User::class, $filters['student_id'], 'external_id');
 
         $query = AssessmentAttempt::query()
             ->with([
@@ -61,6 +67,10 @@ class AdminStatsController extends Controller
 
         if ($directionId !== null) {
             $query->whereHas('user', fn ($userQuery) => $userQuery->where('direction_id', $directionId));
+        }
+
+        if ($studentId !== null) {
+            $query->where('user_id', $studentId);
         }
 
         if (! empty($filters['from'])) {

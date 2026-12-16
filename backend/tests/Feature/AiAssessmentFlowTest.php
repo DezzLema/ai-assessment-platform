@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\MaterialChunk;
+use App\Models\AttemptQuestion;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\AiAgentClient;
@@ -269,6 +270,170 @@ class AiAssessmentFlowTest extends TestCase
             ->assertJsonPath('data.answeredCount', 1);
 
         $this->assertDatabaseCount('attempt_questions', 1);
+    }
+
+    public function test_ai_point_verdicts_are_saved_and_returned_with_the_answer(): void
+    {
+        $user = User::factory()->create();
+        $subject = $this->createSubject(['name' => 'Проверка по пунктам']);
+
+        $question = $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => 'Назовите два свойства.',
+            'status' => 'active',
+            'max_score' => 2,
+        ]);
+
+        foreach (['Первое свойство системы', 'Второе свойство системы'] as $index => $point) {
+            $question->points()->create([
+                'position' => $index + 1,
+                'text' => $point,
+                'weight' => 1,
+            ]);
+        }
+
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('gradeAnswer')
+                ->once()
+                ->andReturn([
+                    'data' => [
+                        'score' => 0.75,
+                        'points' => [
+                            ['id' => 1, 'status' => 'full', 'evidence' => 'Первое свойство системы'],
+                            ['id' => 2, 'status' => 'partial', 'evidence' => 'Второе свойство'],
+                        ],
+                        'comment' => 'Второй пункт раскрыт частично.',
+                        'outside_material' => false,
+                        'needs_review' => false,
+                        'reasons' => [],
+                    ],
+                ]);
+        });
+
+        $attemptId = $this->actingAs($user)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->actingAs($user)
+            ->patchJson("/api/attempts/{$attemptId}/questions/1", [
+                'answer' => 'Первое свойство системы и второе свойство.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.question.pointResults', [
+                ['position' => 1, 'status' => 'full', 'evidence' => 'Первое свойство системы'],
+                ['position' => 2, 'status' => 'partial', 'evidence' => 'Второе свойство'],
+            ]);
+
+        $stored = AttemptQuestion::query()
+            ->where('text', 'Назовите два свойства.')
+            ->firstOrFail()
+            ->point_results;
+        $this->assertSame([
+            ['position' => 1, 'status' => 'full', 'evidence' => 'Первое свойство системы'],
+            ['position' => 2, 'status' => 'partial', 'evidence' => 'Второе свойство'],
+        ], $stored);
+
+        $this->actingAs($user)
+            ->getJson("/api/attempts/{$attemptId}")
+            ->assertOk()
+            ->assertJsonPath('data.questions.0.points.0.weight', 1)
+            ->assertJsonPath('data.questions.0.pointResults.1.status', 'partial');
+    }
+
+    public function test_missing_ai_point_verdicts_are_not_invented(): void
+    {
+        $user = User::factory()->create();
+        $subject = $this->createSubject(['name' => 'Неполный вердикт']);
+
+        $question = $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => 'Назовите свойство.',
+            'status' => 'active',
+            'max_score' => 1,
+        ]);
+        $question->points()->create([
+            'position' => 1,
+            'text' => 'Свойство системы',
+            'weight' => 1,
+        ]);
+
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('gradeAnswer')
+                ->once()
+                ->andReturn([
+                    'data' => [
+                        'score' => 0.5,
+                        'points' => [['id' => 1, 'status' => 'excellent', 'evidence' => 'Неизвестный статус']],
+                        'comment' => 'Оценка без корректного вердикта.',
+                        'outside_material' => false,
+                        'needs_review' => false,
+                        'reasons' => [],
+                    ],
+                ]);
+        });
+
+        $attemptId = $this->actingAs($user)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->actingAs($user)
+            ->patchJson("/api/attempts/{$attemptId}/questions/1", [
+                'answer' => 'Свойство системы.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.question.pointResults', [
+                ['position' => 1, 'status' => 'none', 'evidence' => ''],
+            ]);
+    }
+
+    public function test_deterministic_fallback_and_skip_keep_point_results_honest(): void
+    {
+        $user = User::factory()->create();
+        $subject = $this->createSubject(['name' => 'Детерминированная сверка']);
+
+        $question = $subject->questions()->create([
+            'external_id' => (string) Str::uuid(),
+            'text' => 'Назовите два свойства.',
+            'status' => 'active',
+            'max_score' => 2,
+        ]);
+
+        foreach (['Первое свойство системы', 'Второе свойство системы'] as $index => $point) {
+            $question->points()->create([
+                'position' => $index + 1,
+                'text' => $point,
+                'weight' => 1,
+            ]);
+        }
+
+        $this->mock(AiAgentClient::class, function ($mock): void {
+            $mock->shouldReceive('gradeAnswer')
+                ->once()
+                ->andThrow(new ConnectionException('ИИ-сервис недоступен'));
+        });
+
+        $attemptId = $this->actingAs($user)
+            ->postJson("/api/subjects/{$subject->id}/attempts")
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->actingAs($user)
+            ->patchJson("/api/attempts/{$attemptId}/questions/1", [
+                'answer' => 'Первое свойство системы.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.question.pointResults', [
+                ['position' => 1, 'status' => 'full', 'evidence' => ''],
+                ['position' => 2, 'status' => 'none', 'evidence' => ''],
+            ]);
+
+        $this->actingAs($user)
+            ->patchJson("/api/attempts/{$attemptId}/questions/1", ['skip' => true])
+            ->assertOk()
+            ->assertJsonPath('data.question.pointResults', [])
+            ->assertJsonPath('data.question.answer', null);
     }
 
     /**

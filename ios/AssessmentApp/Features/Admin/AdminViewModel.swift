@@ -197,6 +197,12 @@ final class AdminViewModel: ObservableObject {
     @Published var isSavingSubjectSettings = false
 
     @Published var studentResults: [StudentAttemptRecord] = []
+    @Published var resultsFilter = AdminResultsFilter()
+    @Published var stats: AdminStatsDto?
+    @Published var isLoadingResults = false
+    @Published var resultsErrorMessage: String?
+    @Published var statsDirectionOptions: [AdminDirectionStatsDto] = []
+    @Published var statsStudentOptions: [AdminStudentStatsDto] = []
     @Published var users: [UserProfile] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
@@ -231,7 +237,7 @@ final class AdminViewModel: ObservableObject {
             restoreGenerationJobs()
 
             // Отказ по попыткам не должен скрывать остальные разделы админки.
-            studentResults = (try? await adminService.fetchStudentResults(subjectId: nil)) ?? []
+            await loadResults()
 
             if includeUsers {
                 users = (try? await adminService.fetchAllUsers()) ?? []
@@ -314,9 +320,87 @@ final class AdminViewModel: ObservableObject {
         return aiPrompts.first(where: { $0.purpose == purpose })
     }
 
+    // MARK: - Результаты и статистика
+
+    /// Загружает статистику и попытки с текущими фильтрами. Если один из
+    /// запросов не удался, второй всё равно обновляется, а ошибка показывается
+    /// отдельно от общих ошибок админки.
+    func loadResults() async {
+        let filter = resultsFilter
+        isLoadingResults = true
+        resultsErrorMessage = nil
+        var errors: [String] = []
+
+        do {
+            let newStats = try await adminService.fetchAdminStats(filter: filter)
+            stats = newStats
+            if filter.isEmpty {
+                statsDirectionOptions = newStats.directions
+                statsStudentOptions = newStats.students
+            }
+        } catch {
+            errors.append("Не удалось загрузить статистику: \(error.localizedDescription)")
+        }
+
+        do {
+            studentResults = try await adminService.fetchStudentResults(filter: filter)
+        } catch {
+            errors.append("Не удалось загрузить попытки: \(error.localizedDescription)")
+        }
+
+        resultsErrorMessage = errors.isEmpty ? nil : errors.joined(separator: "\n")
+        isLoadingResults = false
+    }
+
+    func resetResultsFilter() async {
+        resultsFilter = AdminResultsFilter()
+        await loadResults()
+    }
+
+    // MARK: - Пользователи
+
+    /// Меняет роль существующего пользователя через PATCH. Ошибки сервера
+    /// (защищённый администратор, последний администратор, собственная роль)
+    /// возвращаются в UI без подмены локальным состоянием.
+    func updateUserRole(_ user: UserProfile, to role: UserRole) async -> String? {
+        guard role != user.role else { return nil }
+        do {
+            let updated = try await adminService.updateUser(userId: user.id, role: role)
+            if let idx = users.firstIndex(where: { $0.id == user.id }) {
+                users[idx] = updated
+            }
+            return nil
+        } catch {
+            let message = "Не удалось изменить роль: \(error.localizedDescription)"
+            errorMessage = message
+            return message
+        }
+    }
+
     // MARK: - Сохранение дисциплины и глобальных настроек ИИ
 
     func saveSubjectSettings(_ updated: Subject) async -> String? {
+        guard !isSavingSubjectSettings else {
+            return "Сохранение уже выполняется."
+        }
+        errorMessage = nil
+        isSavingSubjectSettings = true
+        defer { isSavingSubjectSettings = false }
+
+        do {
+            try await adminService.updateSubjectSettings(updated)
+        } catch {
+            return recordSaveError("Не удалось сохранить параметры дисциплины: \(error.localizedDescription)")
+        }
+
+        if let idx = subjects.firstIndex(where: { $0.id == updated.id }) {
+            subjects[idx] = updated
+        }
+        return nil
+    }
+
+    /// Глобальные настройки ИИ сохраняются отдельно от параметров дисциплины.
+    func saveAiConfiguration() async -> String? {
         guard !isSavingSubjectSettings else {
             return "Сохранение уже выполняется."
         }
@@ -352,16 +436,6 @@ final class AdminViewModel: ObservableObject {
         errorMessage = nil
         isSavingSubjectSettings = true
         defer { isSavingSubjectSettings = false }
-
-        do {
-            try await adminService.updateSubjectSettings(updated)
-        } catch {
-            return recordSaveError("Не удалось сохранить параметры дисциплины: \(error.localizedDescription)")
-        }
-
-        if let idx = subjects.firstIndex(where: { $0.id == updated.id }) {
-            subjects[idx] = updated
-        }
 
         if generationModelChanged {
             do {

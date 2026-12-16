@@ -149,11 +149,17 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
 
         if attempt.statusRaw == AttemptStatus.graded.rawValue
             || attempt.statusRaw == AttemptStatus.expired.rawValue {
+            var uploadedAttempt: AttemptDto?
             if attempt.syncedAt == nil,
                let subject = localDB.fetchCachedSubject(withId: attempt.subjectId) {
-                try? await uploadAttempt(attempt, subject: subject)
+                uploadedAttempt = try? await uploadAttempt(attempt, subject: subject)
             }
-            return localDB.makeTestResult(attemptId: attemptId) ?? makeResult(attempt)
+            let result = localDB.makeTestResult(attemptId: attemptId) ?? makeResult(attempt)
+            return enriching(
+                result,
+                with: uploadedAttempt,
+                fallbackAttempt: localDB.fetchAttempt(withId: attemptId)
+            )
         }
 
         guard attempt.statusRaw == AttemptStatus.inProgress.rawValue
@@ -180,11 +186,12 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             throw Self.error("Попытка уже завершена")
         }
 
+        var uploadedAttempt: AttemptDto?
         if let finalized = localDB.fetchAttempt(withId: attemptId), finalized.syncedAt == nil {
             // Без сети снимок остаётся pending. Следующий запуск или повторное
             // завершение отправит его без повторного расчёта.
             do {
-                try await uploadAttempt(finalized, subject: subject)
+                uploadedAttempt = try await uploadAttempt(finalized, subject: subject)
                 localDB.recordGradedEvent(attemptId: attemptId)
             } catch {
                 // Снимок останется pending и будет отправлен позже.
@@ -194,7 +201,8 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         guard let refreshed = localDB.fetchAttempt(withId: attemptId) else {
             throw Self.error("Попытка не найдена")
         }
-        return localDB.makeTestResult(attemptId: attemptId) ?? makeResult(refreshed)
+        let result = localDB.makeTestResult(attemptId: attemptId) ?? makeResult(refreshed)
+        return enriching(result, with: uploadedAttempt, fallbackAttempt: refreshed)
     }
 
     func uploadPendingAttempts() async {
@@ -208,7 +216,8 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         }
     }
 
-    private func uploadAttempt(_ attempt: CachedAttemptEntity, subject: CachedSubjectEntity) async throws {
+    @discardableResult
+    private func uploadAttempt(_ attempt: CachedAttemptEntity, subject: CachedSubjectEntity) async throws -> AttemptDto {
         let payload = makeSubmitPayload(attempt, subject: subject)
         let response: APIEnvelope<AttemptDto> = try await api.request(
             endpoint: "/api/mobile/attempts",
@@ -218,6 +227,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         )
         localDB.applyServerAttempt(attemptId: attempt.id, server: response.data)
         localDB.markAttemptSynced(attemptId: attempt.id)
+        return response.data
     }
 
     private func makeSubmitPayload(
@@ -308,7 +318,8 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
                 userAnswer: row.answerText,
                 earnedScore: row.earnedScore.map { NSDecimalNumber(decimal: $0).doubleValue },
                 maxScore: NSDecimalNumber(decimal: row.maxScoreSnapshot).doubleValue,
-                feedback: row.feedback
+                feedback: row.feedback,
+                pointReviews: Self.mapConfiguredPointReviews(row.decodedPoints)
             )
         }
         return TestResult(
@@ -327,6 +338,76 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
 
     private static func error(_ message: String) -> APIError {
         APIError.serverError(statusCode: 422, code: nil, message: message)
+    }
+    
+    /// Переносит проверку ключевых пунктов из ответа сервера в разбор попытки.
+    /// Если сервер не прислал пункты для вопроса, используется локальная
+    /// конфигурация с неизвестным статусом: клиент не выдумывает зачёт.
+    private func enriching(
+        _ result: TestResult,
+        with serverAttempt: AttemptDto?,
+        fallbackAttempt: CachedAttemptEntity?
+    ) -> TestResult {
+        var reviewsByPosition: [Int: [QuestionPointReview]] = [:]
+        if let serverAttempt {
+            for breakdown in mapBreakdowns(serverAttempt.attemptQuestions) where !breakdown.pointReviews.isEmpty {
+                reviewsByPosition[breakdown.position] = breakdown.pointReviews
+            }
+        }
+        if let fallbackAttempt {
+            for row in fallbackAttempt.questions where reviewsByPosition[row.position] == nil {
+                let reviews = Self.mapConfiguredPointReviews(row.decodedPoints)
+                if !reviews.isEmpty {
+                    reviewsByPosition[row.position] = reviews
+                }
+            }
+        }
+        guard !reviewsByPosition.isEmpty else { return result }
+        let breakdowns = result.breakdowns.map { item in
+            guard let reviews = reviewsByPosition[item.position] else { return item }
+            return item.withPointReviews(reviews)
+        }
+        return TestResult(
+            id: result.id,
+            percent: result.percent,
+            earnedPoints: result.earnedPoints,
+            maxPoints: result.maxPoints,
+            gradeCode: result.gradeCode,
+            needsReview: result.needsReview,
+            aiFeedback: result.aiFeedback,
+            completedAt: result.completedAt,
+            breakdowns: breakdowns,
+            messages: result.messages
+        )
+    }
+    
+    /// Адаптер DTO → доменная модель проверки ключевых пунктов.
+    static func mapPointReviews(
+        points: [QuestionPointDto]?,
+        results: [PointResultSnapshotDto]?
+    ) -> [QuestionPointReview] {
+        QuestionPointReview.normalize(
+            points: (points ?? []).map {
+                PointReviewPointInput(position: $0.position, text: $0.text, weight: $0.weight)
+            },
+            results: (results ?? []).map {
+                PointReviewResultInput(position: $0.position, status: $0.status, evidence: $0.evidence)
+            }
+        )
+    }
+    
+    /// Пункты из локальной конфигурации вопроса без результатов проверки.
+    static func mapConfiguredPointReviews(_ points: [QuestionPoint]) -> [QuestionPointReview] {
+        QuestionPointReview.normalize(
+            points: points.map {
+                PointReviewPointInput(
+                    position: $0.position,
+                    text: $0.text,
+                    weight: NSDecimalNumber(decimal: $0.weight).doubleValue
+                )
+            },
+            results: []
+        )
     }
 
     // MARK: - История попыток пользователя (GET /api/mobile/attempts)
@@ -377,7 +458,8 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
                 userAnswer: qSnap.answer,
                 earnedScore: qSnap.score,
                 maxScore: qSnap.maxScore,
-                feedback: qSnap.feedback
+                feedback: qSnap.feedback,
+                pointReviews: Self.mapPointReviews(points: qSnap.points, results: qSnap.pointResults)
             )
         }
     }

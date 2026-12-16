@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AdminQuestionsEditorView: View {
     @EnvironmentObject var themeManager: ThemeManager
@@ -266,7 +267,17 @@ private struct QuestionGenerationSheet: View {
     @ObservedObject var adminVM: AdminViewModel
     let subject: Subject
 
+    private let subjectService = RemoteSubjectService.shared
+
     @State private var countText: String
+    @State private var materials: [StudyMaterial] = []
+    @State private var isLoadingMaterials = false
+    @State private var materialsError: String?
+    @State private var hasLoadedMaterials = false
+    @State private var showFileImporter = false
+    @State private var isUploadingMaterial = false
+    @State private var uploadError: String?
+    @State private var uploadedMaterialTitle: String?
 
     init(subject: Subject, adminVM: AdminViewModel) {
         self.subject = subject
@@ -302,7 +313,18 @@ private struct QuestionGenerationSheet: View {
     }
 
     private var canStart: Bool {
-        count != nil && !isCountLocked
+        count != nil && !isCountLocked && hasLoadedMaterials && !materials.isEmpty && !isUploadingMaterial
+    }
+
+    private var allowedMaterialTypes: [UTType] {
+        var types: [UTType] = [.pdf, .plainText]
+        if let docx = UTType(filenameExtension: "docx") {
+            types.append(docx)
+        }
+        if let markdown = UTType(filenameExtension: "md") {
+            types.append(markdown)
+        }
+        return types
     }
 
     private var canCancel: Bool {
@@ -340,6 +362,64 @@ private struct QuestionGenerationSheet: View {
                         .foregroundStyle(.secondary)
                 } header: {
                     Text("Генерация вопросов с ИИ")
+                }
+
+                Section {
+                    if isLoadingMaterials {
+                        HStack {
+                            ProgressView()
+                            Text("Загрузка материалов…")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let materialsError {
+                        Text(materialsError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                        Button("Повторить загрузку") {
+                            Task { await loadMaterials() }
+                        }
+                    } else if materials.isEmpty {
+                        Text("У дисциплины нет загруженных материалов. Добавьте файл, чтобы запустить генерацию.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(materials) { material in
+                            Label(material.title, systemImage: "doc.text")
+                                .accessibilityIdentifier("generation-material-\(material.id.uuidString.lowercased())")
+                        }
+                    }
+
+                    Button {
+                        uploadError = nil
+                        showFileImporter = true
+                    } label: {
+                        HStack {
+                            Label("Добавить файл", systemImage: "folder.badge.plus")
+                            if isUploadingMaterial {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isUploadingMaterial || isStarting)
+                    .accessibilityIdentifier("generation-add-file")
+
+                    if let uploadedMaterialTitle {
+                        Label("Файл загружен: \(uploadedMaterialTitle)", systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                            .accessibilityIdentifier("generation-upload-status")
+                    }
+                    if let uploadError {
+                        Text(uploadError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("generation-upload-error")
+                    }
+                } header: {
+                    Text("Материалы дисциплины")
+                } footer: {
+                    Text("Выберите PDF, DOCX, TXT или MD-файл с устройства или из приложения «Файлы». После загрузки можно запускать генерацию.")
                 }
 
                 Section {
@@ -441,6 +521,21 @@ private struct QuestionGenerationSheet: View {
             }
             .navigationTitle("Генерация вопросов с ИИ")
             .navigationBarTitleDisplayMode(.inline)
+            .task { await loadMaterials() }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: allowedMaterialTypes,
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        Task { await uploadMaterial(from: url) }
+                    }
+                case .failure(let error):
+                    uploadError = "Не удалось выбрать файл: \(error.localizedDescription)"
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(job?.isTerminal == true ? "Закрыть" : "Свернуть") {
@@ -452,6 +547,32 @@ private struct QuestionGenerationSheet: View {
                 }
             }
         }
+    }
+
+    private func loadMaterials() async {
+        isLoadingMaterials = true
+        materialsError = nil
+        do {
+            materials = try await subjectService.fetchMaterials(for: subject.id)
+        } catch {
+            materialsError = "Не удалось загрузить материалы: \(error.localizedDescription)"
+        }
+        hasLoadedMaterials = true
+        isLoadingMaterials = false
+    }
+
+    private func uploadMaterial(from url: URL) async {
+        isUploadingMaterial = true
+        uploadError = nil
+        uploadedMaterialTitle = nil
+        do {
+            let material = try await adminVM.uploadMaterialFile(subjectId: subject.id, fileURL: url)
+            uploadedMaterialTitle = material.title
+            await loadMaterials()
+        } catch {
+            uploadError = "Не удалось загрузить файл: \(error.localizedDescription)"
+        }
+        isUploadingMaterial = false
     }
 }
 

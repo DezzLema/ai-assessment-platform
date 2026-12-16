@@ -79,7 +79,7 @@ services:
     environment:
       <<: *backend-env
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+      - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     volumes:
       - backend_storage:/var/www/html/storage/app
       - backend_logs:/var/www/html/storage/logs
@@ -118,7 +118,7 @@ services:
       NUXT_PUBLIC_API_BASE: ${PUBLIC_API_BASE:-http://localhost:8000}
       NUXT_PUBLIC_BRAND: ritg
     ports:
-      - "127.0.0.1:${FRONTEND_RITG_PORT:-3000}:3000"
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_RITG_PORT:-3000}:3000"
 
   frontend-vt:
     <<: *frontend
@@ -126,7 +126,7 @@ services:
       NUXT_PUBLIC_API_BASE: ${PUBLIC_API_BASE:-http://localhost:8000}
       NUXT_PUBLIC_BRAND: vt
     ports:
-      - "127.0.0.1:${FRONTEND_VT_PORT:-3001}:3000"
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_VT_PORT:-3001}:3000"
 
   ai-agent:
     <<: *restart

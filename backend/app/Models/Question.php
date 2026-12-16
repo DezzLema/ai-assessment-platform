@@ -14,6 +14,7 @@ class Question extends Model
     protected $fillable = [
         'external_id',
         'subject_id',
+        'assessment_id',
         'text',
         'type',
         'max_score',
@@ -42,6 +43,14 @@ class Question extends Model
     public function subject(): BelongsTo
     {
         return $this->belongsTo(Subject::class);
+    }
+
+    /**
+     * @return BelongsTo<Assessment, $this>
+     */
+    public function assessment(): BelongsTo
+    {
+        return $this->belongsTo(Assessment::class);
     }
 
     /**

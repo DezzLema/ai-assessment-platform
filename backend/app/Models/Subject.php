@@ -6,6 +6,7 @@ use App\Models\Concerns\HasExternalId;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Subject extends Model
 {
@@ -54,6 +55,19 @@ class Subject extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        // У каждого предмета обязан быть тест по умолчанию: старые клиенты
+        // передают только предмет и не знают про тесты.
+        static::created(function (self $subject): void {
+            if ($subject->assessments()->where('is_default', true)->exists()) {
+                return;
+            }
+
+            $subject->ensureDefaultAssessment();
+        });
+    }
+
     /**
      * @return HasMany<AssessmentAttempt, $this>
      */
@@ -88,11 +102,125 @@ class Subject extends Model
     }
 
     /**
+     * @return HasMany<Assessment, $this>
+     */
+    public function assessments(): HasMany
+    {
+        return $this->hasMany(Assessment::class);
+    }
+
+    /**
+     * @return HasOne<Assessment, $this>
+     */
+    public function defaultAssessment(): HasOne
+    {
+        return $this->hasOne(Assessment::class)->where('is_default', true);
+    }
+
+    /**
      * @return BelongsTo<User, $this>
      */
     public function author(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /**
+     * Тест по умолчанию предмета. Создаёт его при необходимости и подхватывает
+     * «наследный» контент (вопросы/материалы/попытки без привязки к тесту).
+     */
+    public function ensureDefaultAssessment(array $attributes = []): Assessment
+    {
+        /** @var Assessment|null $assessment */
+        $assessment = $this->assessments()
+            ->where('is_default', true)
+            ->orderBy('id')
+            ->first();
+
+        if ($assessment === null) {
+            $payload = array_merge($this->defaultAssessmentAttributes(), $attributes, [
+                'is_default' => true,
+            ]);
+
+            if ($payload['status'] === Assessment::STATUS_PUBLISHED && empty($payload['published_at'])) {
+                $payload['published_at'] = now();
+            }
+
+            /** @var Assessment $assessment */
+            $assessment = $this->assessments()->create($payload);
+        } elseif ($attributes !== []) {
+            $assessment->fill($attributes)->save();
+        }
+
+        $this->adoptLegacyContent($assessment);
+
+        if ($this->assessment_external_id !== $assessment->external_id) {
+            $this->forceFill(['assessment_external_id' => $assessment->external_id])->saveQuietly();
+        }
+
+        return $assessment;
+    }
+
+    /**
+     * Настройки предмета, которые копируются в тест по умолчанию.
+     */
+    public function defaultAssessmentAttributes(): array
+    {
+        return [
+            'name' => $this->name ?: 'Тест по предмету',
+            'description' => $this->description,
+            'code' => $this->code,
+            'status' => $this->status ?: Assessment::DEFAULT_STATUS,
+            'available_from' => $this->available_from,
+            'available_until' => $this->available_until,
+            'duration_minutes' => (int) ($this->duration_minutes ?: Assessment::DEFAULT_DURATION_MINUTES),
+            'questions_count' => (int) ($this->questions_count ?: Assessment::DEFAULT_QUESTIONS_COUNT),
+            'timezone' => $this->timezone ?: Assessment::DEFAULT_TIMEZONE,
+            'passing_score' => (float) ($this->passing_score ?? Assessment::DEFAULT_PASSING_SCORE),
+            'max_attempts' => $this->max_attempts,
+            'shuffle_questions' => (bool) ($this->shuffle_questions ?? true),
+            'show_results_immediately' => (bool) ($this->show_results_immediately ?? true),
+            'published_at' => $this->published_at,
+            'created_by' => $this->created_by,
+        ];
+    }
+
+    /**
+     * Привязывает контент, созданный до появления тестов (assessment_id = null).
+     */
+    public function adoptLegacyContent(Assessment $assessment): void
+    {
+        Question::where('subject_id', $this->id)
+            ->whereNull('assessment_id')
+            ->update(['assessment_id' => $assessment->id]);
+
+        Material::where('subject_id', $this->id)
+            ->whereNull('assessment_id')
+            ->update(['assessment_id' => $assessment->id]);
+
+        AssessmentAttempt::where('subject_id', $this->id)
+            ->whereNull('assessment_id')
+            ->update(['assessment_id' => $assessment->id]);
+
+        GenerationJob::where('subject_id', $this->id)
+            ->whereNull('assessment_id')
+            ->update(['assessment_id' => $assessment->id]);
+
+        $materialId = null;
+
+        if (! empty($this->material_path)) {
+            $materialId = Material::where('subject_id', $this->id)
+                ->where('storage_key', $this->material_path)
+                ->whereNull('deleted_at')
+                ->value('id');
+        }
+
+        MaterialChunk::where('subject_id', $this->id)
+            ->whereNull('assessment_id')
+            ->update([
+                'assessment_id' => $assessment->id,
+                'material_id' => $materialId,
+            ]);
     }
 
     public function assessmentSettings(): array

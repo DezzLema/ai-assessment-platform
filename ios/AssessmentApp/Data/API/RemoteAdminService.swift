@@ -252,18 +252,34 @@ final class RemoteAdminService: AdminServiceProtocol {
     // MARK: - Результаты попыток (Преподаватель + Администратор)
     
     func fetchStudentResults(subjectId: UUID?) async throws -> [StudentAttemptRecord] {
-        // Отдельного /admin/attempts в API нет: менеджеру /attempts отдаёт все попытки,
-        // студенту — только его собственные. Фильтр по предмету применяем локально,
-        // потому что backend игнорирует query-параметр subject_id.
+        var filter = AdminResultsFilter()
+        filter.subjectId = subjectId
+        return try await fetchStudentResults(filter: filter)
+    }
+
+    /// Список попыток с серверной фильтрацией по дисциплине, направлению,
+    /// студенту и периоду. Для менеджера сервер возвращает все попытки,
+    /// для студента — только собственные.
+    func fetchStudentResults(filter: AdminResultsFilter) async throws -> [StudentAttemptRecord] {
         let response: APIEnvelope<[AttemptDto]> = try await api.request(
             endpoint: "/api/mobile/attempts",
             method: .get,
+            queryItems: filter.queryItems,
             requiresAuth: true
         )
-        let records = response.data.map { $0.toStudentAttemptRecord() }
+        return response.data.map { $0.toStudentAttemptRecord() }
+    }
 
-        guard let subjectId else { return records }
-        return records.filter { $0.subjectId == subjectId }
+    // MARK: - Статистика результатов (только для менеджеров)
+
+    func fetchAdminStats(filter: AdminResultsFilter) async throws -> AdminStatsDto {
+        let response: APIEnvelope<AdminStatsDto> = try await api.request(
+            endpoint: "/api/mobile/admin/stats",
+            method: .get,
+            queryItems: filter.queryItems,
+            requiresAuth: true
+        )
+        return response.data
     }
     
     // MARK: - Управление пользователями (Только Администратор)
@@ -275,6 +291,25 @@ final class RemoteAdminService: AdminServiceProtocol {
             requiresAuth: true
         )
         return response.data.map { $0.toDomain() }
+    }
+
+    /// Изменение роли, имени или статуса существующего пользователя.
+    /// Сервер адресует пользователя внешним UUID и сам проверяет
+    /// защищённых администраторов и последнего администратора.
+    func updateUser(userId: UUID, role: UserRole) async throws -> UserProfile {
+        let body = AdminUpdateUserRequestDto(
+            fullName: nil,
+            role: role.rawValue,
+            status: nil,
+            directionId: nil
+        )
+        let response: APIEnvelope<UserDto> = try await api.request(
+            endpoint: "/api/mobile/admin/users/\(userId.uuidString.lowercased())",
+            method: .patch,
+            body: body,
+            requiresAuth: true
+        )
+        return response.data.toDomain()
     }
     
     func addUser(fullName: String, email: String, direction: String, role: UserRole) async throws -> UserProfile {

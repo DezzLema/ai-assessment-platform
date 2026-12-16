@@ -86,6 +86,11 @@ struct APIErrorPayload: Decodable {
         }
         if let dict = details?.value as? [String: Any] {
             let fieldErrors = dict.compactMap { key, val -> String? in
+                // Мобильный формат ошибок кладёт ошибки валидации во вложенный
+                // объект details.errors; guard-сообщения роли находятся там же.
+                if key == "errors", let nested = val as? [String: Any] {
+                    return nil
+                }
                 if let list = val as? [String], let first = list.first {
                     return "• \(first)"
                 } else if let str = val as? String {
@@ -95,6 +100,20 @@ struct APIErrorPayload: Decodable {
             }
             if !fieldErrors.isEmpty {
                 parts.append(fieldErrors.joined(separator: "\n"))
+            }
+            if let nested = dict["errors"] as? [String: Any] {
+                let nestedErrors = nested
+                    .sorted { $0.key < $1.key }
+                    .compactMap { _, value -> String? in
+                        if let list = value as? [Any], let first = list.first as? String {
+                            return "• \(first)"
+                        }
+                        return value as? String
+                    }
+                    .map { $0.hasPrefix("• ") ? $0 : "• \($0)" }
+                if !nestedErrors.isEmpty {
+                    parts.append(nestedErrors.joined(separator: "\n"))
+                }
             }
         }
         if let errors, !errors.isEmpty {

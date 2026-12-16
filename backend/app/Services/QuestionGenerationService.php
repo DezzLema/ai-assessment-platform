@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\ExamFlowException;
+use App\Models\Assessment;
 use App\Models\GenerationJob;
 use App\Models\Question;
 use App\Models\Subject;
@@ -36,13 +37,14 @@ class QuestionGenerationService
      * @return list<array{text:string, points:list<array{position:int,text:string,quote:?string,weight:float}>,
      *                    maxScore:float, model:?string, promptCode:string}>
      */
-    public function generateFromMaterial(Subject $subject, int $count): array
-    {
+    public function generateFromMaterial(
+        Subject $subject,
+        int $count,
+        ?Assessment $assessment = null
+    ): array {
         $count = max(1, $count);
 
-        $chunks = $subject->materialChunks()
-            ->where('eligible', true)
-            ->orderBy('chunk_index')
+        $chunks = $this->chunksQuery($subject, $assessment)
             ->get();
 
         if ($chunks->isEmpty()) {
@@ -117,10 +119,12 @@ class QuestionGenerationService
         ])->save();
 
         $subject = Subject::findOrFail($job->subject_id);
+        $assessment = $job->assessment_id !== null
+            ? Assessment::query()->whereKey($job->assessment_id)->first()
+            : null;
+        $assessment ??= $subject->defaultAssessment;
 
-        $chunks = $subject->materialChunks()
-            ->where('eligible', true)
-            ->orderBy('chunk_index')
+        $chunks = $this->chunksQuery($subject, $assessment)
             ->pluck('text')
             ->map(static fn ($value): string => trim((string) $value))
             ->filter(static fn (string $value): bool => $value !== '')
@@ -139,6 +143,16 @@ class QuestionGenerationService
         $existing = Question::query()
             ->where('subject_id', $subject->id)
             ->whereNull('deleted_at')
+            ->when(
+                $assessment !== null,
+                fn ($query) => $query->where(function ($inner) use ($assessment): void {
+                    $inner->where('assessment_id', $assessment->id);
+
+                    if ($assessment->is_default) {
+                        $inner->orWhereNull('assessment_id');
+                    }
+                })
+            )
             ->orderByDesc('id')
             ->limit(40)
             ->pluck('text')
@@ -229,7 +243,7 @@ class QuestionGenerationService
                         continue;
                     }
 
-                    if ($this->saveBlueprint($subject, $blueprint, $job->user_id) === null) {
+                    if ($this->saveBlueprint($subject, $blueprint, $job->user_id, $assessment) === null) {
                         $duplicates++;
 
                         continue; // такой вопрос уже есть в банке
@@ -276,6 +290,29 @@ class QuestionGenerationService
                 ? null
                 : 'Часть вопросов не создана: '.mb_substr((string) $errors[0], 0, 300),
         ])->save();
+    }
+
+    /**
+     * Фрагменты материала выбранного теста. Для теста по умолчанию
+     * подхватываются и «наследные» фрагменты без привязки.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    private function chunksQuery(Subject $subject, ?Assessment $assessment)
+    {
+        return $subject->materialChunks()
+            ->where('eligible', true)
+            ->when(
+                $assessment !== null,
+                fn ($query) => $query->where(function ($inner) use ($assessment): void {
+                    $inner->where('assessment_id', $assessment->id);
+
+                    if ($assessment->is_default) {
+                        $inner->orWhereNull('assessment_id');
+                    }
+                })
+            )
+            ->orderBy('chunk_index');
     }
 
     /**
@@ -392,11 +429,25 @@ class QuestionGenerationService
             && str_contains($normalize($source), $normalizedQuote);
     }
 
-    private function saveBlueprint(Subject $subject, array $blueprint, ?int $actorId): ?Question
-    {
+    private function saveBlueprint(
+        Subject $subject,
+        array $blueprint,
+        ?int $actorId,
+        ?Assessment $assessment = null
+    ): ?Question {
         $duplicate = Question::query()
             ->where('subject_id', $subject->id)
             ->whereNull('deleted_at')
+            ->when(
+                $assessment !== null,
+                fn ($query) => $query->where(function ($inner) use ($assessment): void {
+                    $inner->where('assessment_id', $assessment->id);
+
+                    if ($assessment->is_default) {
+                        $inner->orWhereNull('assessment_id');
+                    }
+                })
+            )
             ->whereRaw('lower(text) = ?', [mb_strtolower($blueprint['text'])])
             ->exists();
 
@@ -406,6 +457,7 @@ class QuestionGenerationService
 
         $question = Question::create([
             'subject_id' => $subject->id,
+            'assessment_id' => $assessment?->id,
             'text' => $blueprint['text'],
             'type' => 'open',
             'max_score' => $blueprint['maxScore'],
@@ -435,14 +487,19 @@ class QuestionGenerationService
      *
      * @return Collection<int, Question>
      */
-    public function generateAndSave(Subject $subject, int $count, ?User $actor = null): Collection
-    {
-        $blueprints = $this->generateFromMaterial($subject, $count);
+    public function generateAndSave(
+        Subject $subject,
+        int $count,
+        ?User $actor = null,
+        ?Assessment $assessment = null
+    ): Collection {
+        $blueprints = $this->generateFromMaterial($subject, $count, $assessment);
 
-        return DB::transaction(function () use ($subject, $blueprints, $actor): Collection {
-            return collect($blueprints)->map(function (array $blueprint) use ($subject, $actor): Question {
+        return DB::transaction(function () use ($subject, $blueprints, $actor, $assessment): Collection {
+            return collect($blueprints)->map(function (array $blueprint) use ($subject, $actor, $assessment): Question {
                 $question = Question::create([
                     'subject_id' => $subject->id,
+                    'assessment_id' => $assessment?->id,
                     'text' => $blueprint['text'],
                     'type' => 'open',
                     'max_score' => $blueprint['maxScore'],

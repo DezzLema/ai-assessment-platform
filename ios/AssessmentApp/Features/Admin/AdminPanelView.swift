@@ -2,31 +2,59 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
+enum AdminSection: String, CaseIterable, Identifiable {
+    case users
+    case subjects
+    case questions
+    case results
+    case ai
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .users: return "Пользователи"
+        case .subjects: return "Предметы"
+        case .questions: return "Вопросы"
+        case .results: return "Результаты"
+        case .ai: return "ИИ"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .users: return "person.2"
+        case .subjects: return "book"
+        case .questions: return "list.bullet.rectangle.portrait"
+        case .results: return "chart.bar"
+        case .ai: return "sparkles"
+        }
+    }
+}
+
 struct AdminPanelView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var authViewModel: AuthViewModel
     @StateObject private var adminVM = AdminViewModel()
     
-    @State private var selectedTab = 0
+    @State private var selectedSection: AdminSection = .subjects
     @State private var showAddSubjectSheet = false
     @State private var showAddUserSheet = false
+    @State private var showResultsFilterSheet = false
+    @State private var roleErrorMessage: String?
     
     var isAdmin: Bool {
         authViewModel.currentUser?.role == .admin
+    }
+
+    private var visibleSections: [AdminSection] {
+        AdminSection.allCases.filter { isAdmin || $0 != .users }
     }
     
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Раздел", selection: $selectedTab) {
-                    Text("Дисциплины").tag(0)
-                    Text("Результаты").tag(1)
-                    if isAdmin {
-                        Text("Пользователи").tag(2)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding()
+                adminTabsBar
                 .background(themeManager.cardBackgroundColor)
                 
                 if let error = adminVM.errorMessage {
@@ -37,29 +65,49 @@ struct AdminPanelView: View {
                         .padding(.top, 6)
                 }
                 
-                if selectedTab == 0 {
+                switch selectedSection {
+                case .subjects:
                     subjectsManagementList
-                } else if selectedTab == 1 {
+                case .users:
+                    if isAdmin {
+                        usersManagementList
+                    } else {
+                        questionsTab
+                    }
+                case .questions:
+                    questionsTab
+                case .results:
                     resultsList
-                } else if isAdmin {
-                    usersManagementList
+                case .ai:
+                    aiSettingsTab
                 }
             }
             .background(themeManager.backgroundColor)
             .navigationTitle(isAdmin ? "Админ-панель" : "Панель преподавателя")
             .toolbar {
-                if isAdmin && selectedTab == 0 {
+                if isAdmin && selectedSection == .subjects {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showAddSubjectSheet = true } label: {
                             Image(systemName: "plus")
                         }
                     }
                 }
-                if isAdmin && selectedTab == 2 {
+                if isAdmin && selectedSection == .users {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showAddUserSheet = true } label: {
                             Image(systemName: "person.badge.plus")
                         }
+                    }
+                }
+                if selectedSection == .results {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showResultsFilterSheet = true
+                        } label: {
+                            Image(systemName: "line.3.horizontal.decrease.circle")
+                        }
+                        .accessibilityLabel("Фильтры результатов")
+                        .accessibilityIdentifier("results-filter-button")
                     }
                 }
             }
@@ -77,10 +125,62 @@ struct AdminPanelView: View {
                 AddUserSheet(adminVM: adminVM)
                     .presentationDetents([.medium, .large])
             }
+            .sheet(isPresented: $showResultsFilterSheet) {
+                ResultsFilterSheet(adminVM: adminVM)
+                    .presentationDetents([.medium, .large])
+            }
+            .alert(
+                "Не удалось изменить роль",
+                isPresented: Binding(
+                    get: { roleErrorMessage != nil },
+                    set: { if !$0 { roleErrorMessage = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(roleErrorMessage ?? "")
+            }
         }
     }
+
+    private var adminTabsBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(visibleSections) { section in
+                    Button {
+                        selectedSection = section
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: section.systemImage)
+                                .font(.caption)
+                            Text(section.title)
+                                .font(.caption.weight(selectedSection == section ? .semibold : .regular))
+                        }
+                        .frame(minWidth: 68)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 4)
+                        .foregroundStyle(
+                            selectedSection == section ? themeManager.accentColor : Color.secondary
+                        )
+                        .overlay(alignment: .bottom) {
+                            if selectedSection == section {
+                                Rectangle()
+                                    .fill(themeManager.accentColor)
+                                    .frame(height: 2)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("admin-tab-\(section.rawValue)")
+                    .accessibilityAddTraits(selectedSection == section ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        .padding(.vertical, 4)
+    }
     
-    // 1. Настройка предметов и банка вопросов (Преподаватель + Админ, создание/удаление только Админ)
+    // 1. Настройка предметов (Преподаватель + Админ, создание/удаление только Админ)
     private var subjectsManagementList: some View {
         List {
             ForEach(adminVM.subjects) { subject in
@@ -100,54 +200,273 @@ struct AdminPanelView: View {
             } : nil)
         }
     }
+
+    // 2. Банк вопросов по дисциплинам. Редактор открывается отдельным экраном.
+    private var questionsTab: some View {
+        List {
+            if adminVM.subjects.isEmpty {
+                ContentUnavailableView(
+                    "Нет дисциплин",
+                    systemImage: "list.bullet.rectangle.portrait",
+                    description: Text("Сначала добавьте дисциплину в разделе «Предметы».")
+                )
+                .listRowBackground(Color.clear)
+            } else {
+                ForEach(adminVM.subjects) { subject in
+                    NavigationLink(destination: AdminQuestionsEditorView(subject: subject, adminVM: adminVM)) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(subject.title)
+                                .font(.headline)
+                            Text("Вопросов: \(subject.totalQuestions)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Глобальные настройки моделей и промптов ИИ.
+    private var aiSettingsTab: some View {
+        List {
+            Section("Генерация вопросов — глобально") {
+                if adminVM.availableModels.isEmpty {
+                    Text("Модели недоступны")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Модель", selection: $adminVM.selectedGenerationModelCode) {
+                        ForEach(adminVM.availableModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                    }
+                    .accessibilityIdentifier("ai-generation-model-picker")
+                }
+                TextEditor(text: $adminVM.activeGenerationPromptBody)
+                    .frame(minHeight: 120)
+                    .font(.system(.footnote, design: .monospaced))
+                    .accessibilityIdentifier("ai-generation-prompt-editor")
+            }
+
+            Section("Проверка ответов — глобально") {
+                if !adminVM.availableModels.isEmpty {
+                    Picker("Модель", selection: $adminVM.selectedGradingModelCode) {
+                        ForEach(adminVM.availableModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                    }
+                    .accessibilityIdentifier("ai-grading-model-picker")
+                }
+                TextEditor(text: $adminVM.activeGradingPromptBody)
+                    .frame(minHeight: 120)
+                    .font(.system(.footnote, design: .monospaced))
+                    .accessibilityIdentifier("ai-grading-prompt-editor")
+            }
+
+            Section {
+                Button {
+                    Task { _ = await adminVM.saveAiConfiguration() }
+                } label: {
+                    if adminVM.isSavingSubjectSettings {
+                        ProgressView()
+                    } else {
+                        Text("Сохранить настройки ИИ")
+                    }
+                }
+                .disabled(adminVM.isSavingSubjectSettings)
+                .accessibilityIdentifier("ai-save-button")
+            }
+        }
+            .refreshable {
+                await adminVM.loadAllData(includeUsers: isAdmin)
+            }
+            .onChange(of: isAdmin) { _, newValue in
+                if !newValue && selectedSection == .users {
+                    selectedSection = .subjects
+                }
+            }
+        }
     
-    // 2. Результаты и протоколы попыток студентов (Преподаватель + Админ)
+    // 4. Результаты: сводка, распределение оценок, разрезы и попытки.
     private var resultsList: some View {
-        List(adminVM.studentResults) { record in
-            NavigationLink(destination: AdminAttemptDetailView(record: record)) {
-                VStack(alignment: .leading, spacing: 6) {
+        List {
+            if let error = adminVM.resultsErrorMessage {
+                Section {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if adminVM.resultsFilter.isEmpty == false {
+                Section {
                     HStack {
-                        Text(record.studentName)
-                            .font(.headline)
+                        Label("Фильтры применены", systemImage: "line.3.horizontal.decrease.circle.fill")
+                            .font(.caption.weight(.semibold))
                         Spacer()
-                        HStack(spacing: 6) {
-                            if let score = record.score {
-                                Text("\(score)%")
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(themeManager.accentColor)
-                            } else {
-                                Text("Ожидает проверки")
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(.orange)
-                            }
-                            if let grade = record.gradeCode, !grade.isEmpty {
-                                Text("(\(grade))")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.secondary)
+                        Button("Сбросить") {
+                            Task { await adminVM.resetResultsFilter() }
+                        }
+                        .font(.caption)
+                        .accessibilityIdentifier("results-filter-reset")
+                    }
+                }
+            }
+
+            if let stats = adminVM.stats {
+                Section("Сводка") {
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                        spacing: 10
+                    ) {
+                        statCard(title: "Попытки", value: "\(stats.totals.attempts)", id: "stats-attempts")
+                        statCard(title: "Студенты", value: "\(stats.totals.students)", id: "stats-students")
+                        statCard(
+                            title: "Средний балл",
+                            value: formatPercent(stats.totals.averagePercent),
+                            id: "stats-average"
+                        )
+                        statCard(
+                            title: "Требуют проверки",
+                            value: "\(stats.totals.needsReview)",
+                            id: "stats-needs-review"
+                        )
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                }
+
+                Section("Распределение оценок") {
+                    ForEach([5, 4, 3, 2], id: \.self) { grade in
+                        HStack {
+                            Text("\(grade) — \(gradeTitle(grade))")
+                            Spacer()
+                            Text("\(stats.totals.gradeCount(grade))")
+                                .font(.body.monospacedDigit().bold())
+                        }
+                        .accessibilityIdentifier("grade-distribution-\(grade)")
+                    }
+                }
+
+                Section("По дисциплинам") {
+                    if stats.subjects.isEmpty {
+                        Text("Нет данных")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(stats.subjects.enumerated()), id: \.offset) { _, item in
+                            breakdownRow(
+                                title: item.title ?? item.id ?? "Без названия",
+                                subtitle: "Попыток: \(item.attempts) • Студентов: \(item.students)",
+                                value: formatPercent(item.averagePercent)
+                            )
+                        }
+                    }
+                }
+
+                Section("По направлениям") {
+                    if stats.directions.isEmpty {
+                        Text("Нет данных")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(stats.directions.enumerated()), id: \.offset) { _, item in
+                            breakdownRow(
+                                title: item.title ?? item.id ?? "Без направления",
+                                subtitle: "Попыток: \(item.attempts) • Студентов: \(item.students)",
+                                value: formatPercent(item.averagePercent)
+                            )
+                        }
+                    }
+                }
+
+                Section("По студентам") {
+                    if stats.students.isEmpty {
+                        Text("Нет данных")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(stats.students.enumerated()), id: \.offset) { _, item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                breakdownRow(
+                                    title: item.fullName,
+                                    subtitle: "Попыток: \(item.attempts) • Лучший: \(formatPercent(item.bestPercent))",
+                                    value: formatPercent(item.averagePercent)
+                                )
+                                if let last = item.lastAttemptAt {
+                                    Text("Последняя попытка: \(last)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
-                    
-                    Text("\(record.subjectTitle) • Попытка №\(record.attemptNumber)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    
-                    if record.needsReview {
-                        Label("Требует проверки", systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.orange)
-                    }
-                    
-                    Text(record.dialogSummary)
-                        .font(.subheadline)
-                        .padding(.top, 2)
                 }
-                .padding(.vertical, 4)
+            } else if adminVM.isLoadingResults {
+                Section {
+                    HStack {
+                        ProgressView()
+                        Text("Загрузка результатов…")
+                    }
+                }
+            }
+
+            Section("Попытки") {
+                if adminVM.studentResults.isEmpty {
+                    Text("Попыток нет")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(adminVM.studentResults) { record in
+                        NavigationLink(destination: AdminAttemptDetailView(record: record)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(record.studentName)
+                                        .font(.headline)
+                                    Spacer()
+                                    HStack(spacing: 6) {
+                                        if let score = record.score {
+                                            Text("\(score)%")
+                                                .font(.subheadline.bold())
+                                                .foregroundStyle(themeManager.accentColor)
+                                        } else {
+                                            Text("Ожидает проверки")
+                                                .font(.caption2.bold())
+                                                .foregroundStyle(.orange)
+                                        }
+                                        if let grade = record.gradeCode, !grade.isEmpty {
+                                            Text("(\(grade))")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+
+                                Text("\(record.subjectTitle) • Попытка №\(record.attemptNumber)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+
+                                if record.needsReview {
+                                    Label("Требует проверки", systemImage: "exclamationmark.triangle.fill")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.orange)
+                                }
+
+                                Text(record.dialogSummary)
+                                    .font(.subheadline)
+                                    .padding(.top, 2)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
+        }
+        .refreshable { await adminVM.loadResults() }
+        .overlay {
+            if adminVM.isLoadingResults && adminVM.stats == nil {
+                ProgressView()
             }
         }
     }
     
-    // 3. Управление пользователями (Только Админ)
+    // 5. Управление пользователями (Только Админ)
     private var usersManagementList: some View {
         List {
             ForEach(adminVM.users) { user in
@@ -156,12 +475,36 @@ struct AdminPanelView: View {
                         Text(user.fullName)
                             .font(.headline)
                         Spacer()
-                        Text(user.role.displayName)
+                        Menu {
+                            ForEach(UserRole.allCases) { role in
+                                Button {
+                                    Task {
+                                        if let error = await adminVM.updateUserRole(user, to: role) {
+                                            roleErrorMessage = error
+                                        }
+                                    }
+                                } label: {
+                                    if role == user.role {
+                                        Label(role.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(role.displayName)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(user.role.displayName)
+                                Image(systemName: "chevron.down")
+                                    .font(.caption2)
+                            }
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(themeManager.accentColor.opacity(0.15))
                             .clipShape(Capsule())
+                        }
+                        .accessibilityLabel("Роль пользователя \(user.fullName): \(user.role.displayName)")
+                        .accessibilityIdentifier("user-role-\(user.id.uuidString.lowercased())")
                     }
                     Text(user.email)
                         .font(.caption)
@@ -174,9 +517,188 @@ struct AdminPanelView: View {
             }
         }
     }
+
+    private func statCard(title: String, value: String, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.title3.bold())
+                .foregroundStyle(themeManager.accentColor)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(themeManager.accentColor.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(value)")
+        .accessibilityIdentifier(id)
+    }
+
+    private func breakdownRow(title: String, subtitle: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(value)
+                .font(.subheadline.monospacedDigit().bold())
+        }
+    }
+
+    private func formatPercent(_ value: Double) -> String {
+        String(format: "%.1f%%", value)
+    }
+
+    private func gradeTitle(_ grade: Int) -> String {
+        switch grade {
+        case 5: return "Отлично"
+        case 4: return "Хорошо"
+        case 3: return "Удовлетворительно"
+        default: return "Неудовлетворительно"
+        }
+    }
 }
 
-// Экран настройки параметров экзамена, банка вопросов, материалов и LLM
+private struct ResultsFilterSheet: View {
+    @ObservedObject var adminVM: AdminViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var subjectId = ""
+    @State private var directionId = ""
+    @State private var studentId = ""
+    @State private var fromEnabled = false
+    @State private var toEnabled = false
+    @State private var fromDate = Date()
+    @State private var toDate = Date()
+    @State private var validationMessage: String?
+
+    init(adminVM: AdminViewModel) {
+        _adminVM = ObservedObject(wrappedValue: adminVM)
+        let filter = adminVM.resultsFilter
+        _subjectId = State(initialValue: filter.subjectId?.uuidString.lowercased() ?? "")
+        _directionId = State(initialValue: filter.directionId?.uuidString.lowercased() ?? "")
+        _studentId = State(initialValue: filter.studentId?.uuidString.lowercased() ?? "")
+        _fromEnabled = State(initialValue: filter.from != nil)
+        _toEnabled = State(initialValue: filter.to != nil)
+        _fromDate = State(initialValue: filter.from ?? Date())
+        _toDate = State(initialValue: filter.to ?? Date())
+    }
+
+    private var subjectOptions: [(id: String, title: String)] {
+        adminVM.subjects.map { (id: $0.id.uuidString.lowercased(), title: $0.title) }
+    }
+
+    private var directionOptions: [(id: String, title: String)] {
+        adminVM.statsDirectionOptions.compactMap { item in
+            guard let id = item.id else { return nil }
+            return (id: id.lowercased(), title: item.title)
+        }
+    }
+
+    private var studentOptions: [(id: String, title: String)] {
+        adminVM.statsStudentOptions.compactMap { item in
+            guard let id = item.id else { return nil }
+            return (id: id.lowercased(), title: item.fullName)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Дисциплина") {
+                    Picker("Дисциплина", selection: $subjectId) {
+                        Text("Все дисциплины").tag("")
+                        ForEach(subjectOptions, id: \.id) { item in
+                            Text(item.title).tag(item.id)
+                        }
+                    }
+                    .accessibilityIdentifier("filter-subject")
+                }
+
+                Section("Направление") {
+                    Picker("Направление", selection: $directionId) {
+                        Text("Все направления").tag("")
+                        ForEach(directionOptions, id: \.id) { item in
+                            Text(item.title).tag(item.id)
+                        }
+                    }
+                    .accessibilityIdentifier("filter-direction")
+                }
+
+                Section("Студент") {
+                    Picker("Студент", selection: $studentId) {
+                        Text("Все студенты").tag("")
+                        ForEach(studentOptions, id: \.id) { item in
+                            Text(item.title).tag(item.id)
+                        }
+                    }
+                    .accessibilityIdentifier("filter-student")
+                }
+
+                Section("Период") {
+                    Toggle("С даты", isOn: $fromEnabled)
+                        .accessibilityIdentifier("filter-from-toggle")
+                    if fromEnabled {
+                        DatePicker("Начало", selection: $fromDate, displayedComponents: .date)
+                            .accessibilityIdentifier("filter-from-date")
+                    }
+                    Toggle("По дату", isOn: $toEnabled)
+                        .accessibilityIdentifier("filter-to-toggle")
+                    if toEnabled {
+                        DatePicker("Конец", selection: $toDate, displayedComponents: .date)
+                            .accessibilityIdentifier("filter-to-date")
+                    }
+                }
+
+                if let validationMessage {
+                    Section {
+                        Text(validationMessage)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                Section {
+                    Button("Применить") {
+                        apply()
+                    }
+                    .accessibilityIdentifier("filter-apply")
+                }
+            }
+            .navigationTitle("Фильтры результатов")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Закрыть") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func apply() {
+        if fromEnabled && toEnabled && fromDate > toDate {
+            validationMessage = "Дата начала не может быть позже даты окончания."
+            return
+        }
+        validationMessage = nil
+        adminVM.resultsFilter = AdminResultsFilter(
+            subjectId: UUID(uuidString: subjectId),
+            directionId: UUID(uuidString: directionId),
+            studentId: UUID(uuidString: studentId),
+            from: fromEnabled ? fromDate : nil,
+            to: toEnabled ? toDate : nil
+        )
+        dismiss()
+        Task { await adminVM.loadResults() }
+    }
+}
+
+// Экран настройки параметров экзамена и материалов
 struct SubjectSettingsEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var themeManager: ThemeManager
@@ -204,65 +726,6 @@ struct SubjectSettingsEditorView: View {
                 }
             }
 
-            Section("Банк вопросов") {
-                NavigationLink(destination: AdminQuestionsEditorView(subject: subject, adminVM: adminVM)) {
-                    Label("Управление вопросами и критериями", systemImage: "list.bullet.rectangle.portrait")
-                        .foregroundStyle(themeManager.accentColor)
-                }
-            }
-
-            Section {
-                if adminVM.availableModels.isEmpty {
-                    Text("Список моделей загружается с сервера...")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Языковая модель", selection: $adminVM.selectedGenerationModelCode) {
-                        ForEach(adminVM.availableModels, id: \.self) { model in
-                            Text(model).tag(model)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Системный промпт генерации вопросов")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextEditor(text: $adminVM.activeGenerationPromptBody)
-                        .frame(minHeight: 110)
-                }
-            } header: {
-                Text("Генерация вопросов — глобально")
-            } footer: {
-                Text("Настройки применяются ко всем дисциплинам при генерации вопросов.")
-            }
-
-            Section {
-                if adminVM.availableModels.isEmpty {
-                    Text("Список моделей загружается с сервера...")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Языковая модель", selection: $adminVM.selectedGradingModelCode) {
-                        ForEach(adminVM.availableModels, id: \.self) { model in
-                            Text(model).tag(model)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Системный промпт проверки ответов")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextEditor(text: $adminVM.activeGradingPromptBody)
-                        .frame(minHeight: 110)
-                }
-            } header: {
-                Text("Проверка ответов — глобально")
-            } footer: {
-                Text("Настройки применяются ко всем дисциплинам при проверке открытых ответов. Изменения промпта создают новую версию.")
-            }
-            
             Section("Параметры тестирования") {
                 Stepper("Количество вопросов в билете: \(subject.totalQuestions)", value: $subject.totalQuestions, in: 1...50)
                 Stepper("Лимит времени: \(subject.timeLimitMinutes) мин", value: $subject.timeLimitMinutes, in: 5...180, step: 5)
