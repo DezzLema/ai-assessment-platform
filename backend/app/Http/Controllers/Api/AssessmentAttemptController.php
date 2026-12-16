@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
+use App\Models\Assessment;
 use App\Models\AssessmentAttempt;
 use App\Models\Subject;
 use App\Models\User;
+use App\Services\AssessmentService;
 use App\Services\AttemptService;
 use App\Support\AttemptPresenter;
 use App\Support\MobilePresenter;
@@ -37,6 +39,10 @@ class AssessmentAttemptController extends Controller
             ->where('is_active', true)
             ->where('status', 'published')
             ->whereNull('deleted_at')
+            ->with(['assessments' => fn ($query) => $query
+                ->whereNull('deleted_at')
+                ->orderByDesc('is_default')
+                ->orderBy('id')])
             ->orderBy('name')
             ->get([
                 'id',
@@ -50,7 +56,17 @@ class AssessmentAttemptController extends Controller
                 'questions_count',
             ]);
 
-        return response()->json(['data' => $subjects]);
+        return response()->json([
+            'data' => $subjects
+                ->map(fn (Subject $subject): array => array_merge($subject->toArray(), [
+                    'assessments' => $subject->assessments
+                        ->map(fn (Assessment $assessment): array => MobilePresenter::assessment($assessment))
+                        ->all(),
+                    'defaultAssessmentId' => $subject->assessments
+                        ->firstWhere('is_default', true)?->external_id,
+                ]))
+                ->all(),
+        ]);
     }
 
     /**
@@ -65,7 +81,7 @@ class AssessmentAttemptController extends Controller
         $filters = $this->validatedFilters($request);
 
         $attempts = $this->filteredQuery($request, $filters, $manager)
-            ->with('subject:id,name')
+            ->with(['subject:id,name', 'assessment:id,external_id,name'])
             ->when($manager, fn ($query) => $query->with('user:id,name,email'))
             ->orderByDesc('started_at')
             ->paginate($this->perPage($request))
@@ -94,7 +110,7 @@ class AssessmentAttemptController extends Controller
         $filters = $this->validatedFilters($request);
 
         $attempts = $this->filteredQuery($request, $filters, true)
-            ->with(['subject:id,name', 'user:id,name,email'])
+            ->with(['subject:id,name', 'assessment:id,external_id,name', 'user:id,name,email'])
             ->orderByDesc('started_at')
             ->get();
 
@@ -151,11 +167,19 @@ class AssessmentAttemptController extends Controller
     public function store(
         Request $request,
         Subject $subject,
-        AttemptService $attempts
+        AttemptService $attempts,
+        AssessmentService $assessments
     ): JsonResponse {
         abort_unless($subject->is_active && $subject->status === 'published', 404);
 
-        $result = $attempts->start($request->user(), $subject, 'web');
+        $validated = $request->validate([
+            'assessment_id' => ['sometimes', 'nullable', 'uuid'],
+        ]);
+
+        $assessment = $assessments->resolve($subject, $validated['assessment_id'] ?? null);
+        $assessments->ensureAvailable($assessment);
+
+        $result = $attempts->start($request->user(), $subject, $assessment, 'web');
 
         return response()->json([
             'data' => AttemptPresenter::attempt($result['attempt']),
@@ -306,6 +330,7 @@ class AssessmentAttemptController extends Controller
     {
         return $request->validate([
             'subject_id' => ['nullable', 'string', 'max:64'],
+            'assessment_id' => ['nullable', 'string', 'max:64'],
             'status' => ['nullable', 'string', 'max:30'],
             'user_id' => ['nullable', 'string', 'max:64'],
             'from' => ['nullable', 'date'],
@@ -328,6 +353,10 @@ class AssessmentAttemptController extends Controller
 
         if (! empty($filters['subject_id'])) {
             $query->where('subject_id', $this->resolveSubjectId($filters['subject_id']));
+        }
+
+        if (! empty($filters['assessment_id'])) {
+            $query->where('assessment_id', $this->resolveAssessmentId($filters['assessment_id']));
         }
 
         if ($manager && ! empty($filters['user_id'])) {
@@ -368,6 +397,16 @@ class AssessmentAttemptController extends Controller
             ->first();
 
         return (int) ($user?->id ?? 0);
+    }
+
+    private function resolveAssessmentId(string $value): int
+    {
+        $assessment = Assessment::query()
+            ->where('external_id', $value)
+            ->when(ctype_digit($value), fn ($query) => $query->orWhere('id', (int) $value))
+            ->first();
+
+        return (int) ($assessment?->id ?? 0);
     }
 
     private function findAttempt(Request $request, string $attemptRef): AssessmentAttempt
@@ -411,6 +450,8 @@ class AssessmentAttemptController extends Controller
             'external_id' => $attempt->external_id,
             'user_id' => $attempt->user_id,
             'subject_id' => $attempt->subject_id,
+            'assessment_id' => $attempt->assessment?->external_id,
+            'assessment_title' => $attempt->assessment?->name,
             'status' => $attempt->status,
             'attempt_number' => $attempt->attempt_number,
             'started_at' => $attempt->started_at,

@@ -217,7 +217,8 @@ class AttemptScoringService
         }
 
         $questions = $attempt->questions()->get();
-        $passingScore = $attempt->subject?->passing_score;
+        $passingScore = $attempt->assessment?->passing_score
+            ?? $attempt->subject?->passing_score;
 
         $summary = $this->summarize($questions, $passingScore === null ? 60.0 : (float) $passingScore);
 

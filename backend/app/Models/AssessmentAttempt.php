@@ -15,6 +15,7 @@ class AssessmentAttempt extends Model
         'external_id',
         'user_id',
         'subject_id',
+        'assessment_id',
         'status',
         'attempt_number',
         'started_at',
@@ -68,6 +69,14 @@ class AssessmentAttempt extends Model
     public function subject(): BelongsTo
     {
         return $this->belongsTo(Subject::class);
+    }
+
+    /**
+     * @return BelongsTo<Assessment, $this>
+     */
+    public function assessment(): BelongsTo
+    {
+        return $this->belongsTo(Assessment::class);
     }
 
     /**

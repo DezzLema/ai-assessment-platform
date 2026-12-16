@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Exceptions\ExamFlowException;
+use App\Models\Assessment;
 use App\Models\AssessmentAttempt;
 use App\Models\AttemptMessage;
 use App\Models\AttemptQuestion;
+use App\Models\Question;
 use App\Models\Subject;
 use App\Models\User;
 use Carbon\CarbonInterface;
@@ -38,16 +40,27 @@ class AttemptService
      *
      * @throws ExamFlowException window_closed / attempts_exhausted / no_questions / ai_unavailable
      */
-    public function start(User $user, Subject $subject, string $source = 'web'): array
-    {
+    public function start(
+        User $user,
+        Subject $subject,
+        ?Assessment $assessment = null,
+        string $source = 'web'
+    ): array {
+        $assessment ??= $subject->defaultAssessment;
+
+        if ($assessment === null) {
+            $assessment = $subject->ensureDefaultAssessment();
+        }
+
         $now = now();
 
-        $this->assertWindowOpen($subject, $now);
-        $this->expireStaleAttempts($user, $subject, $now);
+        $this->assertWindowOpen($subject, $assessment, $now);
+        $this->expireStaleAttempts($user, $subject, $assessment, $now);
 
         $active = AssessmentAttempt::query()
             ->where('user_id', $user->id)
             ->where('subject_id', $subject->id)
+            ->where('assessment_id', $assessment->id)
             ->where('status', 'in_progress')
             ->where(function ($query) use ($now): void {
                 $query->whereNull('expires_at')
@@ -58,17 +71,18 @@ class AttemptService
 
         if ($active !== null) {
             return [
-                'attempt' => $active->load(['subject', 'user', 'questions.question', 'messages']),
+                'attempt' => $active->load(['subject', 'user', 'assessment', 'questions.question', 'messages']),
                 'resumed' => true,
             ];
         }
 
-        $attemptsLimit = $subject->max_attempts;
+        $attemptsLimit = $assessment->max_attempts ?? $subject->max_attempts;
 
         if ($attemptsLimit !== null && (int) $attemptsLimit > 0) {
             $finished = AssessmentAttempt::query()
                 ->where('user_id', $user->id)
                 ->where('subject_id', $subject->id)
+                ->where('assessment_id', $assessment->id)
                 ->whereIn('status', ['graded', 'completed', 'expired'])
                 ->count();
 
@@ -77,13 +91,14 @@ class AttemptService
             }
         }
 
-        $expiresAt = $this->calculateExpiresAt($subject, $now);
-        $questionsCount = max(1, (int) ($subject->questions_count ?: self::DEFAULT_QUESTIONS_COUNT));
-        $blueprints = $this->buildQuestionBlueprints($subject, $questionsCount);
+        $expiresAt = $this->calculateExpiresAt($subject, $assessment, $now);
+        $questionsCount = max(1, (int) ($assessment->questions_count ?: $subject->questions_count ?: self::DEFAULT_QUESTIONS_COUNT));
+        $blueprints = $this->buildQuestionBlueprints($subject, $assessment, $questionsCount);
 
         $attempt = DB::transaction(function () use (
             $user,
             $subject,
+            $assessment,
             $source,
             $now,
             $expiresAt,
@@ -93,10 +108,12 @@ class AttemptService
             $attemptNumber = AssessmentAttempt::query()
                 ->where('user_id', $user->id)
                 ->where('subject_id', $subject->id)
+                ->where('assessment_id', $assessment->id)
                 ->count() + 1;
 
             $attempt = $user->assessmentAttempts()->create([
                 'subject_id' => $subject->id,
+                'assessment_id' => $assessment->id,
                 'status' => 'in_progress',
                 'attempt_number' => $attemptNumber,
                 'started_at' => $now,
@@ -105,7 +122,11 @@ class AttemptService
                 'source' => $source,
                 'settings' => [
                     'questions_count' => $questionsCount,
-                    'shuffle_questions' => (bool) $subject->shuffle_questions,
+                    'shuffle_questions' => (bool) $assessment->shuffle_questions,
+                    'duration_minutes' => (int) ($assessment->duration_minutes ?: self::DEFAULT_DURATION_MINUTES),
+                    'passing_score' => (float) ($assessment->passing_score ?? $subject->passing_score),
+                    'assessment_id' => $assessment->external_id,
+                    'assessment_name' => $assessment->name,
                 ],
             ]);
 
@@ -143,7 +164,7 @@ class AttemptService
         });
 
         return [
-            'attempt' => $attempt->load(['subject', 'user', 'questions.question', 'messages']),
+            'attempt' => $attempt->load(['subject', 'user', 'assessment', 'questions.question', 'messages']),
             'resumed' => false,
         ];
     }
@@ -350,21 +371,47 @@ class AttemptService
         }
     }
 
-    private function assertWindowOpen(Subject $subject, \DateTimeInterface $now): void
-    {
+    private function assertWindowOpen(
+        Subject $subject,
+        ?Assessment $assessment,
+        \DateTimeInterface $now
+    ): void {
         $timestamp = $now->getTimestamp();
+        [$availableFrom, $availableUntil] = $this->resolveWindow($subject, $assessment);
 
-        if ($subject->available_from !== null && $subject->available_from->getTimestamp() > $timestamp) {
+        if ($availableFrom !== null && $availableFrom->getTimestamp() > $timestamp) {
             throw ExamFlowException::windowClosed(
                 'Попытка ещё недоступна: окно проведения не началось.'
             );
         }
 
-        if ($subject->available_until !== null && $subject->available_until->getTimestamp() < $timestamp) {
+        if ($availableUntil !== null && $availableUntil->getTimestamp() < $timestamp) {
             throw ExamFlowException::windowClosed(
                 'Попытка недоступна: срок проведения истёк.'
             );
         }
+    }
+
+    /**
+     * Эффективное окно доступа. Канонически оно принадлежит тесту
+     * (docs/database-schema.md, docs/exam-flow.md §3), а поля предмета —
+     * legacy-совместимость: используем их только если у теста окно не задано.
+     * Если задана хотя бы одна граница теста, вторая тоже берётся из теста
+     * (пустая граница означает «без ограничения»), чтобы старое окно предмета
+     * не перекрывало новое окно теста.
+     *
+     * @return array{0: \DateTimeInterface|null, 1: \DateTimeInterface|null}
+     */
+    private function resolveWindow(Subject $subject, ?Assessment $assessment): array
+    {
+        if (
+            $assessment !== null
+            && ($assessment->available_from !== null || $assessment->available_until !== null)
+        ) {
+            return [$assessment->available_from, $assessment->available_until];
+        }
+
+        return [$subject->available_from, $subject->available_until];
     }
 
     /**
@@ -396,11 +443,19 @@ class AttemptService
      * Просроченные незавершённые попытки фиксируются как expired и
      * пересчитываются, чтобы их результат не «висел» в прогрессе.
      */
-    private function expireStaleAttempts(User $user, Subject $subject, \DateTimeInterface $now): void
-    {
+    private function expireStaleAttempts(
+        User $user,
+        Subject $subject,
+        ?Assessment $assessment,
+        \DateTimeInterface $now
+    ): void {
         $stale = AssessmentAttempt::query()
             ->where('user_id', $user->id)
             ->where('subject_id', $subject->id)
+            ->when(
+                $assessment !== null,
+                fn ($query) => $query->where('assessment_id', $assessment->id)
+            )
             ->where('status', 'in_progress')
             ->whereNotNull('expires_at')
             ->where('expires_at', '<=', $now)
@@ -411,13 +466,22 @@ class AttemptService
         }
     }
 
-    private function calculateExpiresAt(Subject $subject, \DateTimeInterface $now): CarbonInterface
-    {
-        $duration = max(1, (int) ($subject->duration_minutes ?: self::DEFAULT_DURATION_MINUTES));
+    private function calculateExpiresAt(
+        Subject $subject,
+        ?Assessment $assessment,
+        \DateTimeInterface $now
+    ): CarbonInterface {
+        $duration = max(1, (int) (
+            $assessment?->duration_minutes
+            ?: $subject->duration_minutes
+            ?: self::DEFAULT_DURATION_MINUTES
+        ));
         $expiresAt = Carbon::instance($now)->addMinutes($duration);
 
-        if ($subject->available_until !== null && $subject->available_until->getTimestamp() < $expiresAt->getTimestamp()) {
-            $expiresAt = $subject->available_until->copy();
+        [, $availableUntil] = $this->resolveWindow($subject, $assessment);
+
+        if ($availableUntil !== null && $availableUntil->getTimestamp() < $expiresAt->getTimestamp()) {
+            $expiresAt = $availableUntil->copy();
         }
 
         if ($expiresAt->getTimestamp() <= $now->getTimestamp()) {
@@ -437,17 +501,31 @@ class AttemptService
      *                    points:list<array{position:int,text:string,quote:?string,weight:float}>,
      *                    max_score:float, source:string}>
      */
-    private function buildQuestionBlueprints(Subject $subject, int $count): array
-    {
-        $bank = $subject->questions()
+    private function buildQuestionBlueprints(
+        Subject $subject,
+        ?Assessment $assessment,
+        int $count
+    ): array {
+        $bank = Question::query()
+            ->where('subject_id', $subject->id)
             ->whereNull('deleted_at')
             ->where('status', 'active')
+            ->when(
+                $assessment !== null,
+                fn ($query) => $query->where(function ($inner) use ($assessment): void {
+                    $inner->where('assessment_id', $assessment->id);
+
+                    if ($assessment->is_default) {
+                        $inner->orWhereNull('assessment_id');
+                    }
+                })
+            )
             ->with('points')
             ->orderBy('id')
             ->get();
 
         if ($bank->isNotEmpty()) {
-            $selected = $subject->shuffle_questions
+            $selected = ($assessment?->shuffle_questions ?? $subject->shuffle_questions)
                 ? $bank->shuffle()->values()
                 : $bank->values();
 
@@ -472,7 +550,7 @@ class AttemptService
                 'max_score' => $blueprint['maxScore'],
                 'source' => AttemptQuestion::SOURCE_GENERATED,
             ],
-            $this->questions->generateFromMaterial($subject, $count)
+            $this->questions->generateFromMaterial($subject, $count, $assessment)
         );
     }
 

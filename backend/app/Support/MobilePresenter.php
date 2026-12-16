@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\AiModel;
 use App\Models\AiModelSetting;
+use App\Models\Assessment;
 use App\Models\AssessmentAttempt;
 use App\Models\AttemptMessage;
 use App\Models\Direction;
@@ -74,6 +75,7 @@ class MobilePresenter
             'shuffleQuestions' => (bool) $subject->shuffle_questions,
             'showResultsImmediately' => (bool) $subject->show_results_immediately,
             'questionsTotal' => $subject->questions()->whereNull('deleted_at')->count(),
+            'assessments' => self::subjectAssessments($subject),
             'createdAt' => self::date($subject->created_at),
             'updatedAt' => self::date($subject->updated_at),
             'deletedAt' => self::date($subject->deleted_at),
@@ -90,6 +92,68 @@ class MobilePresenter
         }
 
         return $data;
+    }
+
+    /**
+     * Тесты предмета: тест по умолчанию всегда первым.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private static function subjectAssessments(Subject $subject): array
+    {
+        $assessments = $subject->relationLoaded('assessments')
+            ? $subject->assessments->sortByDesc('is_default')->values()
+            : $subject->assessments()->orderByDesc('is_default')->orderBy('id')->get();
+
+        if ($assessments->isEmpty() && $subject->deleted_at === null) {
+            // Страховка: у живого предмета всегда есть тест по умолчанию.
+            $subject->ensureDefaultAssessment();
+            $assessments = $subject->assessments()
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->get();
+        }
+
+        return $assessments
+            ->map(fn (Assessment $assessment): array => self::assessment($assessment))
+            ->all();
+    }
+
+    /**
+     * Тест (assessment) в том же camelCase-формате, что и остальные сущности.
+     */
+    public static function assessment(Assessment $assessment): array
+    {
+        $questionsTotal = $assessment->bank_questions_total
+            ?? $assessment->questions()->whereNull('deleted_at')->count();
+        $materialsTotal = $assessment->bank_materials_total
+            ?? $assessment->materials()->whereNull('deleted_at')->count();
+
+        return [
+            'id' => $assessment->external_id,
+            'subjectId' => $assessment->subject?->external_id
+                ?? $assessment->subject()->value('external_id'),
+            'name' => $assessment->name,
+            'description' => $assessment->description,
+            'isDefault' => (bool) $assessment->is_default,
+            'code' => $assessment->code,
+            'status' => $assessment->status,
+            'availableFrom' => self::date($assessment->available_from),
+            'availableUntil' => self::date($assessment->available_until),
+            'durationMinutes' => (int) $assessment->duration_minutes,
+            'questionsCount' => (int) $assessment->questions_count,
+            'timezone' => $assessment->timezone,
+            'passingScore' => (float) $assessment->passing_score,
+            'maxAttempts' => $assessment->max_attempts,
+            'shuffleQuestions' => (bool) $assessment->shuffle_questions,
+            'showResultsImmediately' => (bool) $assessment->show_results_immediately,
+            'questionsTotal' => (int) $questionsTotal,
+            'materialsTotal' => (int) $materialsTotal,
+            'createdBy' => $assessment->created_by,
+            'publishedAt' => self::date($assessment->published_at),
+            'createdAt' => self::date($assessment->created_at),
+            'updatedAt' => self::date($assessment->updated_at),
+        ];
     }
 
     public static function question(Question $question): array
@@ -122,6 +186,7 @@ class MobilePresenter
         return [
             'id' => $material->external_id,
             'subjectId' => $material->subject?->external_id,
+            'assessmentId' => $material->assessment?->external_id,
             'originalName' => $material->original_name,
             'mimeType' => $material->mime_type,
             'sizeBytes' => (int) $material->size_bytes,
@@ -136,7 +201,7 @@ class MobilePresenter
 
     public static function attempt(AssessmentAttempt $attempt, bool $withMessages = false): array
     {
-        $attempt->loadMissing(['subject', 'user']);
+        $attempt->loadMissing(['subject', 'user', 'assessment']);
 
         $data = [
             'id' => $attempt->external_id,
@@ -145,6 +210,8 @@ class MobilePresenter
             'userEmail' => $attempt->user?->email,
             'subjectId' => $attempt->subject?->external_id,
             'subjectTitle' => $attempt->subject?->name,
+            'assessmentId' => $attempt->assessment?->external_id,
+            'assessmentTitle' => $attempt->assessment?->name,
             'attemptNumber' => (int) $attempt->attempt_number,
             'status' => $attempt->status,
             'startedAt' => self::date($attempt->started_at),

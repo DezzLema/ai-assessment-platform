@@ -28,6 +28,7 @@ class GenerationJob extends Model
     protected $fillable = [
         'external_id',
         'subject_id',
+        'assessment_id',
         'user_id',
         'requested',
         'created_count',
@@ -54,6 +55,11 @@ class GenerationJob extends Model
     public function subject(): BelongsTo
     {
         return $this->belongsTo(Subject::class);
+    }
+
+    public function assessment(): BelongsTo
+    {
+        return $this->belongsTo(Assessment::class);
     }
 
     public function user(): BelongsTo

@@ -24,6 +24,7 @@ class AttemptPresenter
         $attempt->loadMissing([
             'subject',
             'user',
+            'assessment',
             'questions.question',
             'messages',
         ]);
@@ -46,6 +47,9 @@ class AttemptPresenter
                 'id' => $attempt->subject->external_id,
                 'title' => $attempt->subject->name,
             ],
+            'assessmentId' => $attempt->assessment?->external_id,
+            'assessmentTitle' => $attempt->assessment?->name,
+            'assessment' => $attempt->assessment === null ? null : MobilePresenter::assessment($attempt->assessment),
             'attemptNumber' => (int) $attempt->attempt_number,
             'status' => $attempt->status,
             'source' => $attempt->source,

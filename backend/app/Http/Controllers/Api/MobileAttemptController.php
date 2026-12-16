@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Assessment;
 use App\Models\AssessmentAttempt;
 use App\Models\AttemptQuestion;
 use App\Models\Subject;
 use App\Models\User;
+use App\Services\AssessmentService;
 use App\Services\AttemptScoringService;
 use App\Services\AttemptService;
 use App\Support\AttemptPresenter;
@@ -54,6 +56,14 @@ class MobileAttemptController extends Controller
                 }
             )
             ->when(
+                $request->query('assessment_id'),
+                function ($query, $assessmentExternalId): void {
+                    $assessment = Assessment::where('external_id', (string) $assessmentExternalId)->first();
+
+                    $query->where('assessment_id', $assessment?->id ?? 0);
+                }
+            )
+            ->when(
                 $request->query('status'),
                 fn ($query, $status) => $query->where('status', (string) $status)
             )
@@ -82,10 +92,14 @@ class MobileAttemptController extends Controller
     /**
      * Серверный старт попытки: вопросы выбирает сервер (docs/exam-flow.md §5.1).
      */
-    public function start(Request $request, AttemptService $attempts): JsonResponse
-    {
+    public function start(
+        Request $request,
+        AttemptService $attempts,
+        AssessmentService $assessments
+    ): JsonResponse {
         $validated = $request->validate([
             'subject_id' => ['required', 'uuid'],
+            'assessment_id' => ['sometimes', 'nullable', 'uuid'],
         ]);
 
         $subject = Subject::where('external_id', $validated['subject_id'])
@@ -95,7 +109,10 @@ class MobileAttemptController extends Controller
         abort_if($subject === null, 404);
         abort_unless($subject->is_active && $subject->status === 'published', 404);
 
-        $result = $attempts->start($request->user(), $subject, 'mobile');
+        $assessment = $assessments->resolve($subject, $validated['assessment_id'] ?? null);
+        $assessments->ensureAvailable($assessment);
+
+        $result = $attempts->start($request->user(), $subject, $assessment, 'mobile');
 
         return response()->json([
             'data' => AttemptPresenter::attempt($result['attempt']),
@@ -175,7 +192,8 @@ class MobileAttemptController extends Controller
     public function store(
         Request $request,
         AuditLogger $audit,
-        AttemptScoringService $scoring
+        AttemptScoringService $scoring,
+        AssessmentService $assessments
     ): JsonResponse {
         /** @var User $user */
         $user = $request->user();
@@ -237,8 +255,27 @@ class MobileAttemptController extends Controller
             ]);
         }
 
+        $assessment = $attempt?->assessment_id !== null && ! array_key_exists('assessment_id', $validated)
+            ? Assessment::find($attempt->assessment_id)
+            : null;
+        $assessment ??= $assessments->resolve($subject, $validated['assessment_id'] ?? null);
+
+        if (
+            $attempt !== null
+            && $attempt->assessment_id !== null
+            && (int) $attempt->assessment_id !== (int) $assessment->id
+        ) {
+            throw ValidationException::withMessages([
+                'assessment_id' => ['Попытка уже привязана к другому тесту.'],
+            ]);
+        }
+
         $isNew = $attempt === null;
         $attempt ??= new AssessmentAttempt;
+
+        if ($isNew) {
+            $assessments->ensureAvailable($assessment);
+        }
 
         $questions = $this->clientQuestions($validated);
 
@@ -246,6 +283,7 @@ class MobileAttemptController extends Controller
             $attempt,
             $validated,
             $subject,
+            $assessment,
             $user,
             $questions
         ): void {
@@ -261,6 +299,7 @@ class MobileAttemptController extends Controller
                 'external_id' => $validated['id'],
                 'user_id' => $user->id,
                 'subject_id' => $subject->id,
+                'assessment_id' => $assessment->id,
                 'status' => $status,
                 'attempt_number' => $validated['attempt_number'] ?? 1,
                 'started_at' => Carbon::parse($validated['started_at']),
@@ -372,7 +411,7 @@ class MobileAttemptController extends Controller
             $request
         );
 
-        $attempt = $attempt->refresh()->load(['subject', 'user', 'questions.question', 'messages']);
+        $attempt = $attempt->refresh()->load(['subject', 'user', 'assessment', 'questions.question', 'messages']);
 
         return response()->json([
             'data' => AttemptPresenter::attempt($attempt),

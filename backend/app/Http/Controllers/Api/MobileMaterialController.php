@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Controller;
+use App\Models\Assessment;
 use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\AiAgentClient;
+use App\Services\AssessmentService;
 use App\Support\AuditLogger;
 use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
@@ -23,20 +25,21 @@ class MobileMaterialController extends Controller
 {
     use EnsuresRoles;
 
-    public function index(Request $request, string $subjectExternalId): JsonResponse
-    {
+    public function index(
+        Request $request,
+        string $subjectExternalId,
+        AssessmentService $assessments
+    ): JsonResponse {
         $this->ensureManager($request);
 
         $subject = $this->resolveSubject($subjectExternalId);
+        $assessment = $assessments->resolve($subject, $request->string('assessment_id')->toString());
 
         return response()->json([
-            'data' => $subject->materials()
-                ->whereNull('deleted_at')
-                ->orderBy('id')
-                ->get()
+            'data' => $this->materialsOf($subject, $assessment)
                 ->map(fn (Material $material): array => MobilePresenter::material($material))
                 ->all(),
-            'meta' => $this->meta($subject),
+            'meta' => $this->meta($subject, $assessment),
         ]);
     }
 
@@ -45,23 +48,50 @@ class MobileMaterialController extends Controller
      * Студент видит материалы только опубликованного и активного предмета;
      * менеджер — любые, включая черновики.
      */
-    public function indexForSubject(Request $request, string $subjectExternalId): JsonResponse
-    {
+    public function indexForSubject(
+        Request $request,
+        string $subjectExternalId,
+        AssessmentService $assessments
+    ): JsonResponse {
         $subject = $this->resolveSubject($subjectExternalId);
 
         if (! $request->user()?->isManager()) {
             abort_unless($subject->is_active && $subject->status === 'published', 404);
         }
 
+        $assessment = $assessments->resolve($subject, $request->string('assessment_id')->toString());
+
+        if (! $request->user()?->isManager()) {
+            $assessments->ensureAvailable($assessment);
+        }
+
         return response()->json([
-            'data' => $subject->materials()
-                ->whereNull('deleted_at')
-                ->orderBy('id')
-                ->get()
+            'data' => $this->materialsOf($subject, $assessment)
                 ->map(fn (Material $material): array => MobilePresenter::material($material))
                 ->all(),
-            'meta' => $this->meta($subject),
+            'meta' => $this->meta($subject, $assessment),
         ]);
+    }
+
+    /**
+     * Материалы конкретного теста; строки без привязки считаем legacy-контентом
+     * теста по умолчанию.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, Material>
+     */
+    private function materialsOf(Subject $subject, Assessment $assessment): \Illuminate\Database\Eloquent\Collection
+    {
+        return $subject->materials()
+            ->whereNull('deleted_at')
+            ->where(function ($query) use ($assessment): void {
+                $query->where('assessment_id', $assessment->id);
+
+                if ($assessment->is_default) {
+                    $query->orWhereNull('assessment_id');
+                }
+            })
+            ->orderBy('id')
+            ->get();
     }
 
     /**
@@ -73,11 +103,25 @@ class MobileMaterialController extends Controller
      *
      * @return array{chunksCount:int, materialsCount:int}
      */
-    private function meta(Subject $subject): array
+    private function meta(Subject $subject, ?Assessment $assessment = null): array
     {
+        $chunks = $subject->materialChunks()->where('eligible', true);
+        $materials = $subject->materials()->whereNull('deleted_at');
+
+        if ($assessment !== null) {
+            $chunks->where('assessment_id', $assessment->id);
+            $materials->where(function ($query) use ($assessment): void {
+                $query->where('assessment_id', $assessment->id);
+
+                if ($assessment->is_default) {
+                    $query->orWhereNull('assessment_id');
+                }
+            });
+        }
+
         return [
-            'chunksCount' => $subject->materialChunks()->where('eligible', true)->count(),
-            'materialsCount' => $subject->materials()->whereNull('deleted_at')->count(),
+            'chunksCount' => $chunks->count(),
+            'materialsCount' => $materials->count(),
         ];
     }
 
@@ -98,14 +142,17 @@ class MobileMaterialController extends Controller
         Request $request,
         string $subjectExternalId,
         AuditLogger $audit,
-        AiAgentClient $aiAgent
+        AiAgentClient $aiAgent,
+        AssessmentService $assessments
     ): JsonResponse {
         $this->ensureManager($request);
 
         $subject = $this->resolveSubject($subjectExternalId);
+        $assessment = $assessments->resolve($subject, $request->string('assessment_id')->toString());
 
         $validated = $request->validate([
             'id' => ['nullable', 'uuid'],
+            'assessment_id' => ['sometimes', 'nullable', 'uuid'],
             'file' => [
                 'required',
                 'file',
@@ -129,8 +176,29 @@ class MobileMaterialController extends Controller
         }
 
         $material = isset($validated['id'])
-            ? Material::where('external_id', $validated['id'])->first()
+            ? Material::query()
+                ->where('subject_id', $subject->id)
+                ->where('external_id', $validated['id'])
+                ->first()
             : null;
+
+        /*
+         * Клиент передаёт `id` и при первой загрузке (сам генерирует UUID),
+         * и при перезаливке. Поэтому отсутствие материала у предмета — это
+         * создание нового, а не ошибка; запрещаем только чужой материал.
+         */
+        if (isset($validated['id']) && $material === null) {
+            $belongsToOtherSubject = Material::query()
+                ->where('external_id', $validated['id'])
+                ->where('subject_id', '!=', $subject->id)
+                ->exists();
+
+            if ($belongsToOtherSubject) {
+                throw ValidationException::withMessages([
+                    'id' => ['Материал принадлежит другому предмету.'],
+                ]);
+            }
+        }
 
         $material ??= new Material;
         $oldKey = $material->exists ? $material->storage_key : null;
@@ -159,6 +227,7 @@ class MobileMaterialController extends Controller
         $material->forceFill([
             'external_id' => $materialExternalId,
             'subject_id' => $subject->id,
+            'assessment_id' => $assessment->id,
             'uploaded_by' => $request->user()?->id,
             'original_name' => $file->getClientOriginalName(),
             'storage_disk' => 'local',
@@ -175,20 +244,21 @@ class MobileMaterialController extends Controller
             Storage::disk('local')->delete($oldKey);
         }
 
-        $this->prepareChunks($material, $aiAgent, $subject);
+        $this->prepareChunks($material, $aiAgent, $subject, $assessment);
 
         /*
-         * Держим «текущий материал предмета» в синхроне: веб-админка читает
-         * эти поля, а мобильные клиенты — таблицу `materials`. Оба пути записи
-         * обновляют обе стороны, поэтому файл, загруженный с телефона, виден
-         * в вебе и наоборот.
+         * Поля предмета описывают материал теста по умолчанию: только он
+         * синхронизируется с legacy-представлением веб-админки. Материал
+         * другого теста не должен подменять «текущий материал предмета».
          */
-        $subject->forceFill([
-            'material_path' => $path,
-            'material_original_name' => $material->original_name,
-            'material_mime_type' => $material->mime_type,
-            'material_uploaded_at' => now(),
-        ])->save();
+        if ($assessment->is_default) {
+            $subject->forceFill([
+                'material_path' => $path,
+                'material_original_name' => $material->original_name,
+                'material_mime_type' => $material->mime_type,
+                'material_uploaded_at' => now(),
+            ])->save();
+        }
 
         $audit->log(
             $request->user(),
@@ -206,13 +276,27 @@ class MobileMaterialController extends Controller
     public function destroy(
         Request $request,
         string $materialExternalId,
-        AuditLogger $audit
+        AuditLogger $audit,
+        AssessmentService $assessments
     ): JsonResponse {
         $this->ensureManager($request);
 
         $material = Material::where('external_id', $materialExternalId)->firstOrFail();
+        $assessmentExternalId = $request->string('assessment_id')->toString();
+
+        if ($assessmentExternalId !== '') {
+            $subject = $material->subject()->firstOrFail();
+            $assessment = $assessments->resolve($subject, $assessmentExternalId);
+
+            if ($material->assessment_id !== $assessment->id) {
+                throw ValidationException::withMessages([
+                    'assessment_id' => 'Материал принадлежит другому тесту.',
+                ]);
+            }
+        }
 
         Storage::disk($material->storage_disk)->delete($material->storage_key);
+        MaterialChunk::where('material_id', $material->id)->delete();
         $material->forceFill(['deleted_at' => now(), 'status' => 'deleted'])->save();
 
         $audit->log(
@@ -241,16 +325,19 @@ class MobileMaterialController extends Controller
 
         /*
          * Студенту доступны только материалы опубликованных и активных
-         * предметов (docs/exam-flow.md §5.4, §6). Менеджер видит черновики.
+         * предметов и опубликованных тестов (docs/exam-flow.md §5.4, §6).
+         * Менеджер видит черновики.
          */
         if (! $user->isManager()) {
             $subject = $material->subject;
+            $assessment = $material->assessment;
 
             abort_unless(
                 $subject !== null
                 && $subject->deleted_at === null
                 && $subject->is_active
-                && $subject->status === 'published',
+                && $subject->status === 'published'
+                && ($assessment === null || $assessment->status === 'published'),
                 404
             );
         }
@@ -270,8 +357,12 @@ class MobileMaterialController extends Controller
      * Нарезка материала для серверного ИИ-сервиса. Ошибка ИИ не должна
      * ломать загрузку: материал сохраняется, повторная обработка — отдельно.
      */
-    private function prepareChunks(Material $material, AiAgentClient $aiAgent, Subject $subject): void
-    {
+    private function prepareChunks(
+        Material $material,
+        AiAgentClient $aiAgent,
+        Subject $subject,
+        Assessment $assessment
+    ): void {
         if (! (bool) config('mobile.prepare_materials_with_ai', false)) {
             return;
         }
@@ -290,11 +381,19 @@ class MobileMaterialController extends Controller
                 return;
             }
 
-            MaterialChunk::where('subject_id', $subject->id)->delete();
+            MaterialChunk::where('material_id', $material->id)
+                ->orWhere(function ($query) use ($subject, $assessment): void {
+                    $query->where('subject_id', $subject->id)
+                        ->where('assessment_id', $assessment->id)
+                        ->whereNull('material_id');
+                })
+                ->delete();
 
             foreach ($chunks as $index => $chunk) {
                 MaterialChunk::create([
                     'subject_id' => $subject->id,
+                    'assessment_id' => $assessment->id,
+                    'material_id' => $material->id,
                     'chunk_index' => (int) ($chunk['index'] ?? $index),
                     'text' => (string) ($chunk['text'] ?? ''),
                     'eligible' => (bool) ($chunk['eligible'] ?? false),

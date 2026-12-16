@@ -9,6 +9,8 @@ class MaterialChunk extends Model
 {
     protected $fillable = [
         'subject_id',
+        'assessment_id',
+        'material_id',
         'chunk_index',
         'text',
         'eligible',
@@ -29,5 +31,21 @@ class MaterialChunk extends Model
     public function subject(): BelongsTo
     {
         return $this->belongsTo(Subject::class);
+    }
+
+    /**
+     * @return BelongsTo<Assessment, $this>
+     */
+    public function assessment(): BelongsTo
+    {
+        return $this->belongsTo(Assessment::class);
+    }
+
+    /**
+     * @return BelongsTo<Material, $this>
+     */
+    public function material(): BelongsTo
+    {
+        return $this->belongsTo(Material::class);
     }
 }

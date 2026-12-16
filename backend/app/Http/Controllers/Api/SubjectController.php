@@ -8,6 +8,9 @@ use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Subject;
 use App\Services\AiAgentClient;
+use App\Services\AssessmentService;
+use App\Support\AuditLogger;
+use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,18 +24,22 @@ class SubjectController extends Controller
 {
     use EnsuresRoles;
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, AssessmentService $assessments): JsonResponse
     {
         $this->ensureManager($request);
 
+        $subjects = Subject::query()
+            ->whereNull('deleted_at')
+            ->withCount([
+                'questions as questions_total' => fn ($query) => $query->whereNull('deleted_at'),
+            ])
+            ->orderBy('name')
+            ->get();
+
         return response()->json([
-            'data' => Subject::query()
-                ->whereNull('deleted_at')
-                ->withCount([
-                    'questions as questions_total' => fn ($query) => $query->whereNull('deleted_at'),
-                ])
-                ->orderBy('name')
-                ->get(),
+            'data' => $subjects
+                ->map(fn (Subject $subject): array => $this->presentSubject($subject, $assessments))
+                ->all(),
         ]);
     }
 
@@ -62,12 +69,16 @@ class SubjectController extends Controller
             : null;
 
         $subject = Subject::create($validated);
+        $subject->ensureDefaultAssessment();
 
         return response()->json(['data' => $subject], 201);
     }
 
-    public function update(Request $request, Subject $subject): JsonResponse
-    {
+    public function update(
+        Request $request,
+        Subject $subject,
+        AssessmentService $assessments
+    ): JsonResponse {
         $this->ensureManager($request);
 
         $validated = $request->validate([
@@ -101,6 +112,13 @@ class SubjectController extends Controller
 
         $subject->update($validated);
 
+        /*
+         * В веб-админке предмет и его тест по умолчанию — одна сущность:
+         * правки через старую форму должны попадать в тест, иначе списки
+         * тестов покажут устаревшие настройки.
+         */
+        $assessments->syncDefaultFromSubject($subject, $validated);
+
         return response()->json(['data' => $subject->refresh()]);
     }
 
@@ -108,12 +126,31 @@ class SubjectController extends Controller
     {
         $this->ensureManager($request);
 
+        $assessment = $subject->ensureDefaultAssessment();
         $path = $subject->material_path;
 
         if ($path) {
+            $material = Material::query()
+                ->where('subject_id', $subject->id)
+                ->where('storage_key', $path)
+                ->whereNull('deleted_at')
+                ->first();
+
             Material::where('subject_id', $subject->id)
                 ->where('storage_key', $path)
                 ->update(['deleted_at' => now()]);
+
+            MaterialChunk::query()
+                ->where('subject_id', $subject->id)
+                ->where(function ($query) use ($material, $assessment): void {
+                    if ($material !== null) {
+                        $query->where('material_id', $material->id);
+                    } else {
+                        $query->where('assessment_id', $assessment->id)
+                            ->whereNull('material_id');
+                    }
+                })
+                ->delete();
 
             Storage::disk('local')->delete($path);
         }
@@ -213,23 +250,18 @@ class SubjectController extends Controller
                 ];
             }
 
+            $assessment = $subject->ensureDefaultAssessment();
+
             DB::transaction(function () use (
                 $request,
                 $subject,
+                $assessment,
                 $file,
                 $newPath,
                 $oldPath,
                 $chunkRows,
                 $checksum
             ): void {
-                MaterialChunk::query()
-                    ->where('subject_id', $subject->id)
-                    ->delete();
-
-                if ($chunkRows !== []) {
-                    $subject->materialChunks()->createMany($chunkRows);
-                }
-
                 /*
                  * Материал, загруженный из веб-админки, должен быть виден
                  * мобильным клиентам: они читают таблицу `materials`, а не
@@ -247,9 +279,26 @@ class SubjectController extends Controller
 
                 $material ??= new Material;
 
+                /*
+                 * Перезаливаемый материал принадлежит тесту по умолчанию:
+                 * чужие фрагменты (другие материалы и тесты предмета) не трогаем.
+                 */
+                MaterialChunk::query()
+                    ->where('subject_id', $subject->id)
+                    ->where(function ($query) use ($material, $assessment): void {
+                        if ($material->exists) {
+                            $query->where('material_id', $material->id);
+                        } else {
+                            $query->where('assessment_id', $assessment->id)
+                                ->whereNull('material_id');
+                        }
+                    })
+                    ->delete();
+
                 $material->forceFill([
                     'external_id' => $material->external_id ?: (string) Str::uuid(),
                     'subject_id' => $subject->id,
+                    'assessment_id' => $assessment->id,
                     'uploaded_by' => $request->user()?->id,
                     'original_name' => $file->getClientOriginalName(),
                     'storage_disk' => 'local',
@@ -261,6 +310,16 @@ class SubjectController extends Controller
                     'status' => $chunkRows === [] ? 'uploaded' : 'ready',
                     'error_message' => null,
                 ])->save();
+
+                if ($chunkRows !== []) {
+                    $material->chunks()->createMany(array_map(
+                        fn (array $row): array => $row + [
+                            'subject_id' => $subject->id,
+                            'assessment_id' => $assessment->id,
+                        ],
+                        $chunkRows
+                    ));
+                }
 
                 // Записи, чьи файлы уже удалены, больше не должны светиться
                 // в списках материалов.
@@ -326,5 +385,30 @@ class SubjectController extends Controller
         $subject->delete();
 
         return response()->json(['message' => 'Предмет удалён.']);
+    }
+
+    /**
+     * Предмет + его тесты: старые ключи не трогаем, новые добавляем рядом.
+     *
+     * @return array<string, mixed>
+     */
+    private function presentSubject(Subject $subject, AssessmentService $assessments): array
+    {
+        $list = $assessments->listFor($subject);
+
+        $defaultId = null;
+
+        foreach ($list as $assessment) {
+            if (($assessment['isDefault'] ?? false) === true) {
+                $defaultId = $assessment['id'];
+
+                break;
+            }
+        }
+
+        return array_merge($subject->toArray(), [
+            'assessments' => $list,
+            'defaultAssessmentId' => $defaultId,
+        ]);
     }
 }

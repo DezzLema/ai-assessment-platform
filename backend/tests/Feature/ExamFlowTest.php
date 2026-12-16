@@ -2,11 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\Assessment;
 use App\Models\AssessmentAttempt;
 use App\Models\AttemptQuestion;
 use App\Models\Direction;
 use App\Models\GenerationJob;
-use Illuminate\Support\Facades\Queue;
 use App\Models\Material;
 use App\Models\MaterialChunk;
 use App\Models\Question;
@@ -16,9 +16,11 @@ use App\Services\AiAgentClient;
 use App\Services\AttemptScoringService;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -211,6 +213,99 @@ class ExamFlowTest extends TestCase
             ->assertCreated();
 
         $this->assertSame($until->toIso8601ZuluString(), $response->json('data.expiresAt'));
+    }
+
+    public function test_assessment_window_overrides_closed_subject_window(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+
+        $student = $this->createUser();
+        $subject = $this->createSubject([
+            'available_from' => now()->subHours(3),
+            'available_until' => now()->subHour(),
+        ]);
+        $assessment = $this->createAssessment($subject, [
+            'available_from' => now()->subMinutes(5),
+            'available_until' => now()->addHours(2),
+            'duration_minutes' => 30,
+        ]);
+        $this->addQuestion($subject, 'Вопрос нового теста', ['Ключевой пункт'], 1.0, $assessment);
+
+        $response = $this->actingAs($student)
+            ->postJson("/api/subjects/{$subject->id}/attempts", [
+                'assessment_id' => $assessment->external_id,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'in_progress');
+
+        // Старое окно предмета не должно обрезать срок новой попытки.
+        $this->assertSame(
+            now()->addMinutes(30)->toIso8601ZuluString(),
+            $response->json('data.expiresAt')
+        );
+    }
+
+    public function test_closed_assessment_window_is_rejected_even_when_subject_is_open(): void
+    {
+        $student = $this->createUser();
+        $subject = $this->createSubject([
+            'available_from' => now()->subHour(),
+            'available_until' => now()->addHour(),
+        ]);
+        $assessment = $this->createAssessment($subject, [
+            'available_from' => now()->subHours(2),
+            'available_until' => now()->subHour(),
+        ]);
+        $this->addQuestion($subject, 'Просроченный вопрос', ['Ключевой пункт'], 1.0, $assessment);
+
+        $this->actingAs($student)
+            ->postJson("/api/subjects/{$subject->id}/attempts", [
+                'assessment_id' => $assessment->external_id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'window_closed');
+    }
+
+    public function test_assessment_without_window_falls_back_to_subject_window(): void
+    {
+        $student = $this->createUser();
+        $subject = $this->createSubject([
+            'available_from' => now()->subHours(2),
+            'available_until' => now()->subHour(),
+        ]);
+        $assessment = $this->createAssessment($subject, [
+            'available_from' => null,
+            'available_until' => null,
+        ]);
+        $this->addQuestion($subject, 'Вопрос без окна', ['Ключевой пункт'], 1.0, $assessment);
+
+        $this->actingAs($student)
+            ->postJson("/api/subjects/{$subject->id}/attempts", [
+                'assessment_id' => $assessment->external_id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'window_closed');
+    }
+
+    public function test_assessment_start_bound_overrides_subject_deadline(): void
+    {
+        $student = $this->createUser();
+        $subject = $this->createSubject([
+            'available_from' => now()->subHours(2),
+            'available_until' => now()->subHour(),
+        ]);
+        // Задано только начало: дедлайн теста пуст, значит ограничения нет.
+        $assessment = $this->createAssessment($subject, [
+            'available_from' => now()->subMinutes(5),
+            'available_until' => null,
+        ]);
+        $this->addQuestion($subject, 'Вопрос без дедлайна', ['Ключевой пункт'], 1.0, $assessment);
+
+        $this->actingAs($student)
+            ->postJson("/api/subjects/{$subject->id}/attempts", [
+                'assessment_id' => $assessment->external_id,
+            ])
+            ->assertCreated();
     }
 
     public function test_active_attempt_is_resumed_instead_of_created(): void
@@ -738,7 +833,7 @@ class ExamFlowTest extends TestCase
                         ];
                     }
 
-                    throw new \Illuminate\Http\Client\ConnectionException('connection lost');
+                    throw new ConnectionException('connection lost');
                 });
         });
 
@@ -831,6 +926,20 @@ class ExamFlowTest extends TestCase
         ], $overrides))->refresh();
     }
 
+    private function createAssessment(Subject $subject, array $overrides = []): Assessment
+    {
+        return $subject->assessments()->create(array_merge([
+            'name' => 'Тест',
+            'status' => Assessment::STATUS_PUBLISHED,
+            'published_at' => now(),
+            'duration_minutes' => 30,
+            'questions_count' => 1,
+            'timezone' => 'Europe/Samara',
+            'passing_score' => 60,
+            'shuffle_questions' => false,
+        ], $overrides))->refresh();
+    }
+
     /**
      * @param  list<string>  $points
      */
@@ -838,11 +947,13 @@ class ExamFlowTest extends TestCase
         Subject $subject,
         string $text,
         array $points,
-        float $maxScore = 1.0
+        float $maxScore = 1.0,
+        ?Assessment $assessment = null
     ): Question {
         /** @var Question $question */
         $question = $subject->questions()->create([
             'external_id' => (string) Str::uuid(),
+            'assessment_id' => $assessment?->id,
             'text' => $text,
             'type' => 'open',
             'max_score' => $maxScore,
