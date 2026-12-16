@@ -120,6 +120,8 @@ data class AssessmentEntity(
     val status: AssessmentStatus = AssessmentStatus.DRAFT,
     /** Сколько вопросов выдавать в попытке. */
     val questionsCount: Int = 10,
+    /** Всего вопросов в банке теста (сервер). 0 — тест ещё пуст. */
+    val questionsTotal: Int = 0,
     /** Сколько минут длится попытка. */
     val durationMinutes: Int = 20,
     /** Начало доступа: раньше этого момента начать нельзя. */

@@ -137,6 +137,7 @@ interface SubjectDao {
           AND a.status = 'published'
           AND s.deletedAt IS NULL
           AND s.isActive = 1
+          AND a.questionsTotal > 0
         ORDER BY s.title, a.title
         """
     )

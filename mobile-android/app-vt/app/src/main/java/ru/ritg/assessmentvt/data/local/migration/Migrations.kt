@@ -20,3 +20,15 @@ val MIGRATION_10_11: Migration = object : Migration(10, 11) {
         db.execSQL("ALTER TABLE `attempts` ADD COLUMN `syncedAt` INTEGER")
     }
 }
+
+/**
+ * Миграция 11 → 12: сколько вопросов реально есть в тесте. Нужно, чтобы
+ * студент не видел пустые тесты, а админка продолжала показывать предметы.
+ */
+val MIGRATION_11_12: Migration = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `assessments` ADD COLUMN `questionsTotal` INTEGER NOT NULL DEFAULT 0"
+        )
+    }
+}

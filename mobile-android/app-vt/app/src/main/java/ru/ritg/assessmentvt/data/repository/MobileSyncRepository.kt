@@ -414,9 +414,9 @@ class MobileSyncRepository(
         )
 
         val serverTests = if (dto.assessments.isNotEmpty()) {
-            // Новый сервер отдаёт все тесты предмета. Пустой тест студенту не
-            // показываем: по предмету-контейнеру проходить нечего.
-            dto.assessments.filter { it.questionsTotal > 0 }
+            // Новый сервер отдаёт все тесты предмета. Пустые тоже сохраняем:
+            // админка должна видеть предмет и его тесты.
+            dto.assessments
         } else {
             // Старый сервер: единственный тест приходит полями предмета.
             if (dto.assessmentId != null) {
@@ -480,6 +480,7 @@ class MobileSyncRepository(
                 type = AssessmentType.TEST,
                 status = status,
                 questionsCount = dto.questionsCount.coerceAtLeast(1),
+                questionsTotal = dto.questionsTotal,
                 durationMinutes = dto.durationMinutes.coerceAtLeast(1),
                 availableFrom = RemoteTime.toMillis(dto.availableFrom) ?: existing?.availableFrom,
                 availableUntil = RemoteTime.toMillis(dto.availableUntil) ?: existing?.availableUntil,

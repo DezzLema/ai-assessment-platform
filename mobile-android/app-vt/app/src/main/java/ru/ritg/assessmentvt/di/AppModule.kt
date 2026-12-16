@@ -21,6 +21,7 @@ import ru.ritg.assessmentvt.data.bootstrap.DatabaseSeeder
 import ru.ritg.assessmentvt.data.local.*
 import ru.ritg.assessmentvt.data.local.migration.MIGRATION_9_10
 import ru.ritg.assessmentvt.data.local.migration.MIGRATION_10_11
+import ru.ritg.assessmentvt.data.local.migration.MIGRATION_11_12
 import ru.ritg.assessmentvt.data.remote.GenerationJobStore
 import ru.ritg.assessmentvt.data.remote.MobileApi
 import ru.ritg.assessmentvt.data.remote.MobileApiFactory
@@ -133,7 +134,8 @@ object AppModule {
                 MIGRATION_7_8,
                 MIGRATION_8_9,
                 MIGRATION_9_10(context),
-                MIGRATION_10_11
+                MIGRATION_10_11,
+                MIGRATION_11_12
             )
             // Защита от «кирпича» на устройствах с очень старой версией БД:
             // вместо падения приложение пересоздаст локальный кэш.
