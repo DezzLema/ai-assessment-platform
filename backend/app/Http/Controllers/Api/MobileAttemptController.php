@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Assessment;
 use App\Models\AssessmentAttempt;
 use App\Models\AttemptQuestion;
+use App\Models\Question;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\AssessmentService;
@@ -277,7 +278,11 @@ class MobileAttemptController extends Controller
             $assessments->ensureAvailable($assessment);
         }
 
-        $questions = $this->clientQuestions($validated);
+        $questions = $this->fillPointsFromBank(
+            $this->clientQuestions($validated),
+            $subject,
+            $assessment
+        );
 
         DB::transaction(function () use (
             $attempt,
@@ -452,8 +457,15 @@ class MobileAttemptController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        return AssessmentAttempt::query()
-            ->where('external_id', $externalId)
+        $query = AssessmentAttempt::query();
+
+        if (ctype_digit($externalId)) {
+            $query->where('id', (int) $externalId);
+        } else {
+            $query->where('external_id', $externalId);
+        }
+
+        return $query
             ->when(
                 ! ($managerCanView && $user->isManager()),
                 fn ($query) => $query->where('user_id', $user->id)
@@ -578,6 +590,72 @@ class MobileAttemptController extends Controller
                 if ($question['status'] === AttemptQuestion::STATUS_ANSWERED) {
                     $questions[$index]['status'] = AttemptQuestion::STATUS_NOT_ANSWERED;
                 }
+            }
+        }
+
+        return $questions;
+    }
+
+    /**
+     * Клиент присылает снимок вопросов, но в старых сборках у вопросов нет
+     * ключевых пунктов. Тогда ИИ нечего проверять: попытка получает
+     * needs_review, а в разборе нет пунктов. Подставляем пункты из банка
+     * по тексту вопроса — сервер остаётся авторитетным источником.
+     *
+     * @param  list<array<string, mixed>>  $questions
+     * @return list<array<string, mixed>>
+     */
+    private function fillPointsFromBank(array $questions, Subject $subject, Assessment $assessment): array
+    {
+        $texts = [];
+
+        foreach ($questions as $question) {
+            $text = trim((string) ($question['text'] ?? ''));
+
+            if ($text !== '') {
+                $texts[] = $text;
+            }
+        }
+
+        if ($texts === []) {
+            return $questions;
+        }
+
+        $bank = Question::query()
+            ->with('points')
+            ->where('subject_id', $subject->id)
+            ->where(function ($query) use ($assessment): void {
+                $query->where('assessment_id', $assessment->id);
+
+                if ($assessment->is_default) {
+                    $query->orWhereNull('assessment_id');
+                }
+            })
+            ->whereIn('text', array_values(array_unique($texts)))
+            ->get()
+            ->keyBy(fn (Question $question): string => trim((string) $question->text));
+
+        foreach ($questions as $index => $question) {
+            $match = $bank->get(trim((string) ($question['text'] ?? '')));
+
+            if ($match === null) {
+                continue;
+            }
+
+            if (($question['points'] ?? []) === []) {
+                $points = $match->points
+                    ->map(fn ($point): array => [
+                        'text' => (string) $point->text,
+                        'quote' => $point->quote,
+                        'weight' => (float) $point->weight,
+                    ])
+                    ->all();
+
+                $questions[$index]['points'] = $this->normalizePoints($points);
+            }
+
+            if ((float) ($question['max_score'] ?? 0.01) <= 0.01) {
+                $questions[$index]['max_score'] = max(0.01, (float) ($match->max_score ?? 1));
             }
         }
 

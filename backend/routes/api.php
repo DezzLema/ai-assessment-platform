@@ -71,8 +71,8 @@ Route::prefix('mobile')->group(function (): void {
         Route::post('/auth/delete-account', [MobileAuthController::class, 'deleteAccount']);
 
         Route::get('/bootstrap', MobileBootstrapController::class);
-
         Route::get('/subjects', [MobileSubjectController::class, 'index']);
+
         Route::get('/subjects/{subjectExternalId}/questions', [MobileSubjectController::class, 'subjectQuestions']);
         Route::get('/subjects/{subjectExternalId}/materials', [MobileMaterialController::class, 'indexForSubject']);
 

@@ -28,10 +28,13 @@ class MobileSubjectController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $this->ensureManager($request);
+        $isManager = (bool) $request->user()?->isManager();
 
         $subjects = Subject::query()
             ->whereNull('deleted_at')
+            ->when(! $isManager, function ($query): void {
+                $query->where('is_active', true)->where('status', 'published');
+            })
             ->orderBy('name')
             ->get();
 
