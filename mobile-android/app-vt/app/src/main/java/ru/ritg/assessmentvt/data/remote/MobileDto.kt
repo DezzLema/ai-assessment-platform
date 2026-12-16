@@ -79,7 +79,30 @@ data class SubjectDto(
     val questionsTotal: Int = 0,
     val createdAt: String? = null,
     val updatedAt: String? = null,
-    val questions: List<QuestionDto> = emptyList()
+    val questions: List<QuestionDto> = emptyList(),
+    /** Все тесты предмета: админка показывает их списком. */
+    val assessments: List<AssessmentDto> = emptyList()
+)
+
+@Serializable
+data class AssessmentDto(
+    val id: String,
+    val subjectId: String? = null,
+    val name: String = "",
+    val description: String? = null,
+    val isDefault: Boolean = false,
+    val status: String = "draft",
+    val availableFrom: String? = null,
+    val availableUntil: String? = null,
+    val durationMinutes: Int = 20,
+    val questionsCount: Int = 10,
+    val timezone: String = "Europe/Samara",
+    val passingScore: Double = 60.0,
+    val maxAttempts: Int? = null,
+    val shuffleQuestions: Boolean = true,
+    val showResultsImmediately: Boolean = true,
+    val questionsTotal: Int = 0,
+    val materialsTotal: Int = 0
 )
 
 @Serializable
@@ -223,6 +246,12 @@ data class UsersResponse(val data: List<UserDto> = emptyList())
 
 @Serializable
 data class SubjectResponse(val data: SubjectDto)
+
+@Serializable
+data class AssessmentResponse(val data: AssessmentDto)
+
+@Serializable
+data class AssessmentsResponse(val data: List<AssessmentDto> = emptyList())
 
 @Serializable
 data class SubjectsResponse(val data: List<SubjectDto> = emptyList())

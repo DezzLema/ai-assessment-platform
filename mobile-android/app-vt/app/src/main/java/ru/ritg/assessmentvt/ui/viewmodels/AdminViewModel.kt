@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import ru.ritg.assessmentvt.data.local.AssessmentEntity
 import ru.ritg.assessmentvt.data.local.AssessmentStatus
 import ru.ritg.assessmentvt.data.local.AssessmentType
@@ -31,7 +33,9 @@ import ru.ritg.assessmentvt.data.local.UserRole
 import ru.ritg.assessmentvt.data.local.UserRow
 import ru.ritg.assessmentvt.data.local.nowMillis
 import ru.ritg.assessmentvt.data.model.GenerationJob
+import ru.ritg.assessmentvt.data.remote.AssessmentDto
 import ru.ritg.assessmentvt.data.model.GenerationPolling
+import ru.ritg.assessmentvt.data.repository.RemoteTime
 import ru.ritg.assessmentvt.data.repository.AuditRepository
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.RemoteResult
@@ -186,8 +190,198 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    private val _assessments = MutableStateFlow<Map<String, List<AssessmentEntity>>>(emptyMap())
+    val assessments: StateFlow<Map<String, List<AssessmentEntity>>> = _assessments.asStateFlow()
+
     fun loadSubjects() {
         viewModelScope.launch { _subjects.value = subjectDao.subjectCards() }
+    }
+
+    fun loadAssessments(subjectId: String) {
+        viewModelScope.launch {
+            when (val remote = mobileSync.pullAssessments(subjectId)) {
+                is RemoteResult.Success -> remote.value.forEach { dto -> upsertAssessment(dto) }
+                is RemoteResult.Failure -> Unit
+                is RemoteResult.Skipped -> Unit
+            }
+            _assessments.update { it + (subjectId to subjectDao.assessmentsForSubject(subjectId)) }
+        }
+    }
+
+    fun createAssessment(
+        subjectId: String,
+        title: String,
+        description: String,
+        questionsCount: Int,
+        durationMinutes: Int,
+        maxAttempts: Int?,
+        deadline: String,
+        passingScore: Int
+    ) {
+        viewModelScope.launch {
+            val cleanTitle = title.trim()
+            if (cleanTitle.isBlank()) {
+                _message.value = "Укажите название теста"
+                return@launch
+            }
+            if (deadline.isNotBlank() && parseDate(deadline) == null) {
+                _message.value = "Дедлайн в формате ДД.ММ.ГГГГ"
+                return@launch
+            }
+
+            val body = buildJsonObject {
+                put("name", cleanTitle)
+                put("description", description.trim().ifBlank { null })
+                put("status", "published")
+                put("questions_count", questionsCount.coerceAtLeast(1))
+                put("duration_minutes", durationMinutes.coerceAtLeast(1))
+                put("passing_score", passingScore.coerceIn(0, 100))
+                put("shuffle_questions", true)
+                put("show_results_immediately", true)
+                put("max_attempts", maxAttempts)
+                put("available_until", deadlineEndOfDay(deadline)?.let(RemoteTime::toIso))
+            }
+
+            when (val remote = mobileSync.createAssessment(subjectId, body)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                is RemoteResult.Success -> {
+                    upsertAssessment(remote.value)
+                    _assessments.update {
+                        it + (subjectId to subjectDao.assessmentsForSubject(subjectId))
+                    }
+                    _message.value = "Тест создан"
+                }
+
+                is RemoteResult.Skipped -> Unit
+            }
+        }
+    }
+
+    fun updateAssessment(
+        subjectId: String,
+        assessment: AssessmentEntity,
+        title: String,
+        description: String,
+        questionsCount: Int,
+        durationMinutes: Int,
+        maxAttempts: Int?,
+        deadline: String,
+        passingScore: Int
+    ) {
+        viewModelScope.launch {
+            val cleanTitle = title.trim()
+            if (cleanTitle.isBlank()) {
+                _message.value = "Укажите название теста"
+                return@launch
+            }
+
+            val body = buildJsonObject {
+                put("name", cleanTitle)
+                put("description", description.trim().ifBlank { null })
+                put("questions_count", questionsCount.coerceAtLeast(1))
+                put("duration_minutes", durationMinutes.coerceAtLeast(1))
+                put("passing_score", passingScore.coerceIn(0, 100))
+                put("max_attempts", maxAttempts)
+                put("available_until", deadlineEndOfDay(deadline)?.let(RemoteTime::toIso))
+            }
+
+            when (val remote = mobileSync.updateAssessment(assessment.id, body)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                is RemoteResult.Success -> {
+                    upsertAssessment(remote.value)
+                    _assessments.update {
+                        it + (subjectId to subjectDao.assessmentsForSubject(subjectId))
+                    }
+                    _message.value = "Тест обновлён"
+                }
+
+                is RemoteResult.Skipped -> Unit
+            }
+        }
+    }
+
+    fun deleteAssessment(subjectId: String, assessment: AssessmentEntity) {
+        viewModelScope.launch {
+            when (val remote = mobileSync.deleteAssessment(assessment.id)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
+
+            subjectDao.updateAssessment(
+                assessment.copy(deletedAt = nowMillis(), updatedAt = nowMillis())
+            )
+            _assessments.update {
+                it + (subjectId to subjectDao.assessmentsForSubject(subjectId))
+            }
+            _message.value = "Тест удалён"
+        }
+    }
+
+    fun uploadAssessmentMaterial(subjectId: String, assessmentId: String, uri: Uri) {
+        viewModelScope.launch {
+            val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
+            materialStorage.save(subjectId, actorId, uri).fold(
+                onSuccess = { material ->
+                    when (val remote = mobileSync.uploadMaterial(material, assessmentId)) {
+                        is RemoteResult.Failure -> {
+                            materialStorage.delete(material)
+                            _message.value = remote.message
+                        }
+
+                        else -> {
+                            materialDao.insert(material)
+                            _message.value = "Материал прикреплён к тесту"
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    _message.value = error.message ?: "Не удалось прикрепить файл"
+                }
+            )
+        }
+    }
+
+    private suspend fun upsertAssessment(dto: AssessmentDto) {
+        val existing = subjectDao.assessmentById(dto.id)
+        val now = nowMillis()
+
+        subjectDao.upsertAssessment(
+            AssessmentEntity(
+                id = dto.id,
+                subjectId = dto.subjectId ?: existing?.subjectId ?: return,
+                title = dto.name.ifBlank { existing?.title ?: "Тест" },
+                description = dto.description ?: existing?.description,
+                type = AssessmentType.TEST,
+                status = AssessmentStatus.fromWire(dto.status),
+                questionsCount = dto.questionsCount.coerceAtLeast(1),
+                durationMinutes = dto.durationMinutes.coerceAtLeast(1),
+                availableFrom = RemoteTime.toMillis(dto.availableFrom) ?: existing?.availableFrom,
+                availableUntil = RemoteTime.toMillis(dto.availableUntil) ?: existing?.availableUntil,
+                timezone = dto.timezone,
+                maxAttempts = dto.maxAttempts,
+                passingScore = dto.passingScore,
+                gradeScaleId = existing?.gradeScaleId ?: gradeScaleDao.defaultScale()?.id,
+                shuffleQuestions = dto.shuffleQuestions,
+                showResultsImmediately = dto.showResultsImmediately,
+                publishedAt = existing?.publishedAt ?: now,
+                createdBy = existing?.createdBy,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+                deletedAt = null
+            )
+        )
     }
 
     fun addSubject(
