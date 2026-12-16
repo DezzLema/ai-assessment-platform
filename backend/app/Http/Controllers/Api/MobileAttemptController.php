@@ -259,7 +259,21 @@ class MobileAttemptController extends Controller
         $assessment = $attempt?->assessment_id !== null && ! array_key_exists('assessment_id', $validated)
             ? Assessment::find($attempt->assessment_id)
             : null;
-        $assessment ??= $assessments->resolve($subject, $validated['assessment_id'] ?? null);
+
+        if ($assessment === null) {
+            try {
+                $assessment = $assessments->resolve($subject, $validated['assessment_id'] ?? null);
+            } catch (ValidationException) {
+                /*
+                 * Старые сборки Android держат в локальной базе свой идентификатор
+                 * теста (он появился до серверных assessments). Такой id серверу
+                 * неизвестен, и раньше это давало 422: попытка навсегда оставалась
+                 * «Ожидает проверки». Принимаем её в тест по умолчанию — баллы и
+                 * ключевые пункты всё равно считает сервер.
+                 */
+                $assessment = $subject->ensureDefaultAssessment();
+            }
+        }
 
         if (
             $attempt !== null
