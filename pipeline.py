@@ -2,7 +2,7 @@
 import re
 
 import config
-from loader import CODE_TOKEN
+from loader import CODE_TOKEN, suspect_chunk
 from llm import chat, parse_json
 from prompts import GRADE_SCHEMA, QUESTION_SCHEMA, generation_messages, grading_messages
 
@@ -32,7 +32,7 @@ def split_chunks(text):
 
 def skip_reason(chunk):
     """Почему по фрагменту нельзя задавать вопросы (None — можно): слишком короткий, нет нормальных предложений
-    (оглавление, перечни, обрывки) или это программный код."""
+    (оглавление, перечни, обрывки), это программный код, биографии авторов, выходные данные или указатель."""
     if len(chunk) < config.MIN_CHUNK_CHARS:
         return "слишком короткий"
     if len(re.findall(r"[.!?…](?:\s|$)", chunk)) < 2:
@@ -40,7 +40,7 @@ def skip_reason(chunk):
     tokens = chunk.split()
     if sum(bool(CODE_TOKEN.search(t)) for t in tokens) / len(tokens) > 0.3:
         return "похож на программный код"
-    return None
+    return suspect_chunk(chunk)
 
 
 def is_meaningful(chunk):
@@ -48,7 +48,9 @@ def is_meaningful(chunk):
 
 
 def _normalize(s):
-    s = s.casefold().replace("ё", "е")
+    # мягкий перенос (U+00AD) в книге стоит вместо обычного дефиса («из-за», «веб-приложения»),
+    # невидимые символы pdf-выгрузки — иначе верная цитата не находится в тексте фрагмента
+    s = s.casefold().replace("ё", "е").replace("\u00ad", "-").replace("\u200b", "").replace("\ufeff", "")
     s = re.sub(r"[«»“”„]", '"', s)
     s = re.sub(r"[—–]", "-", s)
     return re.sub(r"\s+", " ", s).strip()

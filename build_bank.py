@@ -1,6 +1,7 @@
 """Загрузка материала и построение банка вопросов.
 Медленный шаг (с рассуждениями): запускается один раз на материал, можно прерывать и запускать снова.
-Запуск: python build_bank.py  (настройки — в config.py)"""
+Запуск: python build_bank.py  (настройки — в config.py)
+Схема генерации: по умолчанию «ответ первым + самопроверка» (selfcheck.py); SCHEME=legacy — старый способ."""
 import hashlib
 import json
 import os
@@ -9,9 +10,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import config
 import db
+import selfcheck
 from llm import LLMError
 from loader import LoadError, load_text
 from pipeline import generate_question, is_meaningful, split_chunks
+
+SCHEME = os.environ.get("SCHEME", "checked").strip().lower()   # checked | legacy
 
 
 def sha(s):
@@ -70,14 +74,18 @@ def reuse_questions(con, chunk, limit):
     ).rowcount
 
 
-def make_questions(text, existing, limit):
+def make_questions(text, existing, limit, context=""):
     """Вопросы по одному фрагменту: только обращения к модели, базы здесь нет (выполняется в потоке).
     Вопросы внутри фрагмента идут по очереди: каждый следующий знает о предыдущих.
+    context: соседние фрагменты — только чтобы модель поняла вопрос, отвечать по ним нельзя.
     Возвращает (вопросы, True если во фрагменте нечего спрашивать, секунды)."""
     t0 = time.perf_counter()
     existing, made = list(existing), []
     for _ in range(limit):
-        q = generate_question(text, existing)
+        if SCHEME == "legacy":
+            q = generate_question(text, existing)
+        else:
+            q = selfcheck.generate(text, existing, context)
         if q is False:          # во фрагменте нечего спрашивать
             return made, True, time.perf_counter() - t0
         if q is None:
@@ -85,6 +93,11 @@ def make_questions(text, existing, limit):
         existing.append(q["question"])
         made.append(q)
     return made, False, time.perf_counter() - t0
+
+
+def context_for(chunks, i):
+    """Тексты соседних фрагментов (по одному с каждой стороны) для проверки вопроса."""
+    return "\n\n".join(chunks[j]["text"] for j in (i - 1, i + 1) if 0 <= j < len(chunks))
 
 
 def main():
@@ -105,6 +118,7 @@ def main():
     quotas = plan_quotas(chunks)
     print(f"Материал {material_id}. Фрагментов: {len(chunks)}, пропущено без осмысленного текста: {skipped}. "
           f"Вопросов в плане: {sum(quotas.values())} (максимум по материалу и настройкам)")
+    print(f"Схема генерации: {'старая (одна попытка)' if SCHEME == 'legacy' else 'ответ первым + самопроверка'}")
 
     todo = []   # (фрагмент, сколько вопросов уже есть, их тексты, сколько нужно ещё)
     for c in chunks:
@@ -118,8 +132,10 @@ def main():
             continue
         todo.append((c, len(existing), existing, need))
 
+    positions = {chunk["id"]: i for i, chunk in enumerate(chunks)}
     pool = ThreadPoolExecutor(max_workers=config.WORKERS)
-    futures = {pool.submit(make_questions, c["text"], existing, need): (c, have) for c, have, existing, need in todo}
+    futures = {pool.submit(make_questions, c["text"], existing, need, context_for(chunks, positions[c["id"]])):
+               (c, have) for c, have, existing, need in todo}
     for done, future in enumerate(as_completed(futures), 1):
         c, have = futures[future]
         try:

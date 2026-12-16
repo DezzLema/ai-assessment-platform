@@ -54,6 +54,33 @@ CODE_SHARE = 0.35    # доля «кодовых» слов в абзаце, п�
 EARLY_SHARE = 0.06   # доля документа от начала, где ищутся выходные данные и благодарности
 URL = re.compile(r"\s*\(?\s*(?:https?://|www\.)[^\s)]+\)?")
 
+# Фрагменты, из которых получаются вопросы «не по теме»: биографии авторов, выходные данные, указатель.
+# Их отбрасывает suspect_chunk (ниже); проверка дешёвая и работает без модели.
+BIO_MARK = re.compile(r"(?:работал[аи]?|трудил[ася]|опыт работы|стаж|более \d+ лет|\d+ лет опыта|в компании)", re.I)
+NAME_LINE = re.compile(r"[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+)?\s*[—–-]\s*\S")
+COLOPHON_MARKS = [re.compile(p) for p in (
+    r"ISBN", r"is published and sold by permission", r"O’Reilly Media", r"Подписано в печать",
+    r"Изготовитель", r"Тираж", r"УДК", r"ББК", r"перевод с английск",
+)]
+INDEX_LINE = re.compile(r"\b\d{1,4}(?:,\s*\d{1,4}){2,}\b")
+
+
+def suspect_chunk(text):
+    """Причина отбросить фрагмент как «служебный» (None — обычный текст):
+    биографии авторов, выходные данные (колофон), список имён или предметный указатель."""
+    marks = sum(1 for p in COLOPHON_MARKS if p.search(text))
+    if marks >= 2:
+        return "выходные данные"
+    names = NAME_LINE.findall(text)
+    if len(names) >= 2 and BIO_MARK.search(text):
+        return "биографии авторов"
+    if len(names) >= 3:
+        return "список имён"
+    lines = [l.strip() for l in text.split("\n") if l.strip()]
+    if lines and sum(1 for l in lines if INDEX_LINE.search(l)) / len(lines) > 0.5:
+        return "предметный указатель"
+    return None
+
 
 def _title_key(text):
     t = re.sub(r"^[\d.\s]+", "", text.lower())
@@ -463,6 +490,9 @@ def load_text(path):
     items = readers[ext](path)
     log = []
     text = clean(items, log)
+    # мягкий перенос в книге стоит вместо обычного дефиса («из-за», «веб-приложения», «Wi-Fi»),
+    # а нулевой пробел и BOM ломают поиск цитаты: убираем их до нарезки на фрагменты
+    text = text.replace("\u00ad", "-").replace("\u200b", "").replace("\ufeff", "")
     if len(text) < 200:
         raise LoadError(f"после очистки в материале почти нет текста ({len(text)} символов)")
     raw = sum(len(t) for _, t in items) or 1
