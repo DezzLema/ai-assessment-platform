@@ -54,6 +54,33 @@ CODE_SHARE = 0.35    # доля «кодовых» слов в абзаце, п�
 EARLY_SHARE = 0.06   # доля документа от начала, где ищутся выходные данные и благодарности
 URL = re.compile(r"\s*\(?\s*(?:https?://|www\.)[^\s)]+\)?")
 
+# Служебные фрагменты, которые иногда доживают до генерации: выходные данные, биографии,
+# списки имён и предметный указатель. Проверка дешёвая и идёт после разрезания на чанки.
+BIO_MARK = re.compile(r"(?:работал[аи]?|трудил[ася]|опыт работы|стаж|более \d+ лет|\d+ лет опыта|в компании)", re.I)
+NAME_LINE = re.compile(r"[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+)?\s*[—–-]\s*\S")
+COLOPHON_MARKS = [re.compile(p) for p in (
+    r"ISBN", r"is published and sold by permission", r"O’Reilly Media", r"Подписано в печать",
+    r"Изготовитель", r"Тираж", r"УДК", r"ББК", r"перевод с английск",
+)]
+INDEX_LINE = re.compile(r"\b\d{1,4}(?:,\s*\d{1,4}){2,}\b")
+
+
+def suspect_chunk(text):
+    """Причина отбросить фрагмент как «служебный» (None — обычный текст):
+    биографии авторов, выходные данные (колофон), список имён или предметный указатель."""
+    marks = sum(1 for pattern in COLOPHON_MARKS if pattern.search(text))
+    if marks >= 2:
+        return "выходные данные"
+    names = NAME_LINE.findall(text)
+    if len(names) >= 2 and BIO_MARK.search(text):
+        return "биографии авторов"
+    if len(names) >= 3:
+        return "список имён"
+    lines = [line.strip() for line in text.split("\n") if line.strip()]
+    if lines and sum(1 for line in lines if INDEX_LINE.search(line)) / len(lines) > 0.5:
+        return "предметный указатель"
+    return None
+
 
 def _title_key(text):
     t = re.sub(r"^[\d.\s]+", "", text.lower())

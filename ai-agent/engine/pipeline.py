@@ -1,7 +1,7 @@
 import re
 
 import config
-from loader import CODE_TOKEN
+from loader import CODE_TOKEN, suspect_chunk
 from llm import chat, parse_json
 from prompts import GRADE_SCHEMA, QUESTION_SCHEMA, generation_messages, grading_messages
 
@@ -53,7 +53,7 @@ def skip_reason(chunk):
     if sum(bool(CODE_TOKEN.search(token)) for token in tokens) / len(tokens) > 0.3:
         return "похож на программный код"
 
-    return None
+    return suspect_chunk(chunk)
 
 
 def is_meaningful(chunk):
@@ -61,7 +61,9 @@ def is_meaningful(chunk):
 
 
 def _normalize(text):
-    text = text.casefold().replace("ё", "е")
+    # мягкий перенос (U+00AD) в книге стоит вместо обычного дефиса («из-за», «веб-приложения»),
+    # невидимые символы pdf-выгрузки — иначе верная цитата не находится в тексте фрагмента
+    text = text.casefold().replace("ё", "е").replace("\u00ad", "-").replace("\u200b", "").replace("\ufeff", "")
     text = re.sub(r"[«»“”„]", '"', text)
     text = re.sub(r"[—–]", "-", text)
     return re.sub(r"\s+", " ", text).strip()
@@ -167,7 +169,14 @@ def _focus_window(text, limit):
     return window or text[:limit]
 
 
-def generate_question(chunk, existing=(), model=None, prompt=None):
+def generate_question(chunk, existing=(), model=None, prompt=None, context=""):
+    # Пользовательский промпт из админки заменяет системный целиком, поэтому для него
+    # остаётся старая схема; «ответ первым + самопроверка» работает с нашим промптом.
+    if config.SCHEME != "legacy" and not (isinstance(prompt, str) and prompt.strip()):
+        from selfcheck import generate as generate_checked
+
+        return generate_checked(chunk, existing, context, model=model)
+
     source = _focus_window(chunk, config.CHARS_PER_QUESTION)
 
     for _ in range(config.MAX_ATTEMPTS):
@@ -219,7 +228,7 @@ def generate_question(chunk, existing=(), model=None, prompt=None):
     return None
 
 
-def generate_questions_for_chunk(chunk, existing=(), limit=1, model=None, prompt=None):
+def generate_questions_for_chunk(chunk, existing=(), limit=1, model=None, prompt=None, context=""):
     """Несколько вопросов по одному фрагменту: каждый следующий знает о предыдущих.
 
     Возвращает (вопросы, True если во фрагменте нечего спрашивать).
@@ -228,7 +237,7 @@ def generate_questions_for_chunk(chunk, existing=(), limit=1, model=None, prompt
     made = []
 
     for _ in range(max(0, int(limit))):
-        question = generate_question(chunk, existing, model, prompt)
+        question = generate_question(chunk, existing, model, prompt, context)
 
         if question is False:  # модель решила, что в фрагменте нет учебного содержания
             return made, True
@@ -257,6 +266,7 @@ def generate_batch(items, model=None, prompt=None):
             item.get("count", 1),
             model,
             prompt,
+            item.get("context", ""),
         )
         return {"questions": made, "skipped": skipped, "error": None}
 

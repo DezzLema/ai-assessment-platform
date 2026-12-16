@@ -69,6 +69,20 @@ MIN_CHUNK_CHARS = _int("AI_MIN_CHUNK_CHARS", 250)
 MAX_ATTEMPTS = _int("AI_GENERATION_ATTEMPTS", 3)
 MIN_POINTS = _int("AI_MIN_POINTS", 2)
 
+# Схема генерации: "checked" — ответ первым + слепая самопроверка (selfcheck.py),
+# "legacy" — старый однопроходный вариант. Пользовательский промпт из админки
+# всегда идёт по legacy: он заменяет системный промпт целиком.
+SCHEME = os.getenv("AI_SCHEME", "checked").strip().lower()
+
+# Слепая проверка: модель отвечает на вопрос, не видя заготовленного ответа.
+SELFCHECK = {
+    "max_tokens": _int("LLM_MAX_TOKENS_VERIFY", 3000),
+    "temperature": _float("LLM_TEMPERATURE_VERIFY", 0.2),
+    "extra": {},
+}
+SELFCHECK_MIN_COVERAGE = _float("AI_SELFCHECK_MIN_COVERAGE", 0.5)
+SELFCHECK_ATTEMPTS = _int("AI_SELFCHECK_ATTEMPTS", 3)
+
 # Сколько вопросов строится одновременно (как WORKERS в ветке).
 WORKERS = _int("AI_WORKERS", 4)
 
