@@ -193,6 +193,19 @@ class DatabaseSeeder extends Seeder
             ],
         ];
 
+        // Для существующей установки промпт проверки обновляется миграцией,
+        // для чистой установки берём тот же файл, что и ai-agent.
+        $evaluationPrompt = trim((string) @file_get_contents(database_path('prompts/answer_evaluation.txt')));
+
+        if ($evaluationPrompt !== '') {
+            foreach ($prompts as &$promptItem) {
+                if ($promptItem['code'] === 'answer_evaluation') {
+                    $promptItem['body'] = $evaluationPrompt;
+                }
+            }
+            unset($promptItem);
+        }
+
         foreach ($prompts as $item) {
             $template = PromptTemplate::firstOrCreate(
                 ['code' => $item['code']],

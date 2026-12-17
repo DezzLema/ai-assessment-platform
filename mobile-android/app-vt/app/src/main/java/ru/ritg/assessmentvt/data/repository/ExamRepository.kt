@@ -518,7 +518,7 @@ class ExamRepository(
      * кэш используется только когда сервер недоступен (офлайн-режим).
      */
     private suspend fun questionsForAttempt(assessment: AssessmentEntity): List<QuestionEntity> {
-        val remote = mobileSync?.loadExamQuestions(assessment.subjectId)
+        val remote = mobileSync?.loadExamQuestions(assessment.subjectId, assessment.id)
         val bank = when (remote) {
             is RemoteResult.Success -> remote.value
             else -> questionsForAssessment(assessment)

@@ -875,12 +875,14 @@ class MobileSyncRepository(
      * Банк вопросов для прохождения теста (`GET /api/mobile/subjects/{id}/questions`).
      * Вопросы апсертятся в Room, чтобы снимок попытки ссылался на локальные ключи.
      */
-    suspend fun loadExamQuestions(subjectId: String): RemoteResult<List<QuestionEntity>> =
-        authorizedCall {
-            val remote = api.subjectQuestions(subjectId).data
-            remote.forEach { applyQuestion(it, subjectId) }
-            remote.mapNotNull { dto -> subjectDao.questionById(dto.id) }
-        }
+    suspend fun loadExamQuestions(
+        subjectId: String,
+        assessmentId: String
+    ): RemoteResult<List<QuestionEntity>> = authorizedCall {
+        val remote = api.subjectQuestions(subjectId, assessmentId).data
+        remote.forEach { applyQuestion(it, subjectId) }
+        remote.mapNotNull { dto -> subjectDao.questionById(dto.id) }
+    }
 
     /**
      * Запуск генерации вопросов по материалам предмета в облаке (ai-agent).
