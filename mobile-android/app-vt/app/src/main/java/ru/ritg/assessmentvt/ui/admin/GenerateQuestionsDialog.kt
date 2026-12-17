@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ru.ritg.assessmentvt.data.local.AssessmentEntity
 import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.data.model.GenerationJob
 import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
@@ -31,13 +32,14 @@ import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
 @Composable
 fun GenerateQuestionsDialog(
     subject: SubjectCard,
+    assessment: AssessmentEntity,
     viewModel: AdminViewModel,
     onClose: () -> Unit
 ) {
     val states by viewModel.generationStates.collectAsState()
-    val job = states[subject.subjectId]
-    var count by remember(subject.subjectId) {
-        mutableStateOf((subject.questionsCount.takeIf { it > 0 } ?: 10).toString())
+    val job = states[assessment.id]
+    var count by remember(assessment.id) {
+        mutableStateOf((assessment.questionsCount.takeIf { it > 0 } ?: 10).toString())
     }
     val isActive = job?.isActive == true
 
@@ -47,8 +49,8 @@ fun GenerateQuestionsDialog(
         text = {
             Column {
                 Text(
-                    text = "Вопросы создаёт облачная модель на сервере по прикреплённым " +
-                        "материалам предмета. Готовые вопросы сохраняются в общий банк.",
+                    text = "Вопросы создаёт облачная модель на сервере по материалам, " +
+                        "прикреплённым к выбранному тесту «${assessment.title}».",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -92,6 +94,7 @@ fun GenerateQuestionsDialog(
                 onClick = {
                     viewModel.generateQuestions(
                         subjectId = subject.subjectId,
+                        assessmentId = assessment.id,
                         count = count.toIntOrNull() ?: 0
                     )
                 },

@@ -732,12 +732,14 @@ class MobileSyncRepository(
     suspend fun saveQuestion(
         subjectId: String,
         question: QuestionEntity,
-        points: List<QuestionPointEntity>
+        points: List<QuestionPointEntity>,
+        assessmentId: String? = null
     ): RemoteResult<Unit> = authorizedCall {
         api.createQuestion(
             subjectId,
             buildJsonObject {
                 put("id", question.id)
+                putNullable("assessment_id", assessmentId)
                 put("text", question.text)
                 put("type", question.type.wire)
                 put("max_score", question.maxScore)
@@ -839,10 +841,23 @@ class MobileSyncRepository(
     // --- Банк вопросов и серверная генерация ---
 
     /** Свежий банк вопросов предмета с сервера: админ видит то же, что и в веб-админке. */
-    suspend fun pullSubjectQuestions(subjectId: String): RemoteResult<Int> = authorizedCall {
-        val remote = api.subjectQuestions(subjectId).data
+    suspend fun pullSubjectQuestions(
+        subjectId: String,
+        assessmentId: String? = null
+    ): RemoteResult<Int> = authorizedCall {
+        val remote = api.subjectQuestions(subjectId, assessmentId).data
         remote.forEach { applyQuestion(it, subjectId) }
         remote.size
+    }
+
+    /** Вопросы конкретного теста: список с сервера, затем локальные сущности. */
+    suspend fun loadQuestionsForAssessment(
+        subjectId: String,
+        assessmentId: String
+    ): RemoteResult<List<QuestionEntity>> = authorizedCall {
+        val remote = api.subjectQuestions(subjectId, assessmentId).data
+        remote.forEach { applyQuestion(it, subjectId) }
+        remote.mapNotNull { dto -> subjectDao.questionById(dto.id) }
     }
 
     /**
@@ -865,15 +880,19 @@ class MobileSyncRepository(
      */
     suspend fun startQuestionGeneration(
         subjectId: String,
-        count: Int
+        count: Int,
+        assessmentId: String? = null
     ): RemoteResult<GenerationJob> = authorizedCall {
         val job = GenerationJob.from(
             api.startQuestionGeneration(
                 subjectId,
-                buildJsonObject { put("count", count.coerceIn(1, MAX_GENERATED_QUESTIONS)) }
+                buildJsonObject {
+                    put("count", count.coerceIn(1, MAX_GENERATED_QUESTIONS))
+                    putNullable("assessment_id", assessmentId)
+                }
             ).data
         )
-        generationJobStore.save(subjectId, job.jobId)
+        generationJobStore.save(assessmentId ?: subjectId, job.jobId)
         job
     }
 

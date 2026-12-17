@@ -52,7 +52,10 @@ interface MobileApi {
      * Вопросы приходят с сервера: локальная генерация в приложении не выполняется.
      */
     @GET("api/mobile/subjects/{id}/questions")
-    suspend fun subjectQuestions(@Path("id") subjectId: String): QuestionsResponse
+    suspend fun subjectQuestions(
+        @Path("id") subjectId: String,
+        @Query("assessment_id") assessmentId: String? = null
+    ): QuestionsResponse
 
     /** Материалы предмета, доступные студенту (только опубликованный активный предмет). */
     @GET("api/mobile/subjects/{id}/materials")

@@ -455,6 +455,7 @@ fun AddSubjectForm(onAdd: (String, String) -> Unit) {
 @Composable
 fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
     var selectedSubject by remember { mutableStateOf<SubjectCard?>(null) }
+    var selectedTest by remember { mutableStateOf<AssessmentEntity?>(null) }
     var questionText by remember { mutableStateOf("") }
     var editingQuestion by remember { mutableStateOf<QuestionEntity?>(null) }
     var showQuestionForm by remember { mutableStateOf(false) }
@@ -462,123 +463,85 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
 
     val questions by viewModel.questions.collectAsState()
     val generationStates by viewModel.generationStates.collectAsState()
+    val assessmentsBySubject by viewModel.assessments.collectAsState()
 
-    val examQuestionsCount = selectedSubject?.let { subject ->
-        if (subject.questionsCount in 1..questions.size) subject.questionsCount else questions.size
-    } ?: 0
+    val tests = selectedSubject?.let { subject ->
+        assessmentsBySubject[subject.subjectId].orEmpty().filterNot { it.isDefault }
+    }.orEmpty()
 
-    LaunchedEffect(selectedSubject) {
+    LaunchedEffect(selectedSubject?.subjectId) {
         selectedSubject?.let { subject ->
-            viewModel.loadQuestionsForSubject(subject.subjectId)
-            // Задание могло остаться с прошлого визита: восстанавливаем опрос и баннер.
-            viewModel.resumeGeneration(subject.subjectId)
+            viewModel.loadAssessments(subject.subjectId)
         }
     }
 
+    LaunchedEffect(selectedSubject?.subjectId, selectedTest?.id) {
+        val subject = selectedSubject
+        val test = selectedTest
+        if (subject != null && test != null) {
+            viewModel.loadQuestionsForSubject(subject.subjectId, test.id)
+        }
+    }
+
+    val examQuestionsCount = selectedTest?.let { test ->
+        if (test.questionsCount in 1..questions.size) test.questionsCount else questions.size
+    } ?: 0
+
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        if (selectedSubject == null) {
-            Text("Выберите предмет для управления вопросами:", fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(subjects, key = { it.subjectId }) { subject ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        onClick = { selectedSubject = subject }
-                    ) {
-                        Text(subject.title, modifier = Modifier.padding(16.dp))
-                    }
-                }
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    selectedSubject = null
-                    editingQuestion = null
-                    questionText = ""
-                }) { Text("Назад") }
-                Text("Предмет: ${selectedSubject!!.title}", fontWeight = FontWeight.Bold)
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        showQuestionForm = !showQuestionForm
-                        editingQuestion = null
-                        questionText = ""
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (showQuestionForm) "Скрыть форму" else "Добавить вопрос", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                    onClick = {
-                        // Диалог лишь показывает состояние: активное задание не сбрасываем.
-                        showGenerationDialog = true
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Сгенерировать ИИ", fontSize = 12.sp)
-                }
-            }
-
-            // Баннер виден и при закрытом диалоге: генерация продолжается на сервере.
-            val generationJob = selectedSubject?.let { generationStates[it.subjectId] }
-            if (generationJob != null) {
-                Spacer(modifier = Modifier.height(10.dp))
-                GenerationBanner(
-                    job = generationJob,
-                    onOpen = { showGenerationDialog = true },
-                    onDismiss = {
-                        selectedSubject?.let { viewModel.dismissGeneration(it.subjectId) }
-                    }
+        when {
+            selectedSubject == null -> {
+                Text(
+                    "Выберите предмет, затем тест внутри него:",
+                    fontWeight = FontWeight.Bold
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(subjects, key = { it.subjectId }) { subject ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            onClick = {
+                                selectedSubject = subject
+                                selectedTest = null
+                            }
+                        ) {
+                            Text(subject.title, modifier = Modifier.padding(16.dp))
+                        }
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            selectedTest == null -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        selectedSubject = null
+                        selectedTest = null
+                    }) { Text("Назад") }
+                    Text("Предмет: ${selectedSubject!!.title}", fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Выберите тест:", fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(8.dp))
 
-            if (showQuestionForm || editingQuestion != null) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = if (editingQuestion == null) "Новый вопрос" else "Редактирование вопроса",
-                            fontWeight = FontWeight.Bold
-                        )
-                        OutlinedTextField(
-                            value = questionText,
-                            onValueChange = { questionText = it },
-                            label = { Text("Текст вопроса") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    if (questionText.isNotBlank()) {
-                                        if (editingQuestion == null) {
-                                            viewModel.addQuestion(selectedSubject!!.subjectId, questionText)
-                                        } else {
-                                            viewModel.updateQuestion(editingQuestion!!.copy(text = questionText))
-                                            editingQuestion = null
-                                        }
-                                        questionText = ""
-                                        showQuestionForm = false
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
+                if (tests.isEmpty()) {
+                    Text(
+                        "В этом предмете пока нет тестов. Создайте тест на вкладке «Предметы».",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(tests, key = { it.id }) { test ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                onClick = { selectedTest = test }
                             ) {
-                                Text(if (editingQuestion == null) "Добавить" else "Сохранить")
-                            }
-                            if (editingQuestion != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        editingQuestion = null
-                                        questionText = ""
-                                        showQuestionForm = false
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Отмена")
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text(test.title, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Вопросов: ${test.questionsCount} · ${test.durationMinutes} мин",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -586,55 +549,169 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Банк вопросов (${questions.size}):", fontWeight = FontWeight.Bold)
-            Text(
-                text = "В тест попадёт $examQuestionsCount случайных вопросов",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            else -> {
+                val subject = selectedSubject!!
+                val test = selectedTest!!
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        selectedTest = null
+                        editingQuestion = null
+                        questionText = ""
+                    }) { Text("Назад") }
+                    Column {
+                        Text(subject.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("Тест: ${test.title}", fontSize = 12.sp)
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(questions, key = { it.id }) { question ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Row(
-                            modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            showQuestionForm = !showQuestionForm
+                            editingQuestion = null
+                            questionText = ""
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            if (showQuestionForm) "Скрыть форму" else "Добавить вопрос",
+                            fontSize = 12.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showGenerationDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Сгенерировать ИИ", fontSize = 12.sp)
+                    }
+                }
+
+                val generationJob = generationStates[test.id]
+                if (generationJob != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    GenerationBanner(
+                        job = generationJob,
+                        onOpen = { showGenerationDialog = true },
+                        onDismiss = { viewModel.dismissGeneration(test.id) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (showQuestionForm || editingQuestion != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = if (editingQuestion == null) "Новый вопрос" else "Редактирование вопроса",
+                                fontWeight = FontWeight.Bold
+                            )
+                            OutlinedTextField(
+                                value = questionText,
+                                onValueChange = { questionText = it },
+                                label = { Text("Текст вопроса") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (questionText.isNotBlank()) {
+                                            if (editingQuestion == null) {
+                                                viewModel.addQuestion(
+                                                    subject.subjectId,
+                                                    test.id,
+                                                    questionText
+                                                )
+                                            } else {
+                                                viewModel.updateQuestion(
+                                                    editingQuestion!!.copy(text = questionText)
+                                                )
+                                                editingQuestion = null
+                                            }
+                                            questionText = ""
+                                            showQuestionForm = false
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (editingQuestion == null) "Добавить" else "Сохранить")
+                                }
+                                if (editingQuestion != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            editingQuestion = null
+                                            questionText = ""
+                                            showQuestionForm = false
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Отмена")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                Text("Вопросы теста (${questions.size}):", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "В тест попадёт $examQuestionsCount случайных вопросов",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(questions, key = { it.id }) { question ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (question.isGenerated) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "ИИ",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (question.isGenerated) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "ИИ",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(question.text)
                                 }
-                                Text(question.text)
-                            }
-                            Row {
-                                TextButton(onClick = {
-                                    editingQuestion = question
-                                    questionText = question.text
-                                }) {
-                                    Text("Изменить")
-                                }
-                                TextButton(onClick = { viewModel.deleteQuestion(question) }) {
-                                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                                Row {
+                                    TextButton(onClick = {
+                                        editingQuestion = question
+                                        questionText = question.text
+                                    }) {
+                                        Text("Изменить")
+                                    }
+                                    TextButton(onClick = { viewModel.deleteQuestion(question) }) {
+                                        Text("Удалить", color = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }
@@ -643,9 +720,12 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
             }
         }
 
-        if (showGenerationDialog && selectedSubject != null) {
+        val dialogSubject = selectedSubject
+        val dialogTest = selectedTest
+        if (showGenerationDialog && dialogSubject != null && dialogTest != null) {
             GenerateQuestionsDialog(
-                subject = selectedSubject!!,
+                subject = dialogSubject,
+                assessment = dialogTest,
                 viewModel = viewModel,
                 onClose = { showGenerationDialog = false }
             )
