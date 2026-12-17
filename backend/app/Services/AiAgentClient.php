@@ -137,6 +137,20 @@ class AiAgentClient
             ]);
         }
 
+        // Ключ облачной модели задаётся в админке и передаётся ai-agent
+        // только на время запроса; в логи и ответы он не попадает.
+        try {
+            $apiKey = $this->aiConfig?->apiKey();
+        } catch (Throwable) {
+            $apiKey = null;
+        }
+
+        if (is_string($apiKey) && $apiKey !== '') {
+            $request = $request->withHeaders([
+                'X-LLM-Api-Key' => $apiKey,
+            ]);
+        }
+
         return $request;
     }
 

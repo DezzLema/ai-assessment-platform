@@ -37,7 +37,10 @@ interface SubjectDao {
     @Query("SELECT * FROM subjects WHERE deletedAt IS NULL AND isActive = 1 ORDER BY title")
     suspend fun activeSubjects(): List<SubjectEntity>
 
-    @Query("UPDATE subjects SET deletedAt = :at, isActive = 0, updatedAt = :at WHERE id = :id")
+    @Query("SELECT id FROM subjects WHERE deletedAt IS NULL")
+    suspend fun activeSubjectIds(): List<String>
+
+@Query("UPDATE subjects SET deletedAt = :at, isActive = 0, updatedAt = :at WHERE id = :id")
     suspend fun softDeleteSubject(id: String, at: Long)
 
     @Query("SELECT COUNT(*) FROM subjects WHERE deletedAt IS NULL")
@@ -83,6 +86,63 @@ interface SubjectDao {
     suspend fun softDeleteAssessmentsForSubject(subjectId: String, at: Long)
 
     /**
+     * Предметы для главного экрана студента: папки, внутри которых лежат тесты.
+     * Пустой предмет тоже показываем — иначе кажется, что он не сохранился.
+     */
+    @Query(
+        """
+        SELECT s.id AS subjectId,
+               s.title AS title,
+               s.description AS description,
+               (
+                   SELECT COUNT(*)
+                   FROM assessments a
+                   WHERE a.subjectId = s.id
+                     AND a.deletedAt IS NULL
+                     AND a.status = 'published'
+                     AND a.isDefault = 0
+               ) AS testsCount
+        FROM subjects s
+        WHERE s.deletedAt IS NULL AND s.isActive = 1
+        ORDER BY s.title
+        """
+    )
+    suspend fun studentSubjectCards(): List<StudentSubjectCard>
+
+    /**
+     * Тесты внутри выбранного предмета. Показываем только опубликованные
+     * тесты, в которых уже есть вопросы.
+     */
+    @Query(
+        """
+        SELECT a.id AS assessmentId,
+               a.subjectId AS subjectId,
+               a.title AS title,
+               a.description AS description,
+               a.availableUntil AS availableUntil,
+               a.durationMinutes AS durationMinutes,
+               a.questionsCount AS questionsCount,
+               a.status AS status,
+               a.passingScore AS passingScore,
+               (
+                   SELECT CAST(ROUND(MAX(att.percent)) AS INTEGER)
+                   FROM attempts att
+                   WHERE att.assessmentId = a.id AND att.userId = :userId AND att.percent IS NOT NULL
+               ) AS bestPercent
+        FROM assessments a
+        JOIN subjects s ON s.id = a.subjectId
+        WHERE a.subjectId = :subjectId
+          AND a.deletedAt IS NULL
+          AND a.status = 'published'
+          AND a.isDefault = 0
+          AND s.deletedAt IS NULL
+          AND s.isActive = 1
+        ORDER BY a.title
+        """
+    )
+    suspend fun testsForSubject(subjectId: String, userId: String): List<AssessmentCard>
+
+    /**
      * Список предметов для панели администратора: предмет + его основной тест.
      */
     @Query(
@@ -116,8 +176,8 @@ interface SubjectDao {
         """
         SELECT a.id AS assessmentId,
                a.subjectId AS subjectId,
-               s.title AS title,
-               s.description AS description,
+               a.title AS title,
+               a.description AS description,
                a.availableUntil AS availableUntil,
                a.durationMinutes AS durationMinutes,
                a.questionsCount AS questionsCount,
@@ -134,7 +194,8 @@ interface SubjectDao {
           AND a.status = 'published'
           AND s.deletedAt IS NULL
           AND s.isActive = 1
-        ORDER BY s.title
+          AND a.questionsTotal > 0
+        ORDER BY s.title, a.title
         """
     )
     suspend fun assessmentCards(userId: String): List<AssessmentCard>

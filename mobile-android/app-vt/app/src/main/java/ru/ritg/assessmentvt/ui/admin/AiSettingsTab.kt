@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -31,6 +32,7 @@ import ru.ritg.assessmentvt.data.ai.AiModelInfo
 @Composable
 fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
+    var apiKeyInput by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -128,6 +130,87 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "API-ключ облачной модели",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (state.hasApiKey) {
+                        "Ключ задан: ${state.apiKeyHint ?: "сохранён на сервере"}"
+                    } else {
+                        "Ключ не задан. Будет использован ключ из окружения сервера, если он настроен."
+                    },
+                    fontSize = 12.sp,
+                    color = if (state.hasApiKey) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = { Text("Новый API-ключ") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    enabled = state.canEdit && !state.isSavingKey,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.saveApiKey(apiKeyInput)
+                            apiKeyInput = ""
+                        },
+                        enabled = state.canEdit && !state.isSavingKey && apiKeyInput.isNotBlank()
+                    ) {
+                        Text("Сохранить ключ")
+                    }
+                    if (state.hasApiKey) {
+                        OutlinedButton(
+                            onClick = viewModel::clearApiKey,
+                            enabled = state.canEdit && !state.isSavingKey,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Text("Удалить ключ")
+                        }
+                    }
+                    if (state.isSavingKey) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Ключ хранится зашифрованным на сервере и не возвращается в приложение целиком.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(16.dp))

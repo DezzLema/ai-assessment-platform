@@ -114,12 +114,16 @@ data class GradeScaleItemEntity(
 data class AssessmentEntity(
     @PrimaryKey val id: String = newId(),
     val subjectId: String,
+    /** Тест по умолчанию — обёртка предмета; студенту не показывается. */
+    val isDefault: Boolean = false,
     val title: String,
     val description: String? = null,
     val type: AssessmentType = AssessmentType.TEST,
     val status: AssessmentStatus = AssessmentStatus.DRAFT,
     /** Сколько вопросов выдавать в попытке. */
     val questionsCount: Int = 10,
+    /** Всего вопросов в банке теста (сервер). 0 — тест ещё пуст. */
+    val questionsTotal: Int = 0,
     /** Сколько минут длится попытка. */
     val durationMinutes: Int = 20,
     /** Начало доступа: раньше этого момента начать нельзя. */

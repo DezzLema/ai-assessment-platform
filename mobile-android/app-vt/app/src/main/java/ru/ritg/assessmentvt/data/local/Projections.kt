@@ -33,6 +33,14 @@ data class AssessmentCard(
     val bestPercent: Int?
 )
 
+/** Предмет глазами студента: папка с названием и количеством доступных тестов. */
+data class StudentSubjectCard(
+    val subjectId: String,
+    val title: String,
+    val description: String?,
+    val testsCount: Int
+)
+
 /** Предмет вместе с его основным тестом (панель администратора). */
 data class SubjectCard(
     val subjectId: String,

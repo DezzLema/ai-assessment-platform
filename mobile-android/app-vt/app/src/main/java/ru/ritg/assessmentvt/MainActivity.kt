@@ -26,6 +26,7 @@ import ru.ritg.assessmentvt.ui.auth.LoginScreen
 import ru.ritg.assessmentvt.ui.auth.RegisterScreen
 import ru.ritg.assessmentvt.ui.auth.VerifyEmailScreen
 import ru.ritg.assessmentvt.ui.disciplines.DisciplineDetailScreen
+import ru.ritg.assessmentvt.ui.disciplines.SubjectTestsScreen
 import ru.ritg.assessmentvt.ui.exam.ExamScreen
 import ru.ritg.assessmentvt.ui.theme.AssessmentAppVtTheme
 import ru.ritg.assessmentvt.ui.viewmodels.MainViewModel
@@ -181,7 +182,7 @@ class MainActivity : ComponentActivity() {
 
                         composable("main") {
                             MainScreen(
-                                onDisciplineClick = { id -> navController.navigate("discipline_detail/$id") },
+                                onSubjectClick = { id -> navController.navigate("subject_detail/$id") },
                                 onLogout = logoutAndRestart
                             )
                         }
@@ -189,6 +190,17 @@ class MainActivity : ComponentActivity() {
                         composable("admin_panel") {
                             AdminPanelScreen(
                                 onLogout = logoutAndRestart
+                            )
+                        }
+
+                        composable("subject_detail/{id}") { backStackEntry ->
+                            val id = backStackEntry.arguments?.getString("id") ?: ""
+                            SubjectTestsScreen(
+                                subjectId = id,
+                                onTestClick = { assessmentId ->
+                                    navController.navigate("discipline_detail/$assessmentId")
+                                },
+                                onBackClick = { navController.popBackStack() }
                             )
                         }
 

@@ -67,7 +67,7 @@ def _post(body, timeout):
         data=json.dumps(body).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "Authorization": "Bearer " + config.API_KEY,
+            "Authorization": "Bearer " + config.current_api_key(),
         },
     )
 
@@ -102,7 +102,7 @@ def chat(messages, schema, settings, model=None):
 
     if not config.is_configured():
         raise LLMError(
-            "не задан ключ облачной модели: переменная окружения LLM_API_KEY"
+            "не задан ключ облачной модели: укажите его в админке (экран «ИИ») или в LLM_API_KEY"
         )
 
     last_error: str | None = None

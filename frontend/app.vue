@@ -111,7 +111,7 @@ const syncError = ref('')
 const adminSubjects = ref([])
 const adminUsers = ref([])
 const adminDirections = ref([])
-const adminAi = ref({ models: [], settings: [], prompts: [] })
+const adminAi = ref({ models: [], settings: [] })
 const aiModelsLoading = ref(false)
 const aiStatus = ref('')
 const aiError = ref('')
@@ -339,18 +339,9 @@ const userEditForm = reactive({
   direction_id: '',
 })
 
-const questionForm = reactive({
-  text: '',
-  max_score: 1,
-  points: '',
-})
-const editingQuestionId = ref(null)
-
 const aiForm = reactive({
   generationModelCode: '',
   evaluationModelCode: '',
-  promptCode: 'answer_evaluation',
-  promptBody: '',
 })
 
 const aiGenerationModel = computed(() => {
@@ -705,7 +696,6 @@ function openAssessmentEdit(subject, assessment) {
   assessmentForm.questions_count = assessment.questionsCount
   assessmentForm.passing_score = assessment.passingScore
   assessmentForm.max_attempts = assessment.maxAttempts ?? ''
-  assessmentForm.available_from = toDateTimeLocal(assessment.availableFrom)
   assessmentForm.available_until = toDateTimeLocal(assessment.availableUntil)
   assessmentForm.shuffle_questions = assessment.shuffleQuestions
   assessmentForm.show_results_immediately = assessment.showResultsImmediately
@@ -746,10 +736,10 @@ async function saveAssessment() {
     questions_count: Math.max(1, Number(assessmentForm.questions_count) || 10),
     passing_score: Math.min(100, Math.max(0, Number(assessmentForm.passing_score) || 0)),
     max_attempts: assessmentForm.max_attempts === '' ? null : Number(assessmentForm.max_attempts),
-    available_from: fromDateTimeLocal(assessmentForm.available_from),
+    available_from: null,
     available_until: fromDateTimeLocal(assessmentForm.available_until),
-    shuffle_questions: assessmentForm.shuffle_questions,
-    show_results_immediately: assessmentForm.show_results_immediately,
+    shuffle_questions: true,
+    show_results_immediately: true,
   }
 
   try {
@@ -867,7 +857,7 @@ async function loadAdminUsers({ silent = false } = {}) {
 
 async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
   if (!isManager.value) {
-    adminAi.value = { models: [], settings: [], prompts: [] }
+    adminAi.value = { models: [], settings: [] }
     adminDirections.value = []
     aiError.value = ''
     return true
@@ -887,8 +877,6 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
 
     if (syncForm) {
       syncAiModelFields(ai.data)
-      const template = ai.data.prompts?.find((item) => item.code === aiForm.promptCode)
-      aiForm.promptBody = template?.body || ''
     }
 
     return true
@@ -1106,7 +1094,7 @@ async function pollGeneration() {
       await loadAdminSubjects({ silent: true })
     } else {
       aiGenerateNote.value = result.data.error
-        || 'Не удалось сгенерировать вопросы. Попробуйте ещё раз или добавьте вопрос вручную.'
+        || 'Не удалось сгенерировать вопросы. Попробуйте ещё раз.'
     }
   } catch {
     // Сеть моргнула — задача всё равно идёт на сервере, поэтому не показываем
@@ -2200,107 +2188,6 @@ function fromDateTimeLocal(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
-function parsePointsInput(raw) {
-  return String(raw || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [text, quote, weight] = line.split('|').map((part) => part.trim())
-      const parsedWeight = Number(weight)
-
-      return {
-        text: text || '',
-        quote: quote || null,
-        weight: Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : 1,
-      }
-    })
-    .filter((point) => point.text !== '')
-}
-
-function resetQuestionForm() {
-  editingQuestionId.value = null
-  questionForm.text = ''
-  questionForm.points = ''
-  questionForm.max_score = 1
-}
-
-function startQuestionEdit(question) {
-  editingQuestionId.value = question.id
-  questionForm.text = question.text || ''
-  questionForm.max_score = Number(question.maxScore ?? question.max_score ?? 1)
-  questionForm.points = (question.points || [])
-    .map((point) => {
-      const weight = Number(point.weight ?? 1)
-      const suffix = weight !== 1 ? ` | ${weight}` : ''
-
-      return `${point.text} | ${point.quote || ''}${suffix}`
-    })
-    .join('\n')
-
-  if (typeof window !== 'undefined') {
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-}
-
-async function submitQuestionForm() {
-  if (!questionsSubjectId.value || !questionForm.text.trim() || busy.value) return
-
-  busy.value = true
-  errorMessage.value = ''
-  message.value = ''
-
-  try {
-    const payload = {
-      text: questionForm.text.trim(),
-      max_score: Number(questionForm.max_score) || 1,
-      points: parsePointsInput(questionForm.points),
-      ...(questionsAssessmentId.value ? { assessment_id: questionsAssessmentId.value } : {}),
-    }
-
-    if (editingQuestionId.value) {
-      await apiRequest(
-        `/api/mobile/admin/subjects/${questionsSubjectId.value}/questions/${editingQuestionId.value}`,
-        { method: 'PATCH', body: payload },
-      )
-      message.value = 'Вопрос обновлён. Изменения уже видны в Android-приложении.'
-    } else {
-      await apiRequest(`/api/mobile/admin/subjects/${questionsSubjectId.value}/questions`, {
-        method: 'POST',
-        body: payload,
-      })
-      message.value = 'Вопрос добавлен в общий банк.'
-    }
-
-    resetQuestionForm()
-    await loadQuestions(questionsSubjectId.value)
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    busy.value = false
-  }
-}
-
-async function deleteQuestion(question) {
-  if (!questionsSubjectId.value || busy.value) return
-
-  busy.value = true
-  errorMessage.value = ''
-
-  try {
-    await apiRequest(
-      `/api/mobile/admin/subjects/${questionsSubjectId.value}/questions/${question.id}`,
-      { method: 'DELETE' },
-    )
-    await loadQuestions(questionsSubjectId.value)
-    message.value = 'Вопрос удалён.'
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    busy.value = false
-  }
-}
-
 async function downloadMaterial(material) {
   try {
     const path = new URL(material.downloadUrl, apiBase()).pathname
@@ -2534,40 +2421,6 @@ async function saveAiModel(purpose, event) {
     aiError.value = aiRequestErrorMessage(error)
     // Смена модели авторитетна только на сервере: возвращаем прежний выбор.
     event.target.value = previousCode
-  } finally {
-    busy.value = false
-  }
-}
-
-function selectPrompt(code) {
-  aiStatus.value = ''
-  aiError.value = ''
-  aiForm.promptCode = code
-  const template = adminAi.value.prompts?.find((item) => item.code === code)
-  aiForm.promptBody = template?.body || ''
-}
-
-async function savePrompt() {
-  if (busy.value || aiModelsLoading.value || !aiForm.promptBody.trim()) return
-
-  busy.value = true
-  aiStatus.value = ''
-  aiError.value = ''
-
-  try {
-    await apiRequest(`/api/mobile/ai/prompts/${aiForm.promptCode}`, {
-      method: 'PUT',
-      body: { body: aiForm.promptBody },
-    })
-
-    if (!(await loadAdminExtras({ silent: true }))) {
-      aiError.value = 'Промпт сохранён, но обновить данные не удалось.'
-      return
-    }
-
-    aiStatus.value = 'Сохранена новая версия промпта.'
-  } catch (error) {
-    aiError.value = aiRequestErrorMessage(error)
   } finally {
     busy.value = false
   }
@@ -2945,12 +2798,10 @@ async function logout() {
     adminUsers.value = []
     adminQuestions.value = []
     adminMaterials.value = []
-    adminAi.value = { models: [], settings: [], prompts: [] }
+    adminAi.value = { models: [], settings: [] }
     adminDirections.value = []
     aiForm.generationModelCode = ''
     aiForm.evaluationModelCode = ''
-    aiForm.promptCode = 'answer_evaluation'
-    aiForm.promptBody = ''
     aiStatus.value = ''
     aiError.value = ''
     mode.value = 'login'
@@ -4195,22 +4046,6 @@ onBeforeUnmount(() => {
 
                 <div class="field-grid">
                   <label>
-                    Код (необязательно)
-                    <input v-model.trim="assessmentForm.code" type="text" maxlength="64">
-                  </label>
-
-                  <label>
-                    Статус
-                    <select v-model="assessmentForm.status">
-                      <option value="published">Опубликован</option>
-                      <option value="draft">Черновик</option>
-                      <option value="archived">Архив</option>
-                    </select>
-                  </label>
-                </div>
-
-                <div class="field-grid">
-                  <label>
                     Вопросов в попытке
                     <input v-model.number="assessmentForm.questions_count" type="number" min="1" max="500">
                   </label>
@@ -4223,11 +4058,6 @@ onBeforeUnmount(() => {
 
                 <div class="field-grid">
                   <label>
-                    Проходной балл, %
-                    <input v-model.number="assessmentForm.passing_score" type="number" min="0" max="100">
-                  </label>
-
-                  <label>
                     Лимит попыток
                     <input
                       v-model="assessmentForm.max_attempts"
@@ -4236,14 +4066,6 @@ onBeforeUnmount(() => {
                       placeholder="Без ограничения"
                     >
                   </label>
-                </div>
-
-                <div class="field-grid">
-                  <label>
-                    Доступ с
-                    <input v-model="assessmentForm.available_from" type="datetime-local">
-                    <small class="muted">Пустое поле — без ограничения.</small>
-                  </label>
 
                   <label>
                     Дедлайн (можно начать до)
@@ -4251,16 +4073,6 @@ onBeforeUnmount(() => {
                     <small class="muted">Пустое поле — без дедлайна.</small>
                   </label>
                 </div>
-
-                <label class="checkbox-label">
-                  <input v-model="assessmentForm.shuffle_questions" type="checkbox">
-                  Перемешивать вопросы
-                </label>
-
-                <label class="checkbox-label">
-                  <input v-model="assessmentForm.show_results_immediately" type="checkbox">
-                  Показывать результат сразу после завершения
-                </label>
 
                 <p v-if="assessmentFormError" class="error" role="alert">{{ assessmentFormError }}</p>
 
@@ -4339,9 +4151,8 @@ onBeforeUnmount(() => {
                         · Время: {{ assessment.durationMinutes }} мин
                         · Порог: {{ assessment.passingScore }}%
                       </p>
-                      <p v-if="assessment.availableFrom || assessment.availableUntil" class="muted">
-                        <span v-if="assessment.availableFrom">Доступ с {{ formatDate(assessment.availableFrom) }}</span>
-                        <span v-if="assessment.availableUntil"> · до {{ formatDate(assessment.availableUntil) }}</span>
+                      <p v-if="assessment.availableUntil" class="muted">
+                        Дедлайн: {{ formatDate(assessment.availableUntil) }}
                       </p>
                     </div>
                     <div class="button-row">
@@ -4709,112 +4520,38 @@ onBeforeUnmount(() => {
                 <button class="modal-close" type="button" aria-label="Закрыть" @click="questionsDialogOpen = false">×</button>
               </header>
 
-              <div class="question-manager">
-            <form v-if="questionsSubjectId" class="subject-form" @submit.prevent="submitQuestionForm">
-              <h3>{{ editingQuestionId ? 'Редактировать вопрос' : 'Добавить вопрос' }}</h3>
-
-              <label>
-                Текст вопроса
-                <textarea v-model="questionForm.text" rows="3" maxlength="20000" required />
-              </label>
-
-              <div class="field-grid">
-                <label>
-                  Максимальный балл
-                  <input v-model.number="questionForm.max_score" type="number" min="0.01" step="0.01">
-                </label>
-
-                <label>
-                  Ключевые пункты: «пункт | цитата | вес» (вес необязателен)
-                  <textarea v-model="questionForm.points" rows="4" />
-                </label>
-              </div>
-
-              <div class="button-row">
-                <button :disabled="busy" type="submit">
-                  {{ busy ? 'Сохраняем…' : editingQuestionId ? 'Сохранить изменения' : 'Добавить в банк' }}
-                </button>
-                <button
-                  v-if="editingQuestionId"
-                  type="button"
-                  class="secondary-button"
-                  @click="resetQuestionForm"
-                >
-                  Отмена
-                </button>
-              </div>
-            </form>
-
-            <div v-if="questionsSubjectId" class="item">
-              <h3>Вопросы выбранного предмета</h3>
-
-              <div class="ai-generate">
-                <label>
-                  Сколько вопросов сгенерировать
-                  <input v-model.number="aiGenerateCount" type="number" min="1" max="50">
-                </label>
-                <button type="button" :disabled="generationActive || busy" @click="startQuestionGeneration">
-                  {{ generationActive ? 'Генерация идёт…' : 'Сгенерировать вопросы ИИ' }}
-                </button>
-
-                <template v-if="generationActive">
-                  <div v-if="!generationCollapsed" class="generation-progress">
-                    <div class="generation-progress__bar" :style="{ width: generationPercent + '%' }" />
-                  </div>
-                  <p v-if="!generationCollapsed" class="muted ai-generate__note">
-                    {{ generationLabel }}. Генерация идёт на сервере: экран можно свернуть или уйти со
-                    страницы — вопросы появятся в банке, когда модель закончит.
-                  </p>
-                  <p v-if="generationWarning" class="muted ai-generate__note ai-generate__warning">
-                    {{ generationWarning }}
-                  </p>
-                  <span v-else class="generation-chip">{{ generationLabel }}</span>
-                  <button type="button" class="ghost" @click="generationCollapsed = !generationCollapsed">
-                    {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
+              <div v-if="questionsSubjectId" class="question-manager">
+                <div class="ai-generate">
+                  <label>
+                    Количество вопросов
+                    <input v-model.number="aiGenerateCount" type="number" min="1" max="50">
+                  </label>
+                  <button type="button" :disabled="generationActive || busy" @click="startQuestionGeneration">
+                    {{ generationActive ? 'Генерация идёт…' : 'Сгенерировать вопросы' }}
                   </button>
-                  <button type="button" class="ghost" @click="cancelQuestionGeneration">
-                    Отменить
-                  </button>
-                </template>
 
-                <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
-              </div>
+                  <template v-if="generationActive">
+                    <div v-if="!generationCollapsed" class="generation-progress">
+                      <div class="generation-progress__bar" :style="{ width: generationPercent + '%' }" />
+                    </div>
+                    <p v-if="!generationCollapsed" class="muted ai-generate__note">
+                      {{ generationLabel }}. Генерация идёт на сервере: экран можно свернуть или уйти со
+                      страницы — вопросы появятся в банке, когда модель закончит.
+                    </p>
+                    <p v-if="generationWarning" class="muted ai-generate__note ai-generate__warning">
+                      {{ generationWarning }}
+                    </p>
+                    <span v-else class="generation-chip">{{ generationLabel }}</span>
+                    <button type="button" class="ghost" @click="generationCollapsed = !generationCollapsed">
+                      {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
+                    </button>
+                    <button type="button" class="ghost" @click="cancelQuestionGeneration">
+                      Отменить
+                    </button>
+                  </template>
 
-              <p v-if="adminQuestions.length === 0" class="muted">Вопросов пока нет.</p>
-              <article
-                v-for="question in adminQuestions"
-                :key="question.id"
-                class="item admin-item"
-              >
-                <div>
-                  <p>{{ question.text }}</p>
-                  <p class="muted">
-                    Максимум: {{ question.maxScore }}
-                    · Пунктов: {{ question.points?.length || 0 }}
-                    · Статус: {{ question.status }}
-                  </p>
+                  <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
                 </div>
-                <div class="button-row">
-                  <button
-                    class="secondary-button"
-                    type="button"
-                    :disabled="busy"
-                    @click="startQuestionEdit(question)"
-                  >
-                    Изменить
-                  </button>
-                  <button
-                    class="danger-button"
-                    type="button"
-                    :disabled="busy"
-                    @click="deleteQuestion(question)"
-                  >
-                    Удалить
-                  </button>
-                </div>
-              </article>
-            </div>
-
               </div>
             </div>
           </div>
@@ -4908,7 +4645,7 @@ onBeforeUnmount(() => {
           <div class="section-heading">
             <span class="section-number">05</span>
             <div>
-              <p class="section-kicker">Модели и промпты</p>
+              <p class="section-kicker">Модели</p>
               <h2>Искусственный интеллект</h2>
             </div>
           </div>
@@ -4993,39 +4730,9 @@ onBeforeUnmount(() => {
             <p>
               Модель работает в облаке за сервером: генерацию вопросов и проверку ответов
               выполняет ai-agent. API-ключ хранится только на сервере и в браузер не передаётся.
-              Здесь показаны модели, которые применяет сервер.
+              Здесь показаны модели, которые применяет сервер. Промпты и схема проверки
+              задаются в ai-agent и здесь не настраиваются.
             </p>
-          </div>
-
-          <label>
-            Промпт
-            <select
-              :value="aiForm.promptCode"
-              @change="selectPrompt($event.target.value)"
-            >
-              <option
-                v-for="prompt in adminAi.prompts"
-                :key="prompt.code"
-                :value="prompt.code"
-              >
-                {{ prompt.title }} (v{{ prompt.version }})
-              </option>
-            </select>
-          </label>
-
-          <label>
-            Текст промпта
-            <textarea v-model="aiForm.promptBody" rows="8" maxlength="200000" />
-          </label>
-
-          <div class="button-row">
-            <button
-              :disabled="busy || aiModelsLoading || !aiForm.promptBody.trim()"
-              type="button"
-              @click="savePrompt"
-            >
-              {{ busy ? 'Сохраняем…' : 'Сохранить новую версию' }}
-            </button>
           </div>
         </section>
 
@@ -6830,6 +6537,7 @@ button.log-toggle,
 label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 7px;
   min-width: 0;
   color: var(--text);

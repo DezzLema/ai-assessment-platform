@@ -3,6 +3,7 @@ package ru.ritg.assessmentvt.ui.admin
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ru.ritg.assessmentvt.data.local.AssessmentEntity
 import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.data.model.GenerationJob
 import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
@@ -31,13 +33,14 @@ import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
 @Composable
 fun GenerateQuestionsDialog(
     subject: SubjectCard,
+    assessment: AssessmentEntity,
     viewModel: AdminViewModel,
     onClose: () -> Unit
 ) {
     val states by viewModel.generationStates.collectAsState()
-    val job = states[subject.subjectId]
-    var count by remember(subject.subjectId) {
-        mutableStateOf((subject.questionsCount.takeIf { it > 0 } ?: 10).toString())
+    val job = states[assessment.id]
+    var count by remember(assessment.id) {
+        mutableStateOf((assessment.questionsCount.takeIf { it > 0 } ?: 10).toString())
     }
     val isActive = job?.isActive == true
 
@@ -47,8 +50,8 @@ fun GenerateQuestionsDialog(
         text = {
             Column {
                 Text(
-                    text = "Вопросы создаёт облачная модель на сервере по прикреплённым " +
-                        "материалам предмета. Готовые вопросы сохраняются в общий банк.",
+                    text = "Вопросы создаёт облачная модель на сервере по материалам, " +
+                        "прикреплённым к выбранному тесту «${assessment.title}».",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -61,6 +64,16 @@ fun GenerateQuestionsDialog(
                     enabled = !isActive,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (job?.isActive == true) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.cancelGeneration(subject.subjectId, assessment.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Отменить генерацию")
+                    }
+                }
 
                 when {
                     job != null && job.isActive -> GenerationProgressBlock(job)
@@ -83,6 +96,15 @@ fun GenerateQuestionsDialog(
                         )
                     }
 
+                    job != null && job.isCancelled -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Генерация отменена. Уже создано вопросов: ${job.created}.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
                     else -> Unit
                 }
             }
@@ -92,6 +114,7 @@ fun GenerateQuestionsDialog(
                 onClick = {
                     viewModel.generateQuestions(
                         subjectId = subject.subjectId,
+                        assessmentId = assessment.id,
                         count = count.toIntOrNull() ?: 0
                     )
                 },

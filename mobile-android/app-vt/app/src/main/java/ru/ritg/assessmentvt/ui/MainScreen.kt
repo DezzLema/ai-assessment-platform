@@ -28,7 +28,7 @@ data class BottomNavItem(
 
 @Composable
 fun MainScreen(
-    onDisciplineClick: (String) -> Unit,
+    onSubjectClick: (String) -> Unit,
     onLogout: () -> Unit // <-- Добавлен коллбэк для выхода
 ) {
     val navController = rememberNavController()
@@ -75,7 +75,7 @@ fun MainScreen(
             modifier = Modifier.padding(innerPadding)
         ) {
             composable("disciplines") {
-                DisciplinesScreen(onDisciplineClick = onDisciplineClick)
+                DisciplinesScreen(onSubjectClick = onSubjectClick)
             }
             composable("profile") {
                 ProfileScreen(

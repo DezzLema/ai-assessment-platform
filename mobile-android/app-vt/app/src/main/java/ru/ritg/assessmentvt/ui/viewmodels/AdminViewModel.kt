@@ -37,6 +37,7 @@ import ru.ritg.assessmentvt.data.remote.AssessmentDto
 import ru.ritg.assessmentvt.data.model.GenerationPolling
 import ru.ritg.assessmentvt.data.repository.RemoteTime
 import ru.ritg.assessmentvt.data.repository.AuditRepository
+import ru.ritg.assessmentvt.data.remote.MaterialDto
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.RemoteResult
 import ru.ritg.assessmentvt.data.repository.UserAdminRepository
@@ -85,6 +86,11 @@ class AdminViewModel @Inject constructor(
 
     private val _questions = MutableStateFlow<List<QuestionEntity>>(emptyList())
     val questions: StateFlow<List<QuestionEntity>> = _questions
+
+    /** Материалы тестов: assessmentId -> список файлов. */
+    private val _assessmentMaterials = MutableStateFlow<Map<String, List<MaterialDto>>>(emptyMap())
+    val assessmentMaterials: StateFlow<Map<String, List<MaterialDto>>> =
+        _assessmentMaterials.asStateFlow()
 
     private val _materialsState = MutableStateFlow(MaterialsUiState())
     val materialsState: StateFlow<MaterialsUiState> = _materialsState.asStateFlow()
@@ -342,6 +348,7 @@ class AdminViewModel @Inject constructor(
 
                         else -> {
                             materialDao.insert(material)
+                            loadAssessmentMaterials(subjectId, assessmentId)
                             _message.value = "Материал прикреплён к тесту"
                         }
                     }
@@ -353,6 +360,33 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    fun loadAssessmentMaterials(subjectId: String, assessmentId: String) {
+        viewModelScope.launch {
+            when (val remote = mobileSync.assessmentMaterials(subjectId, assessmentId)) {
+                is RemoteResult.Failure -> _message.value = remote.message
+                is RemoteResult.Success -> _assessmentMaterials.update {
+                    it + (assessmentId to remote.value)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun deleteAssessmentMaterial(subjectId: String, assessmentId: String, materialId: String) {
+        viewModelScope.launch {
+            when (val remote = mobileSync.deleteMaterial(materialId)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
+            loadAssessmentMaterials(subjectId, assessmentId)
+            _message.value = "Материал удалён"
+        }
+    }
+
     private suspend fun upsertAssessment(dto: AssessmentDto) {
         val existing = subjectDao.assessmentById(dto.id)
         val now = nowMillis()
@@ -361,11 +395,13 @@ class AdminViewModel @Inject constructor(
             AssessmentEntity(
                 id = dto.id,
                 subjectId = dto.subjectId ?: existing?.subjectId ?: return,
+                isDefault = dto.isDefault,
                 title = dto.name.ifBlank { existing?.title ?: "Тест" },
                 description = dto.description ?: existing?.description,
                 type = AssessmentType.TEST,
                 status = AssessmentStatus.fromWire(dto.status),
                 questionsCount = dto.questionsCount.coerceAtLeast(1),
+                questionsTotal = dto.questionsTotal,
                 durationMinutes = dto.durationMinutes.coerceAtLeast(1),
                 availableFrom = RemoteTime.toMillis(dto.availableFrom) ?: existing?.availableFrom,
                 availableUntil = RemoteTime.toMillis(dto.availableUntil) ?: existing?.availableUntil,
@@ -567,13 +603,25 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    fun loadQuestionsForSubject(subjectId: String) {
+    fun loadQuestionsForSubject(subjectId: String, assessmentId: String? = null) {
         viewModelScope.launch {
-            _questions.value = subjectDao.questionsForSubject(subjectId)
+            if (assessmentId == null) {
+                _questions.value = subjectDao.questionsForSubject(subjectId)
+                return@launch
+            }
+            when (val remote = mobileSync.loadQuestionsForAssessment(subjectId, assessmentId)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    _questions.value = subjectDao.questionsForSubject(subjectId)
+                }
+
+                is RemoteResult.Success -> _questions.value = remote.value
+                else -> _questions.value = subjectDao.questionsForSubject(subjectId)
+            }
         }
     }
 
-    fun addQuestion(subjectId: String, text: String) {
+    fun addQuestion(subjectId: String, assessmentId: String, text: String) {
         viewModelScope.launch {
             val clean = text.trim()
             if (clean.isBlank()) return@launch
@@ -584,7 +632,7 @@ class AdminViewModel @Inject constructor(
                 createdBy = actorId
             )
 
-            when (val remote = mobileSync.saveQuestion(subjectId, question, emptyList())) {
+            when (val remote = mobileSync.saveQuestion(subjectId, question, emptyList(), assessmentId)) {
                 is RemoteResult.Failure -> {
                     _message.value = remote.message
                     return@launch
@@ -601,7 +649,7 @@ class AdminViewModel @Inject constructor(
                 entityId = question.id,
                 after = auditRepository.snapshot("text" to clean, "subjectId" to subjectId)
             )
-            loadQuestionsForSubject(subjectId)
+            loadQuestionsForSubject(subjectId, assessmentId)
         }
     }
 
@@ -673,13 +721,14 @@ class AdminViewModel @Inject constructor(
      * приходит отдельными опросами. Пока задание активно, повторный запуск по тому же
      * предмету игнорируется, чтобы не создавать дубли.
      */
-    fun generateQuestions(subjectId: String, count: Int) {
+    fun generateQuestions(subjectId: String, assessmentId: String, count: Int) {
         viewModelScope.launch {
-            if (_generationStates.value[subjectId]?.isActive == true) return@launch
+            val jobKey = assessmentId
+            if (_generationStates.value[jobKey]?.isActive == true) return@launch
 
             val subject = subjectDao.subjectById(subjectId)
             if (subject == null) {
-                _message.value = "Тест не найден"
+                _message.value = "Предмет не найден"
                 return@launch
             }
             if (count <= 0) {
@@ -689,7 +738,7 @@ class AdminViewModel @Inject constructor(
 
             // Оптимистичное состояние: прогресс-бар появляется сразу после нажатия.
             publishGeneration(
-                subjectId,
+                jobKey,
                 GenerationJob(
                     jobId = "",
                     status = GenerationJob.STATUS_QUEUED,
@@ -698,10 +747,10 @@ class AdminViewModel @Inject constructor(
                 )
             )
 
-            when (val remote = mobileSync.startQuestionGeneration(subjectId, count)) {
+            when (val remote = mobileSync.startQuestionGeneration(subjectId, count, assessmentId)) {
                 is RemoteResult.Success -> {
                     val job = remote.value
-                    publishGeneration(subjectId, job)
+                    publishGeneration(jobKey, job)
 
                     val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
                     auditRepository.log(
@@ -715,17 +764,17 @@ class AdminViewModel @Inject constructor(
                             "model" to SERVER_GENERATION_TITLE
                         )
                     )
-                    startGenerationPolling(subjectId, job, immediate = false)
+                    startGenerationPolling(jobKey, subjectId, assessmentId, job, immediate = false)
                 }
 
                 is RemoteResult.Failure -> {
-                    clearGeneration(subjectId)
+                    clearGeneration(jobKey)
                     _message.value = remote.message
                 }
 
                 // Нет токена: задание не создать. Это не ожидание модели, а отсутствие входа.
                 is RemoteResult.Skipped -> {
-                    clearGeneration(subjectId)
+                    clearGeneration(jobKey)
                     _message.value = "Требуется вход в систему"
                 }
             }
@@ -737,14 +786,8 @@ class AdminViewModel @Inject constructor(
      * «Вопросы», выборе предмета и возвращении приложения на экран.
      */
     fun resumeGeneration(subjectId: String) {
-        val jobId = mobileSync.storedGenerationJob(subjectId) ?: return
-        val current = _generationStates.value[subjectId]
-        if (current?.jobId == jobId && current.isActive && generationPollers[subjectId]?.isActive == true) {
-            return
-        }
-        val restored = GenerationJob.restored(jobId)
-        publishGeneration(subjectId, restored)
-        startGenerationPolling(subjectId, restored, immediate = true)
+        // Старые задания были привязаны к предмету; новая генерация идёт по тесту,
+        // поэтому восстановление по предмету больше не используется.
     }
 
     /** Восстанавливает опрос всех сохранённых заданий (после перезапуска процесса). */
@@ -756,6 +799,30 @@ class AdminViewModel @Inject constructor(
     }
 
     /** Скрывает из UI завершённое или упавшее задание (кнопка «Скрыть» у баннера). */
+    /** Отменяет задание на сервере; созданные вопросы остаются и подтягиваются. */
+    fun cancelGeneration(subjectId: String, assessmentId: String) {
+        val job = _generationStates.value[assessmentId] ?: return
+        if (!job.isActive || job.jobId.isBlank()) return
+        viewModelScope.launch {
+            when (val remote = mobileSync.cancelQuestionGeneration(job.jobId)) {
+                is RemoteResult.Success -> {
+                    generationPollers.remove(assessmentId)?.cancel()
+                    publishGeneration(assessmentId, remote.value.copy(connectionUnstable = false))
+                    mobileSync.forgetGenerationJob(assessmentId)
+                    loadQuestionsForSubject(subjectId, assessmentId)
+                    // Воркер мог успеть сохранить ещё несколько вопросов между
+                    // группами — через пару секунд подтягиваем финальный список.
+                    delay(2000)
+                    loadQuestionsForSubject(subjectId, assessmentId)
+                    _message.value = "Генерация отменена. Уже созданные вопросы сохранены."
+                }
+
+                is RemoteResult.Failure -> _message.value = remote.message
+                else -> Unit
+            }
+        }
+    }
+
     fun dismissGeneration(subjectId: String) {
         val job = _generationStates.value[subjectId] ?: return
         // Активное задание не сбрасываем: генерация на сервере ещё идёт.
@@ -779,12 +846,14 @@ class AdminViewModel @Inject constructor(
      * в хранилище, и опрос возобновится при возврате на вкладку.
      */
     private fun startGenerationPolling(
+        jobKey: String,
         subjectId: String,
+        assessmentId: String,
         initial: GenerationJob,
         immediate: Boolean
     ) {
-        generationPollers.remove(subjectId)?.cancel()
-        generationPollers[subjectId] = viewModelScope.launch {
+        generationPollers.remove(jobKey)?.cancel()
+        generationPollers[jobKey] = viewModelScope.launch {
             var job = initial
             var polls = 0
             var unstable = false
@@ -810,14 +879,14 @@ class AdminViewModel @Inject constructor(
                     // поэтому просто продолжаем опрос и показываем мягкий статус.
                     if (!unstable) {
                         unstable = true
-                        publishGeneration(subjectId, job.copy(connectionUnstable = true))
+                        publishGeneration(jobKey, job.copy(connectionUnstable = true))
                     }
                     continue
                 }
                 unstable = false
                 lastReplyAt = System.nanoTime()
                 job = next
-                publishGeneration(subjectId, job)
+                publishGeneration(jobKey, job)
             }
 
             // Последнее известное состояние задания; связь могла прерваться уже после
@@ -825,18 +894,18 @@ class AdminViewModel @Inject constructor(
             val settled = job.copy(connectionUnstable = false)
             when {
                 settled.isFailed -> {
-                    mobileSync.forgetGenerationJob(subjectId)
-                    publishGeneration(subjectId, settled)
+                    mobileSync.forgetGenerationJob(assessmentId)
+                    publishGeneration(jobKey, settled)
                     _message.value = settled.error ?: "Не удалось сгенерировать вопросы"
                 }
 
                 settled.isDone -> {
-                    mobileSync.forgetGenerationJob(subjectId)
-                    publishGeneration(subjectId, settled)
+                    mobileSync.forgetGenerationJob(assessmentId)
+                    publishGeneration(jobKey, settled)
 
                     // Вопросы уже в банке на сервере — забираем актуальный список.
-                    mobileSync.pullSubjectQuestions(subjectId)
-                    loadQuestionsForSubject(subjectId)
+                    mobileSync.pullSubjectQuestions(subjectId, assessmentId)
+                    loadQuestionsForSubject(subjectId, assessmentId)
 
                     val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
                     auditRepository.log(
@@ -861,7 +930,7 @@ class AdminViewModel @Inject constructor(
             }
 
             val self = coroutineContext[Job]
-            if (generationPollers[subjectId] === self) generationPollers.remove(subjectId)
+            if (generationPollers[jobKey] === self) generationPollers.remove(jobKey)
         }
     }
 

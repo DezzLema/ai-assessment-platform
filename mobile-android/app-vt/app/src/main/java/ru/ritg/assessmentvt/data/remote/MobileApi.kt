@@ -13,6 +13,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
+import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 /**
@@ -51,11 +52,17 @@ interface MobileApi {
      * Вопросы приходят с сервера: локальная генерация в приложении не выполняется.
      */
     @GET("api/mobile/subjects/{id}/questions")
-    suspend fun subjectQuestions(@Path("id") subjectId: String): QuestionsResponse
+    suspend fun subjectQuestions(
+        @Path("id") subjectId: String,
+        @Query("assessment_id") assessmentId: String? = null
+    ): QuestionsResponse
 
     /** Материалы предмета, доступные студенту (только опубликованный активный предмет). */
     @GET("api/mobile/subjects/{id}/materials")
-    suspend fun subjectMaterials(@Path("id") subjectId: String): MaterialsResponse
+    suspend fun subjectMaterials(
+        @Path("id") subjectId: String,
+        @Query("assessment_id") assessmentId: String? = null
+    ): MaterialsResponse
 
     /** Скачивание файла материала: студенту — только материалы доступных предметов. */
     @Streaming
@@ -138,6 +145,9 @@ interface MobileApi {
     @GET("api/mobile/admin/questions/generate/{jobId}")
     suspend fun generationStatus(@Path("jobId") jobId: String): GenerationJobResponse
 
+    @POST("api/mobile/admin/questions/generate/{jobId}/cancel")
+    suspend fun cancelGeneration(@Path("jobId") jobId: String): GenerationJobResponse
+
     @PATCH("api/mobile/admin/subjects/{id}/questions/{questionId}")
     suspend fun updateQuestion(
         @Path("id") subjectId: String,
@@ -172,6 +182,9 @@ interface MobileApi {
 
     @PATCH("api/mobile/ai/settings")
     suspend fun updateAiSetting(@Body body: JsonObject): AiSettingResponse
+
+    @PUT("api/mobile/ai/api-key")
+    suspend fun updateAiApiKey(@Body body: JsonObject): AiKeyResponse
 
     @PUT("api/mobile/ai/prompts/{code}")
     suspend fun savePrompt(

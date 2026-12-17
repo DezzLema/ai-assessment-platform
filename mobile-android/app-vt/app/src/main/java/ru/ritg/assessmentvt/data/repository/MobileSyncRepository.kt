@@ -68,6 +68,8 @@ import ru.ritg.assessmentvt.data.remote.MobileApi
 import ru.ritg.assessmentvt.data.remote.MobileJson
 import ru.ritg.assessmentvt.data.remote.PromptDto
 import ru.ritg.assessmentvt.data.remote.QuestionDto
+import ru.ritg.assessmentvt.data.remote.AssessmentDto
+import ru.ritg.assessmentvt.data.remote.MaterialDto
 import ru.ritg.assessmentvt.data.remote.SubjectDto
 import ru.ritg.assessmentvt.data.remote.TokenStore
 import ru.ritg.assessmentvt.data.remote.UserDto
@@ -318,6 +320,17 @@ class MobileSyncRepository(
         bootstrap.subjects.forEach { applySubject(it) }
         applyUser(bootstrap.user)
         bootstrap.ai?.let { applyAi(it) }
+
+        // Предмет, которого больше нет на сервере, не должен висеть в админке
+        // и на главной: иначе повторное удаление даёт «No query result».
+        val serverIds = bootstrap.subjects.map { it.id }.toSet()
+        val now = nowMillis()
+        subjectDao.activeSubjectIds()
+            .filter { it !in serverIds }
+            .forEach { staleId ->
+                subjectDao.softDeleteAssessmentsForSubject(staleId, now)
+                subjectDao.softDeleteSubject(staleId, now)
+            }
     }
 
     private suspend fun applyDirection(dto: DirectionDto) {
@@ -384,8 +397,6 @@ class MobileSyncRepository(
     private suspend fun applySubject(dto: SubjectDto) {
         val now = nowMillis()
         val existing = subjectDao.subjectById(dto.id)
-        val assessmentId = dto.assessmentId
-        val existingAssessment = assessmentId?.let { subjectDao.assessmentById(it) }
         val createdAt = RemoteTime.toMillis(dto.createdAt) ?: existing?.createdAt ?: now
         val updatedAt = RemoteTime.toMillis(dto.updatedAt) ?: now
 
@@ -403,43 +414,95 @@ class MobileSyncRepository(
             )
         )
 
-        if (assessmentId != null) {
-            val status = AssessmentStatus.fromWire(dto.status)
-            subjectDao.upsertAssessment(
-                AssessmentEntity(
-                    id = assessmentId,
-                    subjectId = dto.id,
-                    title = dto.title,
-                    description = dto.description,
-                    type = AssessmentType.TEST,
-                    status = status,
-                    questionsCount = dto.questionsCount.coerceAtLeast(1),
-                    durationMinutes = dto.durationMinutes.coerceAtLeast(1),
-                    availableFrom = RemoteTime.toMillis(dto.availableFrom),
-                    availableUntil = RemoteTime.toMillis(dto.availableUntil),
-                    timezone = dto.timezone,
-                    maxAttempts = dto.maxAttempts,
-                    passingScore = dto.passingScore,
-                    gradeScaleId = existingAssessment?.gradeScaleId
-                        ?: gradeScaleDao.defaultScale()?.id,
-                    shuffleQuestions = dto.shuffleQuestions,
-                    showResultsImmediately = dto.showResultsImmediately,
-                    publishedAt = if (status == AssessmentStatus.PUBLISHED) {
-                        existingAssessment?.publishedAt ?: updatedAt
-                    } else {
-                        null
-                    },
-                    createdBy = existingAssessment?.createdBy ?: existing?.createdBy,
-                    createdAt = existingAssessment?.createdAt ?: createdAt,
-                    updatedAt = updatedAt,
-                    deletedAt = null
+        val serverTests = if (dto.assessments.isNotEmpty()) {
+            // Новый сервер отдаёт все тесты предмета. Пустые тоже сохраняем:
+            // админка должна видеть предмет и его тесты.
+            dto.assessments
+        } else {
+            // Старый сервер: единственный тест приходит полями предмета.
+            if (dto.assessmentId != null) {
+                listOf(
+                    AssessmentDto(
+                        id = dto.assessmentId,
+                        subjectId = dto.id,
+                        name = dto.title,
+                        description = dto.description,
+                        status = dto.status,
+                        availableFrom = dto.availableFrom,
+                        availableUntil = dto.availableUntil,
+                        durationMinutes = dto.durationMinutes,
+                        questionsCount = dto.questionsCount,
+                        timezone = dto.timezone,
+                        passingScore = dto.passingScore,
+                        maxAttempts = dto.maxAttempts,
+                        shuffleQuestions = dto.shuffleQuestions,
+                        showResultsImmediately = dto.showResultsImmediately
+                    )
                 )
-            )
+            } else {
+                emptyList()
+            }
+        }
+
+        val keepIds = mutableSetOf<String>()
+
+        serverTests.forEach { test ->
+            keepIds += test.id
+            upsertAssessment(test, dto.id)
+        }
+
+        // Предмет — контейнер. Локальные тесты, которых сервер больше не отдаёт
+        // (например, пустой тест по умолчанию), скрываем, чтобы по предмету
+        // нельзя было начать попытку.
+        subjectDao.assessmentsForSubject(dto.id).forEach { localTest ->
+            if (localTest.id !in keepIds) {
+                subjectDao.updateAssessment(
+                    localTest.copy(deletedAt = now, updatedAt = now)
+                )
+            }
         }
 
         if (dto.questions.isNotEmpty()) {
             dto.questions.forEach { applyQuestion(it, dto.id) }
         }
+    }
+
+    private suspend fun upsertAssessment(dto: AssessmentDto, subjectId: String) {
+        val existing = subjectDao.assessmentById(dto.id)
+        val now = nowMillis()
+        val status = AssessmentStatus.fromWire(dto.status)
+
+        subjectDao.upsertAssessment(
+            AssessmentEntity(
+                id = dto.id,
+                subjectId = dto.subjectId ?: subjectId,
+                isDefault = dto.isDefault,
+                title = dto.name.ifBlank { existing?.title ?: "Тест" },
+                description = dto.description ?: existing?.description,
+                type = AssessmentType.TEST,
+                status = status,
+                questionsCount = dto.questionsCount.coerceAtLeast(1),
+                questionsTotal = dto.questionsTotal,
+                durationMinutes = dto.durationMinutes.coerceAtLeast(1),
+                availableFrom = RemoteTime.toMillis(dto.availableFrom) ?: existing?.availableFrom,
+                availableUntil = RemoteTime.toMillis(dto.availableUntil) ?: existing?.availableUntil,
+                timezone = dto.timezone,
+                maxAttempts = dto.maxAttempts,
+                passingScore = dto.passingScore,
+                gradeScaleId = existing?.gradeScaleId ?: gradeScaleDao.defaultScale()?.id,
+                shuffleQuestions = dto.shuffleQuestions,
+                showResultsImmediately = dto.showResultsImmediately,
+                publishedAt = if (status == AssessmentStatus.PUBLISHED) {
+                    existing?.publishedAt ?: now
+                } else {
+                    null
+                },
+                createdBy = existing?.createdBy,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+                deletedAt = null
+            )
+        )
     }
 
     private suspend fun applyQuestion(dto: QuestionDto, fallbackSubjectId: String) {
@@ -669,12 +732,14 @@ class MobileSyncRepository(
     suspend fun saveQuestion(
         subjectId: String,
         question: QuestionEntity,
-        points: List<QuestionPointEntity>
+        points: List<QuestionPointEntity>,
+        assessmentId: String? = null
     ): RemoteResult<Unit> = authorizedCall {
         api.createQuestion(
             subjectId,
             buildJsonObject {
                 put("id", question.id)
+                putNullable("assessment_id", assessmentId)
                 put("text", question.text)
                 put("type", question.type.wire)
                 put("max_score", question.maxScore)
@@ -733,9 +798,28 @@ class MobileSyncRepository(
             Unit
         }
 
+    /** Материалы, прикреплённые именно к тесту (assessment). */
+    suspend fun assessmentMaterials(
+        subjectId: String,
+        assessmentId: String
+    ): RemoteResult<List<MaterialDto>> = authorizedCall {
+        api.subjectMaterials(subjectId, assessmentId).data
+    }
+
     suspend fun deleteMaterial(materialId: String): RemoteResult<Unit> = authorizedCall {
         api.deleteMaterial(materialId)
         Unit
+    }
+
+    /** Сохранить ключ облачной модели на сервере (пустая строка — удалить). */
+    suspend fun setAiApiKey(apiKey: String): RemoteResult<Unit> = authorizedCall {
+        api.updateAiApiKey(buildJsonObject { put("api_key", apiKey) })
+        Unit
+    }
+
+    /** Статус ключа без раскрытия самого ключа. */
+    suspend fun aiKeyStatus(): RemoteResult<AiPayloadDto> = authorizedCall {
+        api.ai().data
     }
 
     suspend fun setAiModel(purpose: AiPurpose, modelCode: String): RemoteResult<Unit> =
@@ -768,10 +852,23 @@ class MobileSyncRepository(
     // --- Банк вопросов и серверная генерация ---
 
     /** Свежий банк вопросов предмета с сервера: админ видит то же, что и в веб-админке. */
-    suspend fun pullSubjectQuestions(subjectId: String): RemoteResult<Int> = authorizedCall {
-        val remote = api.subjectQuestions(subjectId).data
+    suspend fun pullSubjectQuestions(
+        subjectId: String,
+        assessmentId: String? = null
+    ): RemoteResult<Int> = authorizedCall {
+        val remote = api.subjectQuestions(subjectId, assessmentId).data
         remote.forEach { applyQuestion(it, subjectId) }
         remote.size
+    }
+
+    /** Вопросы конкретного теста: список с сервера, затем локальные сущности. */
+    suspend fun loadQuestionsForAssessment(
+        subjectId: String,
+        assessmentId: String
+    ): RemoteResult<List<QuestionEntity>> = authorizedCall {
+        val remote = api.subjectQuestions(subjectId, assessmentId).data
+        remote.forEach { applyQuestion(it, subjectId) }
+        remote.mapNotNull { dto -> subjectDao.questionById(dto.id) }
     }
 
     /**
@@ -794,21 +891,29 @@ class MobileSyncRepository(
      */
     suspend fun startQuestionGeneration(
         subjectId: String,
-        count: Int
+        count: Int,
+        assessmentId: String? = null
     ): RemoteResult<GenerationJob> = authorizedCall {
         val job = GenerationJob.from(
             api.startQuestionGeneration(
                 subjectId,
-                buildJsonObject { put("count", count.coerceIn(1, MAX_GENERATED_QUESTIONS)) }
+                buildJsonObject {
+                    put("count", count.coerceIn(1, MAX_GENERATED_QUESTIONS))
+                    putNullable("assessment_id", assessmentId)
+                }
             ).data
         )
-        generationJobStore.save(subjectId, job.jobId)
+        generationJobStore.save(assessmentId ?: subjectId, job.jobId)
         job
     }
 
     /** Прогресс задания; на `done` вопросы уже лежат в банке на сервере. */
     suspend fun questionGenerationStatus(jobId: String): RemoteResult<GenerationJob> =
         authorizedCall { GenerationJob.from(api.generationStatus(jobId).data) }
+
+    /** Отмена задания; уже созданные вопросы остаются в банке теста. */
+    suspend fun cancelQuestionGeneration(jobId: String): RemoteResult<GenerationJob> =
+        authorizedCall { GenerationJob.from(api.cancelGeneration(jobId).data) }
 
     /** Сохранённое задание предмета (переживает перезапуск процесса). */
     fun storedGenerationJob(subjectId: String): String? = generationJobStore.jobId(subjectId)
