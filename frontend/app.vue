@@ -1249,9 +1249,6 @@ const exam = reactive({
   needsReview: false,
   userName: '',
   userEmail: '',
-  // Откуда открыта попытка: из каталога (home) или из раздела «Результаты».
-  // Кнопка возврата ведёт туда, откуда пришли.
-  origin: 'home',
   readOnly: false,
   submitting: false,
   completing: false,
@@ -1583,9 +1580,6 @@ async function openAttempt(summary) {
   const id = attemptRouteId(summary)
   if (!id || exam.loading) return
 
-  // Запоминаем раздел, из которого открыли попытку, чтобы «Назад»
-  // вернул туда же (каталог или «Результаты»).
-  exam.origin = screen.value === 'results' ? 'results' : 'home'
   exam.loading = true
   errorMessage.value = ''
 
@@ -1900,11 +1894,8 @@ async function completeExam({ auto = false } = {}) {
   }
 }
 
-function returnToDisciplines() {
-  // «Назад» возвращает в тот раздел, откуда открыли попытку:
-  // из «Результатов» — в «Результаты», иначе — в каталог дисциплин.
-  const backToResults = exam.origin === 'results'
-
+function returnToResults() {
+  // «Назад» из карточки результата всегда ведёт в раздел «Результаты».
   stopExamClock()
   stopDictation()
   stopSpeaking()
@@ -1936,11 +1927,9 @@ function returnToDisciplines() {
   exam.confirmOpen = false
   exam.note = ''
   exam.drafts = {}
-  exam.origin = 'home'
 
-  goScreen(backToResults ? 'results' : 'home')
-
-  if (backToResults) loadAttempts({ silent: true })
+  goScreen('results')
+  loadAttempts({ silent: true })
 }
 
 function examErrorMessage(error) {
@@ -4015,8 +4004,8 @@ onBeforeUnmount(() => {
               </article>
             </div>
             <div class="exam-result-actions">
-              <button type="button" class="secondary-button" @click="returnToDisciplines">
-                {{ exam.origin === 'results' ? 'Назад' : `Вернуться в раздел «${labels.catalog}»` }}
+              <button type="button" class="secondary-button" @click="returnToResults">
+                Назад
               </button>
             </div>
           </section>
