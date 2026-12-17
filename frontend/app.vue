@@ -1348,11 +1348,6 @@ const examQuestion = computed(
 const examUnansweredCount = computed(
   () => Math.max(0, examQuestionCount.value - exam.answeredCount - exam.skippedCount),
 )
-const examProgress = computed(() => {
-  if (!examQuestionCount.value) return 0
-  const processed = exam.answeredCount + exam.skippedCount
-  return Math.min(100, Math.round((processed / examQuestionCount.value) * 100))
-})
 const examFinished = computed(() => exam.status !== 'in_progress')
 const examCanAnswer = computed(
   () => !exam.readOnly && exam.status === 'in_progress' && Boolean(examQuestion.value),
@@ -1402,9 +1397,6 @@ function remainingFromExpiry(value) {
 
 function statusLabel(status) {
   const map = {
-    not_answered: 'не отвечен',
-    answered: 'отвечен',
-    skipped: 'пропущен',
     in_progress: 'идёт',
     graded: 'проверен',
     completed: 'завершён',
@@ -2657,7 +2649,7 @@ async function login() {
     })
 
     user.value = result.data
-    applyDefaultScreen()
+    applyEntryScreen()
     await loadWorkspace()
     await restoreExam()
     startAutoRefresh()
@@ -2732,7 +2724,7 @@ async function verifyRegistration() {
     })
 
     user.value = result.data
-    applyDefaultScreen()
+    applyEntryScreen()
     await loadWorkspace()
     startAutoRefresh()
     message.value = result.message
@@ -2786,6 +2778,7 @@ async function logout() {
     aiStatus.value = ''
     aiError.value = ''
     mode.value = 'login'
+    screen.value = 'home'
     codeRequested.value = false
     registrationDebugCode.value = ''
     loginForm.password = ''
@@ -2893,6 +2886,19 @@ function applyDefaultScreen() {
   }
 }
 
+// При входе участник сразу попадает в каталог: сохранённый раздел не должен
+// приводить к пустому экрану. Преподаватель и администратор восстанавливают
+// свой рабочий раздел как раньше.
+function applyEntryScreen() {
+  if (user.value && !isManager.value) {
+    screen.value = 'home'
+    persistSection('home')
+    return
+  }
+
+  applyDefaultScreen()
+}
+
 function sectionAllowed(value) {
   if (!user.value) return false
 
@@ -2994,15 +3000,12 @@ async function loadDisciplineMaterials() {
   }
 }
 
-function selectDisciplineAssessment(assessmentId) {
-  disciplineAssessmentId.value = assessmentId || ''
-  loadDisciplineMaterials()
-}
+async function launchDisciplineAssessment(assessment) {
+  if (!discipline.value || !assessment || busy.value) return
 
-function selectedDisciplineAssessment() {
-  return disciplineAssessments.value.find(
-    (assessment) => assessment.id === disciplineAssessmentId.value,
-  ) || null
+  disciplineAssessmentId.value = assessment.id
+  loadDisciplineMaterials()
+  await startExam(discipline.value, assessment)
 }
 
 function subjectAttemptsCount(subjectId, assessmentId = null) {
@@ -3626,6 +3629,7 @@ onBeforeUnmount(() => {
                 Мои попытки
               </button>
               <button
+                v-if="isManager"
                 class="secondary-button"
                 type="button"
                 title="Запросить свежие данные с сервера"
@@ -3714,22 +3718,7 @@ onBeforeUnmount(() => {
 
           <template v-if="examQuestionCount">
             <div class="exam-progress">
-              <div class="exam-progress-top">
-                <strong>Вопрос {{ exam.position }} из {{ examQuestionCount }}</strong>
-                <span class="muted">
-                  Отвечено: {{ exam.answeredCount }} · пропущено: {{ exam.skippedCount }} · без ответа: {{ examUnansweredCount }}
-                </span>
-              </div>
-              <div
-                class="progress-track"
-                role="progressbar"
-                :aria-valuenow="examProgress"
-                aria-valuemin="0"
-                aria-valuemax="100"
-                :aria-label="`Обработано вопросов: ${examProgress}%`"
-              >
-                <span class="progress-fill" :style="{ width: `${examProgress}%` }" />
-              </div>
+              <strong>Вопрос {{ exam.position }} из {{ examQuestionCount }}</strong>
             </div>
 
             <div class="exam-navigator" role="group" aria-label="Навигация по вопросам">
@@ -3738,20 +3727,13 @@ onBeforeUnmount(() => {
                 :key="question.position"
                 type="button"
                 class="nav-cell"
-                :class="[`is-${String(question.status).replace(/_/g, '-')}`, { 'is-current': question.position === exam.position }]"
+                :class="{ 'is-active': question.position === exam.position }"
                 :aria-current="question.position === exam.position ? 'step' : undefined"
-                :aria-label="`Вопрос ${question.position}: ${statusLabel(question.status)}`"
+                :aria-label="`Вопрос ${question.position}`"
                 @click="goToQuestion(question.position)"
               >
                 {{ question.position }}
               </button>
-            </div>
-
-            <div class="exam-legend" aria-hidden="true">
-              <span class="legend-item"><span class="legend-dot legend-dot--answered" />отвечен</span>
-              <span class="legend-item"><span class="legend-dot legend-dot--skipped" />пропущен</span>
-              <span class="legend-item"><span class="legend-dot legend-dot--todo" />без ответа</span>
-              <span class="legend-item"><span class="legend-dot legend-dot--current" />текущий</span>
             </div>
 
             <article v-if="examQuestion" class="exam-question">
@@ -3759,7 +3741,6 @@ onBeforeUnmount(() => {
                 <span class="exam-question-number">{{ examQuestion.position }}</span>
                 <div class="exam-question-meta">
                   <span class="chip">{{ examQuestion.maxScore }} {{ pluralRu(examQuestion.maxScore, ['балл', 'балла', 'баллов']) }}</span>
-                  <span class="chip chip--muted">{{ statusLabel(examQuestion.status) }}</span>
                 </div>
                 <button
                   v-if="voice.synthesisSupported"
@@ -3886,9 +3867,8 @@ onBeforeUnmount(() => {
             >
               <h3 id="exam-confirm-title">Завершить {{ labels.examAccusative }}?</h3>
               <p>
-                Отвечено {{ exam.answeredCount }} из {{ examQuestionCount }}, пропущено
-                {{ exam.skippedCount }}. Вопросы без ответа получат 0 баллов, изменить
-                ответы после завершения будет нельзя.
+                После завершения изменить ответы будет нельзя. За вопросы, оставшиеся
+                пустыми, будут начислены 0 баллов.
               </p>
               <div class="button-row">
                 <button
@@ -3924,8 +3904,6 @@ onBeforeUnmount(() => {
                 <h3>{{ examGradeText ? `Оценка: ${examGradeText}` : 'Оценка не выставлена' }}</h3>
                 <p v-if="exam.earnedPoints !== null" class="muted">
                   Баллы: {{ exam.earnedPoints }} из {{ exam.maxPoints ?? '—' }}
-                  · отвечено {{ exam.answeredCount }} · пропущено {{ exam.skippedCount }}
-                  · без ответа {{ examUnansweredCount }}
                 </p>
                 <p v-if="exam.needsReview" class="exam-review-note">
                   Часть ответов требует дополнительной проверки преподавателем.
@@ -3941,7 +3919,6 @@ onBeforeUnmount(() => {
               >
                 <div class="exam-review-head">
                   <strong>Вопрос {{ question.position }}</strong>
-                  <span class="chip chip--muted">{{ statusLabel(question.status) }}</span>
                   <span class="chip">
                     {{ question.score ?? 0 }} / {{ question.maxScore }}
                   </span>
@@ -4788,83 +4765,38 @@ onBeforeUnmount(() => {
             <article
               v-for="subject in subjects"
               :key="subject.id"
-              class="item subject-card"
+              class="item subject-card subject-card--link"
+              role="button"
+              tabindex="0"
+              :aria-label="`Открыть ${labels.catalog.toLowerCase()}: ${subject.name}`"
+              @click="openDiscipline(subject)"
+              @keydown.enter.prevent="openDiscipline(subject)"
+              @keydown.space.prevent="openDiscipline(subject)"
             >
-              <div>
-                <h3>{{ subject.name }}</h3>
+              <div class="subject-card__body">
+                <div class="subject-card__head">
+                  <h3>{{ subject.name }}</h3>
+                  <span v-if="publishedAssessments(subject).length" class="chip chip--muted">
+                    {{ publishedAssessments(subject).length }}
+                    {{ pluralRu(publishedAssessments(subject).length, ['тест', 'теста', 'тестов']) }}
+                  </span>
+                </div>
                 <p v-if="chosenStudentAssessment(subject)?.description || subject.description">
                   {{ chosenStudentAssessment(subject)?.description || subject.description }}
                 </p>
-                <fieldset
-                  v-if="publishedAssessments(subject).length > 1"
-                  class="assessment-choice-group"
-                >
-                  <legend>Выберите тест</legend>
-                  <div class="assessment-choice-list">
-                    <label
-                      v-for="assessment in publishedAssessments(subject)"
-                      :key="assessment.id"
-                      class="assessment-choice"
-                      :class="{
-                        'assessment-choice--active':
-                          String(assessmentChoices[subject.id]) === String(assessment.id),
-                      }"
-                    >
-                      <input
-                        v-model="assessmentChoices[subject.id]"
-                        type="radio"
-                        :name="`student-assessment-${subject.id}`"
-                        :value="assessment.id"
-                      >
-                      <span class="assessment-choice__name">{{ assessment.name }}</span>
-                    </label>
-                  </div>
-                </fieldset>
-                <p v-if="chosenStudentAssessment(subject)?.maxAttempts || subject.max_attempts" class="muted">
-                  Максимум попыток: {{ chosenStudentAssessment(subject)?.maxAttempts || subject.max_attempts }}
-                </p>
-                <p v-if="chosenStudentAssessment(subject)?.availableFrom || subject.available_from" class="subject-meta">
-                  <span class="chip chip--muted">
-                    доступ с {{ formatDate(chosenStudentAssessment(subject)?.availableFrom || subject.available_from) }}
-                  </span>
-                </p>
                 <p class="subject-meta">
                   <span
-                    v-if="disciplineBest(subject.id, chosenStudentAssessment(subject)?.id) !== null"
+                    v-if="disciplineBest(subject.id) !== null"
                     class="chip chip--accent"
                   >
-                    лучший {{ disciplineBest(subject.id, chosenStudentAssessment(subject)?.id) }}%
+                    лучший {{ disciplineBest(subject.id) }}%
                   </span>
                   <span class="chip chip--muted">
-                    попыток: {{ subjectAttemptsCount(subject.id, chosenStudentAssessment(subject)?.id) }}
-                  </span>
-                  <span v-if="chosenStudentAssessment(subject)?.availableUntil || subject.available_until" class="chip chip--muted">
-                    до {{ formatDate(chosenStudentAssessment(subject)?.availableUntil || subject.available_until) }}
+                    попыток: {{ subjectAttemptsCount(subject.id) }}
                   </span>
                 </p>
               </div>
-              <div class="subject-actions">
-                <button
-                  type="button"
-                  class="secondary-button"
-                  @click="openDiscipline(subject, chosenStudentAssessment(subject))"
-                >
-                  Подробнее
-                </button>
-                <button
-                  type="button"
-                  :disabled="busy"
-                  @click="startExam(subject, chosenStudentAssessment(subject))"
-                >
-                  {{
-                    busy
-                      ? 'Подождите…'
-                      : activeAttemptFor(subject.id, chosenStudentAssessment(subject)?.id)
-                        ? `Продолжить ${labels.examAccusative}`
-                        : labels.examAction
-                  }}
-                </button>
-              </div>
+              <span class="card-arrow" aria-hidden="true">→</span>
             </article>
           </section>
 
@@ -5046,57 +4978,88 @@ onBeforeUnmount(() => {
               <div>
                 <p class="section-kicker">Дисциплина</p>
                 <h2>{{ discipline.name }}</h2>
-                <p
-                  v-if="selectedDisciplineAssessment()?.description || discipline.description"
-                  class="muted"
-                >
-                  {{ selectedDisciplineAssessment()?.description || discipline.description }}
+                <p v-if="discipline.description" class="muted">
+                  {{ discipline.description }}
                 </p>
-                <fieldset
-                  v-if="disciplineAssessments.length > 1"
-                  class="assessment-choice-group"
-                >
-                  <legend>Выберите тест</legend>
-                  <div class="assessment-choice-list">
-                    <label
-                      v-for="assessment in disciplineAssessments"
-                      :key="assessment.id"
-                      class="assessment-choice"
-                      :class="{
-                        'assessment-choice--active':
-                          String(disciplineAssessmentId) === String(assessment.id),
-                      }"
-                    >
-                      <input
-                        type="radio"
-                        name="discipline-assessment"
-                        :value="assessment.id"
-                        :checked="String(disciplineAssessmentId) === String(assessment.id)"
-                        @change="selectDisciplineAssessment(assessment.id)"
-                      >
-                      <span class="assessment-choice__name">{{ assessment.name }}</span>
-                    </label>
-                  </div>
-                </fieldset>
-              </div>
-              <div class="discipline-hero__side">
-                <p v-if="disciplineBest(discipline.id, disciplineAssessmentId) !== null" class="discipline-score">
-                  {{ disciplineBest(discipline.id, disciplineAssessmentId) }}%
-                  <small>лучший результат</small>
+                <p class="subject-meta">
+                  <span v-if="disciplineAssessments.length" class="chip chip--muted">
+                    {{ disciplineAssessments.length }}
+                    {{ pluralRu(disciplineAssessments.length, ['тест', 'теста', 'тестов']) }}
+                  </span>
+                  <span v-if="disciplineBest(discipline.id) !== null" class="chip chip--accent">
+                    лучший {{ disciplineBest(discipline.id) }}%
+                  </span>
+                  <span class="chip chip--muted">
+                    попыток: {{ subjectAttemptsCount(discipline.id) }}
+                  </span>
                 </p>
-                <button
-                  type="button"
-                  :disabled="busy"
-                  @click="startExam(discipline, selectedDisciplineAssessment())"
-                >
-                  {{
-                    activeAttemptFor(discipline.id, disciplineAssessmentId)
-                      ? `Продолжить ${labels.examAccusative}`
-                      : labels.examAction
-                  }}
-                </button>
               </div>
             </header>
+
+            <section class="discipline-tests" aria-labelledby="discipline-tests-title">
+              <div class="discipline-tests__head">
+                <h3 id="discipline-tests-title">Тесты</h3>
+                <p class="muted">Выберите тест, чтобы начать или продолжить прохождение.</p>
+              </div>
+
+              <p v-if="disciplineAssessments.length === 0" class="muted">
+                Опубликованных тестов по этой дисциплине пока нет.
+              </p>
+
+              <div v-else class="test-card-grid">
+                <article
+                  v-for="assessment in disciplineAssessments"
+                  :key="assessment.id"
+                  class="test-card"
+                  role="button"
+                  tabindex="0"
+                  :aria-label="`${activeAttemptFor(discipline.id, assessment.id) ? 'Продолжить' : 'Начать'}: ${assessment.name}`"
+                  @click="launchDisciplineAssessment(assessment)"
+                  @keydown.enter.prevent="launchDisciplineAssessment(assessment)"
+                  @keydown.space.prevent="launchDisciplineAssessment(assessment)"
+                >
+                  <div class="test-card__body">
+                    <div class="test-card__head">
+                      <h4>{{ assessment.name }}</h4>
+                      <span class="chip chip--muted">
+                        {{ assessment.questionsCount }}
+                        {{ pluralRu(assessment.questionsCount, ['вопрос', 'вопроса', 'вопросов']) }}
+                      </span>
+                    </div>
+                    <p v-if="assessment.description" class="muted">{{ assessment.description }}</p>
+                    <p class="subject-meta">
+                      <span class="chip chip--muted">{{ assessment.durationMinutes }} мин</span>
+                      <span class="chip chip--muted">
+                        попыток: {{ subjectAttemptsCount(discipline.id, assessment.id) }}
+                      </span>
+                      <span v-if="assessment.maxAttempts" class="chip chip--muted">
+                        лимит: {{ assessment.maxAttempts }}
+                      </span>
+                      <span
+                        v-if="disciplineBest(discipline.id, assessment.id) !== null"
+                        class="chip chip--accent"
+                      >
+                        лучший {{ disciplineBest(discipline.id, assessment.id) }}%
+                      </span>
+                      <span v-if="assessment.availableFrom" class="chip chip--muted">
+                        с {{ formatDate(assessment.availableFrom) }}
+                      </span>
+                      <span v-if="assessment.availableUntil" class="chip chip--muted">
+                        до {{ formatDate(assessment.availableUntil) }}
+                      </span>
+                    </p>
+                  </div>
+                  <span class="test-card__action">
+                    {{
+                      activeAttemptFor(discipline.id, assessment.id)
+                        ? `Продолжить ${labels.examAccusative}`
+                        : labels.examAction
+                    }}
+                    <span class="card-arrow" aria-hidden="true">→</span>
+                  </span>
+                </article>
+              </div>
+            </section>
 
             <div class="discipline-grid">
               <article class="panel">
@@ -5768,13 +5731,6 @@ button:disabled {
   margin: 10px 0 0;
 }
 
-.subject-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
 .screen-head {
   display: flex;
   align-items: center;
@@ -5801,100 +5757,102 @@ button:disabled {
   font-size: clamp(24px, 2.4vw, 32px);
 }
 
-.discipline-hero__side {
-  display: grid;
-  flex: 0 0 auto;
-  gap: 12px;
-  justify-items: end;
-}
-
-.discipline-score {
-  margin: 0;
-  color: var(--primary);
-  font-size: 34px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.discipline-score small {
-  display: block;
-  margin-top: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .discipline-grid {
   display: grid;
   gap: 18px;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
 }
 
-/* Выбор теста — карточки вместо выпадающего списка. */
-.assessment-choice-group {
-  min-width: 0;
-  margin: 12px 0 0;
-  padding: 0;
-  border: 0;
-}
-
-.assessment-choice-group legend {
-  margin-bottom: 8px;
-  padding: 0;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.assessment-choice-list {
+.discipline-tests {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.discipline-tests__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 8px;
 }
 
-.assessment-choice {
+.discipline-tests__head h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.discipline-tests__head p {
+  margin: 0;
+}
+
+.test-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.test-card {
   display: flex;
-  align-items: center;
-  gap: 9px;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 18px;
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: 14px;
   background: var(--surface);
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
 }
 
-.assessment-choice:hover {
-  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
-  background: var(--surface-soft);
+.test-card:hover,
+.test-card:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--primary) 8%, transparent);
+  outline: none;
+  transform: translateY(-1px);
 }
 
-.assessment-choice input {
-  flex: 0 0 auto;
-  width: 16px;
-  height: 16px;
+.test-card__body {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.test-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.test-card__head h4 {
   margin: 0;
-  accent-color: var(--primary);
-  cursor: pointer;
-}
-
-.assessment-choice__name {
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.assessment-choice--active {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
-  box-shadow: inset 0 0 0 1px var(--primary);
-}
-
-.assessment-choice--active .assessment-choice__name {
   color: var(--primary);
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.test-card__body p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.test-card__action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 650;
 }
 
 .assessment-block {
@@ -6185,10 +6143,6 @@ button.log-toggle,
 
   .discipline-hero {
     flex-direction: column;
-  }
-
-  .discipline-hero__side {
-    justify-items: start;
   }
 }
 
@@ -6893,6 +6847,53 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   margin: 5px 0;
 }
 
+.subject-card--link {
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
+}
+
+.subject-card--link:hover,
+.subject-card--link:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--primary) 8%, transparent);
+  outline: none;
+  transform: translateY(-1px);
+}
+
+.subject-card--link:hover .card-arrow,
+.subject-card--link:focus-visible .card-arrow {
+  transform: translateX(3px);
+}
+
+.subject-card__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.subject-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.subject-card__head h3 {
+  margin: 0;
+}
+
+.card-arrow {
+  display: inline-block;
+  flex: 0 0 auto;
+  color: var(--primary);
+  font-size: 20px;
+  line-height: 1;
+  transition: transform 150ms ease;
+}
+
 /*
 |--------------------------------------------------------------------------
 | Экран экзамена
@@ -6982,30 +6983,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 .exam-progress {
   display: grid;
   gap: 7px;
-}
-
-.exam-progress-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
   font-size: 13px;
-}
-
-.progress-track {
-  height: 9px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--primary) 10%, white);
-}
-
-.progress-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent), var(--primary));
-  transition: width 240ms ease;
 }
 
 .exam-navigator {
@@ -7027,64 +7005,11 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-variant-numeric: tabular-nums;
 }
 
-.nav-cell.is-answered {
-  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
-  color: var(--success);
-  background: #eff8f2;
-}
-
-.nav-cell.is-skipped {
-  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
-  color: var(--warning);
-  background: #fdf6e7;
-}
-
-.nav-cell.is-current {
+.nav-cell.is-active {
   border-color: var(--primary);
   color: #fff;
   background: var(--primary);
   box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 26%, transparent);
-}
-
-.exam-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.legend-dot {
-  width: 10px;
-  height: 10px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--surface);
-}
-
-.legend-dot--answered {
-  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
-  background: #dff2e5;
-}
-
-.legend-dot--skipped {
-  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
-  background: #f8eccf;
-}
-
-.legend-dot--todo {
-  background: var(--surface);
-}
-
-.legend-dot--current {
-  border-color: var(--primary);
-  background: var(--primary);
 }
 
 .exam-question {
@@ -7952,16 +7877,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
     flex-direction: column;
   }
 
-  .subject-card button {
-    width: 100%;
-  }
-
-  .subject-actions {
-    width: 100%;
-    justify-content: stretch;
-  }
-
-  .assessment-choice-list {
+  .test-card-grid {
     grid-template-columns: 1fr;
   }
 
@@ -8189,6 +8105,10 @@ html:has(.page.theme-ritg.theme-dark) body {
 
 .page.theme-ritg .item {
   border-radius: 14px;
+}
+
+.page.theme-ritg .test-card {
+  border-radius: 18px;
 }
 
 .page.theme-ritg .section-kicker {
