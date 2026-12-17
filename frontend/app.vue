@@ -155,10 +155,7 @@ const screen = ref('home')
 const profile = ref(null)
 const profileLoading = ref(false)
 const profileSaving = ref(false)
-const passwordSaving = ref(false)
-const passwordForm = reactive({ current_password: '', password: '', password_confirmation: '' })
 const profileName = ref('')
-const profileDirection = ref('')
 const deleteAccountBusy = ref(false)
 const deleteAccountArmed = ref(false)
 
@@ -1884,6 +1881,42 @@ async function completeExam({ auto = false } = {}) {
   }
 }
 
+function returnToDisciplines() {
+  stopExamClock()
+  stopDictation()
+  stopSpeaking()
+
+  exam.visible = false
+  exam.loading = false
+  exam.attemptId = null
+  exam.subjectName = ''
+  exam.assessmentId = null
+  exam.assessmentName = ''
+  exam.status = 'in_progress'
+  exam.startedAt = null
+  exam.expiresAt = null
+  exam.remainingSeconds = 0
+  exam.hasTimer = false
+  exam.questions = []
+  exam.position = 1
+  exam.answeredCount = 0
+  exam.skippedCount = 0
+  exam.messages = []
+  exam.earnedPoints = null
+  exam.maxPoints = null
+  exam.percent = null
+  exam.gradeCode = null
+  exam.needsReview = false
+  exam.readOnly = false
+  exam.submitting = false
+  exam.completing = false
+  exam.confirmOpen = false
+  exam.note = ''
+  exam.drafts = {}
+
+  goScreen('home')
+}
+
 function examErrorMessage(error) {
   const code = errorCode(error)
   const messages = {
@@ -2994,7 +3027,6 @@ async function loadProfile() {
     const result = await apiRequest('/api/mobile/me')
     profile.value = result.data
     profileName.value = result.data.fullName || user.value.name || ''
-    profileDirection.value = result.data.directionId || ''
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -3014,7 +3046,6 @@ async function saveProfile() {
       method: 'PATCH',
       body: {
         full_name: profileName.value.trim(),
-        direction_id: profileDirection.value || null,
       },
     })
 
@@ -3027,32 +3058,6 @@ async function saveProfile() {
     errorMessage.value = getErrorMessage(error)
   } finally {
     profileSaving.value = false
-  }
-}
-
-async function changeOwnPassword() {
-  passwordSaving.value = true
-  message.value = ''
-  errorMessage.value = ''
-
-  try {
-    await apiRequest('/api/mobile/me/password', {
-      method: 'POST',
-      body: {
-        current_password: passwordForm.current_password,
-        password: passwordForm.password,
-        password_confirmation: passwordForm.password_confirmation,
-      },
-    })
-
-    passwordForm.current_password = ''
-    passwordForm.password = ''
-    passwordForm.password_confirmation = ''
-    message.value = 'Пароль изменён. Остальные сеансы завершены.'
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    passwordSaving.value = false
   }
 }
 
@@ -3983,8 +3988,12 @@ onBeforeUnmount(() => {
                 </ul>
               </article>
             </div>
+            <div class="exam-result-actions">
+              <button type="button" class="secondary-button" @click="returnToDisciplines">
+                Вернуться в раздел «{{ labels.catalog }}»
+              </button>
+            </div>
           </section>
-
         </section>
 
         <!-- Админка и преподавательский кабинет. -->
@@ -5130,53 +5139,20 @@ onBeforeUnmount(() => {
 
           <form class="panel" @submit.prevent="saveProfile">
             <h3>Личные данные</h3>
-            <p class="muted">Имя и направление видны преподавателю в результатах и статистике.</p>
+            <p class="muted">
+              Имя видно преподавателю в результатах и статистике. Направление указано при
+              регистрации и здесь не меняется.
+            </p>
 
             <div class="field-grid">
               <label>
                 ФИО
                 <input v-model="profileName" type="text" maxlength="300" autocomplete="name">
               </label>
-              <label>
-                Направление
-                <select v-model="profileDirection">
-                  <option value="">Не указано</option>
-                  <option v-for="direction in directions" :key="direction.id" :value="direction.id">
-                    {{ direction.name }}
-                  </option>
-                </select>
-              </label>
             </div>
 
             <button type="submit" :disabled="profileSaving || !profileName.trim()">
               {{ profileSaving ? 'Сохраняем…' : 'Сохранить профиль' }}
-            </button>
-          </form>
-
-          <form class="panel" @submit.prevent="changeOwnPassword">
-            <h3>Смена пароля</h3>
-            <p class="muted">После смены остальные сеансы завершатся, текущий останется.</p>
-
-            <div class="field-grid">
-              <label>
-                Текущий пароль
-                <input v-model="passwordForm.current_password" type="password" autocomplete="current-password">
-              </label>
-              <label>
-                Новый пароль
-                <input v-model="passwordForm.password" type="password" minlength="8" autocomplete="new-password">
-              </label>
-              <label>
-                Повторите пароль
-                <input v-model="passwordForm.password_confirmation" type="password" minlength="8" autocomplete="new-password">
-              </label>
-            </div>
-
-            <button
-              type="submit"
-              :disabled="passwordSaving || !passwordForm.current_password || passwordForm.password.length < 8"
-            >
-              {{ passwordSaving ? 'Меняем…' : 'Сменить пароль' }}
             </button>
           </form>
 
@@ -5656,7 +5632,9 @@ button:disabled {
 }
 
 .screen--profile {
+  width: 100%;
   max-width: 900px;
+  margin-inline: auto;
 }
 
 .profile-card {
@@ -5667,6 +5645,20 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--surface-soft);
+}
+
+.screen--profile .profile-card {
+  justify-content: center;
+  text-align: center;
+}
+
+.screen--profile .profile-card > div:last-child {
+  min-width: 0;
+}
+
+.screen--profile .panel > button,
+.screen--profile .panel > .button-row {
+  margin-top: 12px;
 }
 
 .profile-avatar {
@@ -7370,6 +7362,13 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-weight: 650;
 }
 
+.exam-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
 .exam-review-list {
   display: grid;
   gap: 9px;
@@ -7843,6 +7842,10 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 
   .exam-actions > button {
     flex: 1 1 auto;
+  }
+
+  .exam-result-actions > button {
+    width: 100%;
   }
 
   /* На узком экране кнопки экзамена — сетка 2×3, а не «лесенка». */
