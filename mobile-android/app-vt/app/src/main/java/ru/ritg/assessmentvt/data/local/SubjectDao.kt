@@ -101,7 +101,6 @@ interface SubjectDao {
                      AND a.deletedAt IS NULL
                      AND a.status = 'published'
                      AND a.isDefault = 0
-                     AND a.questionsTotal > 0
                ) AS testsCount
         FROM subjects s
         WHERE s.deletedAt IS NULL AND s.isActive = 1
@@ -136,7 +135,6 @@ interface SubjectDao {
           AND a.deletedAt IS NULL
           AND a.status = 'published'
           AND a.isDefault = 0
-          AND a.questionsTotal > 0
           AND s.deletedAt IS NULL
           AND s.isActive = 1
         ORDER BY a.title

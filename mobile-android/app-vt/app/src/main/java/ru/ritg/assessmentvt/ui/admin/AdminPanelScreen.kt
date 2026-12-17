@@ -321,8 +321,8 @@ fun SubjectsTab(
                 Text(if (showAddForm) "Скрыть форму" else "Добавить предмет")
             }
             if (showAddForm) {
-                AddSubjectForm(onAdd = { title, desc, deadline, time, count ->
-                    viewModel.addSubject(title, desc, deadline, time, count)
+                AddSubjectForm(onAdd = { title, desc ->
+                    viewModel.addSubject(title, desc, "", 20, 10)
                     showAddForm = false
                 })
             }
@@ -346,9 +346,10 @@ fun SubjectsTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(subject.title, fontWeight = FontWeight.Bold)
                             Text(
-                                "Дедлайн: ${deadlineInput(subject.availableUntil).ifBlank { "не задан" }} • " +
-                                    "Вопросов: ${subject.questionsCount}",
-                                fontSize = 12.sp
+                                subject.description.orEmpty().ifBlank { "Папка для тестов" },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2
                             )
                         }
                         IconButton(onClick = { editingSubject = subject }) {
@@ -398,8 +399,15 @@ fun SubjectsTab(
         editingSubject?.let { subject ->
             EditSubjectDialog(
                 subject = subject,
-                onSave = { updated, title, description, deadline, time, count ->
-                    viewModel.updateSubject(updated, title, description, deadline, time, count)
+                onSave = { updated, title, description ->
+                    viewModel.updateSubject(
+                        updated,
+                        title,
+                        description,
+                        deadlineInput(updated.availableUntil),
+                        updated.durationMinutes,
+                        updated.questionsCount
+                    )
                     editingSubject = null
                 },
                 onDismiss = { editingSubject = null }
@@ -409,12 +417,9 @@ fun SubjectsTab(
 }
 
 @Composable
-fun AddSubjectForm(onAdd: (String, String, String, Int, Int) -> Unit) {
+fun AddSubjectForm(onAdd: (String, String) -> Unit) {
     var title by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
-    var deadline by remember { mutableStateOf("") }
-    var time by remember { mutableStateOf("20") }
-    var count by remember { mutableStateOf("10") }
     Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             OutlinedTextField(
@@ -429,41 +434,20 @@ fun AddSubjectForm(onAdd: (String, String, String, Int, Int) -> Unit) {
                 label = { Text("Описание") },
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
-                value = deadline,
-                onValueChange = { deadline = it },
-                label = { Text("Дедлайн (ДД.ММ.ГГГГ)") },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = time,
-                    onValueChange = { time = it },
-                    label = { Text("Время (мин)") },
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = count,
-                    onValueChange = { count = it },
-                    label = { Text("Кол-во вопросов") },
-                    modifier = Modifier.weight(1f)
-                )
-            }
             Spacer(modifier = Modifier.height(8.dp))
             Button(
-                onClick = {
-                    onAdd(
-                        title,
-                        desc,
-                        deadline,
-                        time.toIntOrNull() ?: 20,
-                        count.toIntOrNull() ?: 10
-                    )
-                },
-                modifier = Modifier.fillMaxWidth()
+                onClick = { onAdd(title, desc) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = title.isNotBlank()
             ) {
                 Text("Создать")
             }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Предмет — папка. Тесты и их параметры добавляются внутри предмета.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
