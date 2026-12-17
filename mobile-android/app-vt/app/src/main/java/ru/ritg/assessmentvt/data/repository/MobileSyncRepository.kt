@@ -900,6 +900,10 @@ class MobileSyncRepository(
     suspend fun questionGenerationStatus(jobId: String): RemoteResult<GenerationJob> =
         authorizedCall { GenerationJob.from(api.generationStatus(jobId).data) }
 
+    /** Отмена задания; уже созданные вопросы остаются в банке теста. */
+    suspend fun cancelQuestionGeneration(jobId: String): RemoteResult<GenerationJob> =
+        authorizedCall { GenerationJob.from(api.cancelGeneration(jobId).data) }
+
     /** Сохранённое задание предмета (переживает перезапуск процесса). */
     fun storedGenerationJob(subjectId: String): String? = generationJobStore.jobId(subjectId)
 

@@ -799,6 +799,30 @@ class AdminViewModel @Inject constructor(
     }
 
     /** Скрывает из UI завершённое или упавшее задание (кнопка «Скрыть» у баннера). */
+    /** Отменяет задание на сервере; созданные вопросы остаются и подтягиваются. */
+    fun cancelGeneration(subjectId: String, assessmentId: String) {
+        val job = _generationStates.value[assessmentId] ?: return
+        if (!job.isActive || job.jobId.isBlank()) return
+        viewModelScope.launch {
+            when (val remote = mobileSync.cancelQuestionGeneration(job.jobId)) {
+                is RemoteResult.Success -> {
+                    generationPollers.remove(assessmentId)?.cancel()
+                    publishGeneration(assessmentId, remote.value.copy(connectionUnstable = false))
+                    mobileSync.forgetGenerationJob(assessmentId)
+                    loadQuestionsForSubject(subjectId, assessmentId)
+                    // Воркер мог успеть сохранить ещё несколько вопросов между
+                    // группами — через пару секунд подтягиваем финальный список.
+                    delay(2000)
+                    loadQuestionsForSubject(subjectId, assessmentId)
+                    _message.value = "Генерация отменена. Уже созданные вопросы сохранены."
+                }
+
+                is RemoteResult.Failure -> _message.value = remote.message
+                else -> Unit
+            }
+        }
+    }
+
     fun dismissGeneration(subjectId: String) {
         val job = _generationStates.value[subjectId] ?: return
         // Активное задание не сбрасываем: генерация на сервере ещё идёт.

@@ -25,7 +25,8 @@ import ru.ritg.assessmentvt.data.model.GenerationJob
 fun GenerationBanner(
     job: GenerationJob,
     onOpen: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onCancel: () -> Unit = {}
 ) {
     val container = when {
         job.isFailed -> MaterialTheme.colorScheme.errorContainer
@@ -54,6 +55,7 @@ fun GenerationBanner(
                     text = when {
                         job.isFailed -> "Генерация не удалась"
                         job.isActive -> "Генерация: ${job.created} из ${job.requested}"
+                        job.isCancelled -> "Генерация отменена · создано ${job.created}"
                         else -> job.doneMessage()
                     },
                     fontSize = 12.sp,
@@ -92,6 +94,11 @@ fun GenerationBanner(
                         fontSize = 11.sp,
                         color = content
                     )
+                }
+            }
+            if (job.isActive) {
+                TextButton(onClick = onCancel) {
+                    Text("Отменить", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                 }
             }
             TextButton(onClick = onOpen) {

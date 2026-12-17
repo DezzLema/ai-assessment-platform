@@ -145,6 +145,9 @@ interface MobileApi {
     @GET("api/mobile/admin/questions/generate/{jobId}")
     suspend fun generationStatus(@Path("jobId") jobId: String): GenerationJobResponse
 
+    @POST("api/mobile/admin/questions/generate/{jobId}/cancel")
+    suspend fun cancelGeneration(@Path("jobId") jobId: String): GenerationJobResponse
+
     @PATCH("api/mobile/admin/subjects/{id}/questions/{questionId}")
     suspend fun updateQuestion(
         @Path("id") subjectId: String,

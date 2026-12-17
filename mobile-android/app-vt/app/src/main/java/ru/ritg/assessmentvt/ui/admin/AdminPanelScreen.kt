@@ -593,7 +593,8 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
                     GenerationBanner(
                         job = generationJob,
                         onOpen = { showGenerationDialog = true },
-                        onDismiss = { viewModel.dismissGeneration(test.id) }
+                        onDismiss = { viewModel.dismissGeneration(test.id) },
+                        onCancel = { viewModel.cancelGeneration(subject.subjectId, test.id) }
                     )
                 }
 

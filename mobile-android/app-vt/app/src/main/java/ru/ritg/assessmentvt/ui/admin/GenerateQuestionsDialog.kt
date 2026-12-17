@@ -3,6 +3,7 @@ package ru.ritg.assessmentvt.ui.admin
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -64,6 +65,16 @@ fun GenerateQuestionsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                if (job?.isActive == true) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.cancelGeneration(subject.subjectId, assessment.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Отменить генерацию")
+                    }
+                }
+
                 when {
                     job != null && job.isActive -> GenerationProgressBlock(job)
 
@@ -82,6 +93,15 @@ fun GenerateQuestionsDialog(
                             text = job.error ?: "Не удалось сгенерировать вопросы",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    job != null && job.isCancelled -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Генерация отменена. Уже создано вопросов: ${job.created}.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
 
