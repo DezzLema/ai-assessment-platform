@@ -69,6 +69,7 @@ import ru.ritg.assessmentvt.data.remote.MobileJson
 import ru.ritg.assessmentvt.data.remote.PromptDto
 import ru.ritg.assessmentvt.data.remote.QuestionDto
 import ru.ritg.assessmentvt.data.remote.AssessmentDto
+import ru.ritg.assessmentvt.data.remote.MaterialDto
 import ru.ritg.assessmentvt.data.remote.SubjectDto
 import ru.ritg.assessmentvt.data.remote.TokenStore
 import ru.ritg.assessmentvt.data.remote.UserDto
@@ -794,6 +795,14 @@ class MobileSyncRepository(
             )
             Unit
         }
+
+    /** Материалы, прикреплённые именно к тесту (assessment). */
+    suspend fun assessmentMaterials(
+        subjectId: String,
+        assessmentId: String
+    ): RemoteResult<List<MaterialDto>> = authorizedCall {
+        api.subjectMaterials(subjectId, assessmentId).data
+    }
 
     suspend fun deleteMaterial(materialId: String): RemoteResult<Unit> = authorizedCall {
         api.deleteMaterial(materialId)

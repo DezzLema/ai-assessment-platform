@@ -661,13 +661,22 @@ fun AssessmentManagerDialog(
     onClose: () -> Unit
 ) {
     val assessmentsBySubject by viewModel.assessments.collectAsState()
+    val materialsByAssessment by viewModel.assessmentMaterials.collectAsState()
+    // Тест по умолчанию — служебная обёртка предмета, в списке тестов не нужен.
     val tests = assessmentsBySubject[subject.subjectId].orEmpty()
+        .filterNot { it.isDefault }
     var editing by remember { mutableStateOf<AssessmentEntity?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var uploadTarget by remember { mutableStateOf<AssessmentEntity?>(null) }
 
     LaunchedEffect(subject.subjectId) {
         viewModel.loadAssessments(subject.subjectId)
+    }
+
+    LaunchedEffect(tests.map { it.id }) {
+        tests.forEach { test ->
+            viewModel.loadAssessmentMaterials(subject.subjectId, test.id)
+        }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -726,6 +735,59 @@ fun AssessmentManagerDialog(
                                     contentDescription = "Удалить тест",
                                     tint = MaterialTheme.colorScheme.error
                                 )
+                            }
+                        }
+
+                        val attached = materialsByAssessment[test.id].orEmpty()
+                        if (attached.isNotEmpty()) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                attached.forEach { material ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Default.AttachFile,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                material.originalName,
+                                                fontSize = 11.sp,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                "${(material.sizeBytes / 1024).coerceAtLeast(1)} КБ · ${material.status}",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                viewModel.deleteAssessmentMaterial(
+                                                    subject.subjectId,
+                                                    test.id,
+                                                    material.id
+                                                )
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Удалить материал",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

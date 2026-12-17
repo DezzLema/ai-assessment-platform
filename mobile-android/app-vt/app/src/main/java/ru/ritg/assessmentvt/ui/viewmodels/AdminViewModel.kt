@@ -37,6 +37,7 @@ import ru.ritg.assessmentvt.data.remote.AssessmentDto
 import ru.ritg.assessmentvt.data.model.GenerationPolling
 import ru.ritg.assessmentvt.data.repository.RemoteTime
 import ru.ritg.assessmentvt.data.repository.AuditRepository
+import ru.ritg.assessmentvt.data.remote.MaterialDto
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.RemoteResult
 import ru.ritg.assessmentvt.data.repository.UserAdminRepository
@@ -85,6 +86,11 @@ class AdminViewModel @Inject constructor(
 
     private val _questions = MutableStateFlow<List<QuestionEntity>>(emptyList())
     val questions: StateFlow<List<QuestionEntity>> = _questions
+
+    /** Материалы тестов: assessmentId -> список файлов. */
+    private val _assessmentMaterials = MutableStateFlow<Map<String, List<MaterialDto>>>(emptyMap())
+    val assessmentMaterials: StateFlow<Map<String, List<MaterialDto>>> =
+        _assessmentMaterials.asStateFlow()
 
     private val _materialsState = MutableStateFlow(MaterialsUiState())
     val materialsState: StateFlow<MaterialsUiState> = _materialsState.asStateFlow()
@@ -342,6 +348,7 @@ class AdminViewModel @Inject constructor(
 
                         else -> {
                             materialDao.insert(material)
+                            loadAssessmentMaterials(subjectId, assessmentId)
                             _message.value = "Материал прикреплён к тесту"
                         }
                     }
@@ -353,6 +360,33 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    fun loadAssessmentMaterials(subjectId: String, assessmentId: String) {
+        viewModelScope.launch {
+            when (val remote = mobileSync.assessmentMaterials(subjectId, assessmentId)) {
+                is RemoteResult.Failure -> _message.value = remote.message
+                is RemoteResult.Success -> _assessmentMaterials.update {
+                    it + (assessmentId to remote.value)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun deleteAssessmentMaterial(subjectId: String, assessmentId: String, materialId: String) {
+        viewModelScope.launch {
+            when (val remote = mobileSync.deleteMaterial(materialId)) {
+                is RemoteResult.Failure -> {
+                    _message.value = remote.message
+                    return@launch
+                }
+
+                else -> Unit
+            }
+            loadAssessmentMaterials(subjectId, assessmentId)
+            _message.value = "Материал удалён"
+        }
+    }
+
     private suspend fun upsertAssessment(dto: AssessmentDto) {
         val existing = subjectDao.assessmentById(dto.id)
         val now = nowMillis()
@@ -361,11 +395,13 @@ class AdminViewModel @Inject constructor(
             AssessmentEntity(
                 id = dto.id,
                 subjectId = dto.subjectId ?: existing?.subjectId ?: return,
+                isDefault = dto.isDefault,
                 title = dto.name.ifBlank { existing?.title ?: "Тест" },
                 description = dto.description ?: existing?.description,
                 type = AssessmentType.TEST,
                 status = AssessmentStatus.fromWire(dto.status),
                 questionsCount = dto.questionsCount.coerceAtLeast(1),
+                questionsTotal = dto.questionsTotal,
                 durationMinutes = dto.durationMinutes.coerceAtLeast(1),
                 availableFrom = RemoteTime.toMillis(dto.availableFrom) ?: existing?.availableFrom,
                 availableUntil = RemoteTime.toMillis(dto.availableUntil) ?: existing?.availableUntil,

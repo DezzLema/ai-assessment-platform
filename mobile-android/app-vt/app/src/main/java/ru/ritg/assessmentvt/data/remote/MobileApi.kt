@@ -13,6 +13,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
+import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 /**
@@ -55,7 +56,10 @@ interface MobileApi {
 
     /** Материалы предмета, доступные студенту (только опубликованный активный предмет). */
     @GET("api/mobile/subjects/{id}/materials")
-    suspend fun subjectMaterials(@Path("id") subjectId: String): MaterialsResponse
+    suspend fun subjectMaterials(
+        @Path("id") subjectId: String,
+        @Query("assessment_id") assessmentId: String? = null
+    ): MaterialsResponse
 
     /** Скачивание файла материала: студенту — только материалы доступных предметов. */
     @Streaming
