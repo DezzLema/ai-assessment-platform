@@ -381,6 +381,17 @@ fun ExamScreen(
                 Text("Журнал диалога", fontSize = 14.sp)
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = viewModel::refreshResult,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, primaryBlue),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryBlue)
+            ) {
+                Text("Обновить результат с сервера", fontSize = 13.sp)
+            }
+
             state.errorMessage?.let { message ->
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(

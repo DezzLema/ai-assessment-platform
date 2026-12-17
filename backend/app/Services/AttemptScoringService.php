@@ -121,16 +121,43 @@ class AttemptScoringService
             ];
         }
 
-        try {
-            $response = $this->aiAgent->gradeAnswer([
-                'question' => [
-                    'question' => $question->text,
-                    'points' => $payloadPoints,
-                ],
-                'answer' => $answer,
-            ]);
-        } catch (Throwable) {
-            return null;
+        $response = null;
+        $lastError = null;
+
+        // Облачный провайдер иногда отвечает 503 на серию запросов подряд.
+        // Повторяем с паузой, чтобы не превращать временный сбой в нулевой балл.
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            try {
+                $response = $this->aiAgent->gradeAnswer([
+                    'question' => [
+                        'question' => $question->text,
+                        'points' => $payloadPoints,
+                    ],
+                    'answer' => $answer,
+                ]);
+                $lastError = null;
+                break;
+            } catch (Throwable $error) {
+                $lastError = $error;
+                if ($attempt < 3) {
+                    usleep(700000 * $attempt);
+                }
+            }
+        }
+
+        if ($lastError !== null || $response === null) {
+            report($lastError ?? new \RuntimeException('ИИ не вернул ответ при проверке.'));
+
+            // Не подменяем сбой модели нулём: помечаем ответ как ожидающий
+            // проверки, чтобы студент не получил ложную двойку.
+            $question->forceFill([
+                'score' => null,
+                'feedback' => 'Не удалось автоматически проверить ответ. '
+                    .'Попытка отправлена на проверку.',
+                'point_results' => [],
+            ])->save();
+
+            return $question->refresh();
         }
 
         $data = $response['data'] ?? null;

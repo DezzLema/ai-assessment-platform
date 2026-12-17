@@ -275,6 +275,26 @@ class ExamRepository(
      * Локально баллы не считаются: до ответа сервера каждый ответ помечен
      * «Ожидает проверки», а итоговый балл появляется только из ответа сервера.
      */
+    /**
+     * Перечитывает итог попытки с сервера. Нужно, если первая отправка совпала
+     * со сбоем облачной модели и локально остался ноль, а сервер позже
+     * пересчитал баллы.
+     */
+    suspend fun refreshResult(attemptId: String): FinishExamOutcome {
+        val attempt = attemptDao.attemptById(attemptId)
+            ?: return FinishExamOutcome.Failure("Попытка не найдена")
+
+        val remote = mobileSync?.refreshAttemptFromServer(attemptId)
+            ?: return FinishExamOutcome.Failure("Синхронизация недоступна")
+
+        if (remote is RemoteResult.Failure) {
+            return FinishExamOutcome.Failure(remote.message)
+        }
+
+        val refreshed = attemptDao.attemptById(attemptId) ?: attempt
+        return FinishExamOutcome.Success(refreshed, storedOutcomes(attemptId))
+    }
+
     suspend fun finish(attemptId: String): FinishExamOutcome {
         val attempt = attemptDao.attemptById(attemptId)
             ?: return FinishExamOutcome.Failure("Попытка не найдена")
@@ -518,7 +538,7 @@ class ExamRepository(
      * кэш используется только когда сервер недоступен (офлайн-режим).
      */
     private suspend fun questionsForAttempt(assessment: AssessmentEntity): List<QuestionEntity> {
-        val remote = mobileSync?.loadExamQuestions(assessment.subjectId)
+        val remote = mobileSync?.loadExamQuestions(assessment.subjectId, assessment.id)
         val bank = when (remote) {
             is RemoteResult.Success -> remote.value
             else -> questionsForAssessment(assessment)

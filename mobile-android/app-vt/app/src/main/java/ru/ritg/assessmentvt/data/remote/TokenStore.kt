@@ -10,6 +10,12 @@ import androidx.security.crypto.MasterKey
  */
 class TokenStore(context: Context) {
 
+    /**
+     * При отказе KeyStore токен живёт только в памяти до перезапуска:
+     * plaintext-фолбэк в SharedPreferences недопустим для магазинов.
+     */
+    private var memoryToken: String? = null
+
     private val prefs = runCatching {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -22,20 +28,19 @@ class TokenStore(context: Context) {
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
-    }.getOrElse {
-        // На устройствах без рабочего KeyStore приложение не должно падать:
-        // сессия будет жить только до перезапуска.
-        context.getSharedPreferences("mobile_auth_fallback", Context.MODE_PRIVATE)
-    }
+    }.getOrNull()
 
-    fun token(): String? = prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() }
+    fun token(): String? =
+        (prefs?.getString(KEY_TOKEN, null) ?: memoryToken)?.takeIf { it.isNotBlank() }
 
     fun save(token: String) {
-        prefs.edit().putString(KEY_TOKEN, token).apply()
+        memoryToken = token
+        prefs?.edit()?.putString(KEY_TOKEN, token)?.apply()
     }
 
     fun clear() {
-        prefs.edit().remove(KEY_TOKEN).apply()
+        memoryToken = null
+        prefs?.edit()?.remove(KEY_TOKEN)?.apply()
     }
 
     fun hasToken(): Boolean = token() != null
