@@ -147,7 +147,17 @@ class AttemptScoringService
 
         if ($lastError !== null || $response === null) {
             report($lastError ?? new \RuntimeException('ИИ не вернул ответ при проверке.'));
-            return null;
+
+            // Не подменяем сбой модели нулём: помечаем ответ как ожидающий
+            // проверки, чтобы студент не получил ложную двойку.
+            $question->forceFill([
+                'score' => null,
+                'feedback' => 'Не удалось автоматически проверить ответ. '
+                    .'Попытка отправлена на проверку.',
+                'point_results' => [],
+            ])->save();
+
+            return $question->refresh();
         }
 
         $data = $response['data'] ?? null;
