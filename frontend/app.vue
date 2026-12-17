@@ -140,6 +140,16 @@ const generationCollapsed = ref(false)
 const generationWarning = ref('')
 
 // Навигация по экранам в стиле Android: один экран — одна задача.
+const SECTION_STORAGE_KEY = 'aiplat.section'
+const PERSISTED_SECTIONS = [
+  'home',
+  'profile',
+  'results',
+  'admin-users',
+  'admin-subjects',
+  'admin-questions',
+  'ai',
+]
 const screen = ref('home')
 const profile = ref(null)
 const profileLoading = ref(false)
@@ -305,7 +315,6 @@ const subjectForm = reactive({
   available_until: '',
   duration_minutes: 20,
   questions_count: 10,
-  passing_score: 60,
 })
 
 const assessmentForm = reactive({
@@ -318,7 +327,6 @@ const assessmentForm = reactive({
   status: 'published',
   duration_minutes: 20,
   questions_count: 10,
-  passing_score: 60,
   max_attempts: '',
   available_from: '',
   available_until: '',
@@ -532,7 +540,6 @@ function normalizeAssessment(raw) {
     durationMinutes: Number(duration) || 20,
     questionsCount: Number(raw.questionsCount ?? raw.questions_count ?? 10) || 10,
     timezone: raw.timezone || 'Europe/Moscow',
-    passingScore: Number(raw.passingScore ?? raw.passing_score ?? 60),
     maxAttempts: maxAttempts === null || maxAttempts === undefined || maxAttempts === ''
       ? null
       : Number(maxAttempts),
@@ -571,7 +578,6 @@ function subjectAssessments(subject) {
     availableUntil: subject.available_until,
     durationMinutes: subject.duration_minutes,
     questionsCount: subject.questions_count,
-    passingScore: subject.passing_score,
     maxAttempts: subject.max_attempts,
     shuffleQuestions: subject.shuffle_questions,
     showResultsImmediately: subject.show_results_immediately,
@@ -656,7 +662,6 @@ function resetAssessmentForm() {
   assessmentForm.status = 'published'
   assessmentForm.duration_minutes = 20
   assessmentForm.questions_count = 10
-  assessmentForm.passing_score = 60
   assessmentForm.max_attempts = ''
   assessmentForm.available_from = ''
   assessmentForm.available_until = ''
@@ -688,7 +693,6 @@ function openAssessmentEdit(subject, assessment) {
   assessmentForm.status = assessment.status || 'published'
   assessmentForm.duration_minutes = assessment.durationMinutes
   assessmentForm.questions_count = assessment.questionsCount
-  assessmentForm.passing_score = assessment.passingScore
   assessmentForm.max_attempts = assessment.maxAttempts ?? ''
   assessmentForm.available_until = toDateTimeLocal(assessment.availableUntil)
   assessmentForm.shuffle_questions = assessment.shuffleQuestions
@@ -728,7 +732,6 @@ async function saveAssessment() {
     status: assessmentForm.status,
     duration_minutes: Number(assessmentForm.duration_minutes) || 20,
     questions_count: Math.max(1, Number(assessmentForm.questions_count) || 10),
-    passing_score: Math.min(100, Math.max(0, Number(assessmentForm.passing_score) || 0)),
     max_attempts: assessmentForm.max_attempts === '' ? null : Number(assessmentForm.max_attempts),
     available_from: null,
     available_until: fromDateTimeLocal(assessmentForm.available_until),
@@ -2446,7 +2449,6 @@ function resetSubjectForm() {
   subjectForm.available_until = ''
   subjectForm.duration_minutes = 20
   subjectForm.questions_count = 10
-  subjectForm.passing_score = 60
 }
 
 function openSubjectCreate() {
@@ -2470,7 +2472,6 @@ function editSubject(subject) {
   subjectForm.available_until = toDateTimeLocal(subject.available_until)
   subjectForm.duration_minutes = subject.duration_minutes ?? 20
   subjectForm.questions_count = subject.questions_count ?? 10
-  subjectForm.passing_score = subject.passing_score ?? 60
   subjectDialogOpen.value = true
   message.value = ''
   errorMessage.value = ''
@@ -2690,6 +2691,7 @@ async function login() {
     })
 
     user.value = result.data
+    applyDefaultScreen()
     await loadWorkspace()
     await restoreExam()
     startAutoRefresh()
@@ -2764,6 +2766,7 @@ async function verifyRegistration() {
     })
 
     user.value = result.data
+    applyDefaultScreen()
     await loadWorkspace()
     startAutoRefresh()
     message.value = result.message
@@ -2799,6 +2802,7 @@ async function logout() {
     stopDictation()
     stopSpeaking()
     persistExamId(null)
+    clearPersistedSection()
 
     user.value = null
     subjects.value = []
@@ -2906,14 +2910,62 @@ function goScreen(next) {
 }
 
 function applyDefaultScreen() {
-  if (isManager.value && ['home', 'profile'].includes(screen.value)) {
-    screen.value = 'admin-users'
+  const saved = readPersistedSection()
+
+  if (saved && sectionAllowed(saved)) {
+    screen.value = saved
   }
 
-  if (screen.value === 'ai' && !isAdmin.value) {
-    screen.value = 'admin-users'
+  if (!sectionAllowed(screen.value)) {
+    screen.value = isManager.value ? 'admin-users' : 'home'
+  }
+
+  if (user.value && PERSISTED_SECTIONS.includes(screen.value)) {
+    persistSection(screen.value)
   }
 }
+
+function sectionAllowed(value) {
+  if (!user.value) return false
+
+  if (isManager.value) {
+    return ['admin-users', 'admin-subjects', 'admin-questions', 'results'].includes(value)
+      || (isAdmin.value && value === 'ai')
+  }
+
+  return ['home', 'profile', 'results'].includes(value)
+}
+
+function readPersistedSection() {
+  if (typeof window === 'undefined') return ''
+
+  try {
+    const saved = window.localStorage.getItem(SECTION_STORAGE_KEY)
+    return PERSISTED_SECTIONS.includes(saved) ? saved : ''
+  } catch {
+    return ''
+  }
+}
+
+function persistSection(value) {
+  try {
+    window.localStorage.setItem(SECTION_STORAGE_KEY, value)
+  } catch {
+    // localStorage может быть недоступен — раздел просто не восстановится.
+  }
+}
+
+function clearPersistedSection() {
+  try {
+    window.localStorage.removeItem(SECTION_STORAGE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+watch(screen, (value) => {
+  if (user.value && PERSISTED_SECTIONS.includes(value)) persistSection(value)
+})
 
 const profileInitials = computed(() => {
   const source = (profile.value?.fullName || user.value?.name || '').trim()
@@ -4176,7 +4228,6 @@ onBeforeUnmount(() => {
                         Вопросов: {{ assessment.questionsTotal }}
                         · В попытке: {{ assessment.questionsCount }}
                         · Время: {{ assessment.durationMinutes }} мин
-                        · Порог: {{ assessment.passingScore }}%
                       </p>
                       <p v-if="assessment.availableUntil" class="muted">
                         Дедлайн: {{ formatDate(assessment.availableUntil) }}
