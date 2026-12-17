@@ -623,12 +623,6 @@ function syncAssessmentChoices() {
   })
 }
 
-function assessmentStatusLabel(status) {
-  if (status === 'draft') return 'Черновик'
-  if (status === 'archived') return 'Архив'
-  return 'Опубликован'
-}
-
 function assessmentQuery(assessmentId) {
   return assessmentId ? `?assessment_id=${encodeURIComponent(assessmentId)}` : ''
 }
@@ -2871,23 +2865,23 @@ function selectMode(nextMode) {
 const navItems = computed(() => {
   if (isManager.value) {
     const items = [
-      { id: 'admin-users', label: 'Пользователи', icon: '◍' },
-      { id: 'admin-subjects', label: 'Предметы', icon: '▤' },
-      { id: 'admin-questions', label: 'Вопросы', icon: '✦' },
-      { id: 'results', label: 'Результаты', icon: '◎' },
+      { id: 'admin-users', label: 'Пользователи', icon: '◍', hint: 'Доступ и роли' },
+      { id: 'admin-subjects', label: 'Предметы', icon: '▤', hint: 'Тесты и материалы' },
+      { id: 'admin-questions', label: 'Вопросы', icon: '✦', hint: 'Банк заданий' },
+      { id: 'results', label: 'Результаты', icon: '◎', hint: 'Попытки и оценки' },
     ]
 
     // Раздел ИИ — только администратор.
     if (isAdmin.value) {
-      items.push({ id: 'ai', label: 'ИИ', icon: '◇' })
+      items.push({ id: 'ai', label: 'ИИ', icon: '◇', hint: 'Модели и генерация' })
     }
 
     return items
   }
 
   return [
-    { id: 'home', label: labels.value.catalog, icon: '◧' },
-    { id: 'profile', label: 'Профиль', icon: '☺' },
+    { id: 'home', label: labels.value.catalog, icon: '◧', hint: 'Каталог и попытки' },
+    { id: 'profile', label: 'Профиль', icon: '☺', hint: 'Личные данные' },
   ]
 })
 
@@ -3583,7 +3577,11 @@ onBeforeUnmount(() => {
             @click="goScreen(item.id)"
           >
             <span class="app-nav__icon" aria-hidden="true">{{ item.icon }}</span>
-            <span>{{ item.label }}</span>
+            <span class="app-nav__body">
+              <span class="app-nav__label">{{ item.label }}</span>
+              <span class="app-nav__hint">{{ item.hint }}</span>
+            </span>
+            <span class="app-nav__arrow" aria-hidden="true">→</span>
           </button>
         </nav>
 
@@ -4173,10 +4171,6 @@ onBeforeUnmount(() => {
                     <div>
                       <p class="assessment-card__title">
                         <strong>{{ assessment.name }}</strong>
-                        <span class="assessment-chip">{{ assessmentStatusLabel(assessment.status) }}</span>
-                        <span v-if="assessment.isDefault" class="assessment-chip assessment-chip--default">
-                          По умолчанию
-                        </span>
                       </p>
                       <p class="muted">
                         Вопросов: {{ assessment.questionsTotal }}
@@ -4793,18 +4787,31 @@ onBeforeUnmount(() => {
                 <p v-if="chosenStudentAssessment(subject)?.description || subject.description">
                   {{ chosenStudentAssessment(subject)?.description || subject.description }}
                 </p>
-                <label v-if="publishedAssessments(subject).length > 1" class="subject-assessment-select">
-                  Тест
-                  <select v-model="assessmentChoices[subject.id]">
-                    <option
+                <fieldset
+                  v-if="publishedAssessments(subject).length > 1"
+                  class="assessment-choice-group"
+                >
+                  <legend>Выберите тест</legend>
+                  <div class="assessment-choice-list">
+                    <label
                       v-for="assessment in publishedAssessments(subject)"
                       :key="assessment.id"
-                      :value="assessment.id"
+                      class="assessment-choice"
+                      :class="{
+                        'assessment-choice--active':
+                          String(assessmentChoices[subject.id]) === String(assessment.id),
+                      }"
                     >
-                      {{ assessment.name }}
-                    </option>
-                  </select>
-                </label>
+                      <input
+                        v-model="assessmentChoices[subject.id]"
+                        type="radio"
+                        :name="`student-assessment-${subject.id}`"
+                        :value="assessment.id"
+                      >
+                      <span class="assessment-choice__name">{{ assessment.name }}</span>
+                    </label>
+                  </div>
+                </fieldset>
                 <p v-if="chosenStudentAssessment(subject)?.maxAttempts || subject.max_attempts" class="muted">
                   Максимум попыток: {{ chosenStudentAssessment(subject)?.maxAttempts || subject.max_attempts }}
                 </p>
@@ -5221,21 +5228,32 @@ onBeforeUnmount(() => {
                 >
                   {{ selectedDisciplineAssessment()?.description || discipline.description }}
                 </p>
-                <label v-if="disciplineAssessments.length > 1" class="discipline-assessment-select">
-                  Тест
-                  <select
-                    :value="disciplineAssessmentId"
-                    @change="selectDisciplineAssessment($event.target.value)"
-                  >
-                    <option
+                <fieldset
+                  v-if="disciplineAssessments.length > 1"
+                  class="assessment-choice-group"
+                >
+                  <legend>Выберите тест</legend>
+                  <div class="assessment-choice-list">
+                    <label
                       v-for="assessment in disciplineAssessments"
                       :key="assessment.id"
-                      :value="assessment.id"
+                      class="assessment-choice"
+                      :class="{
+                        'assessment-choice--active':
+                          String(disciplineAssessmentId) === String(assessment.id),
+                      }"
                     >
-                      {{ assessment.name }}
-                    </option>
-                  </select>
-                </label>
+                      <input
+                        type="radio"
+                        name="discipline-assessment"
+                        :value="assessment.id"
+                        :checked="String(disciplineAssessmentId) === String(assessment.id)"
+                        @change="selectDisciplineAssessment(assessment.id)"
+                      >
+                      <span class="assessment-choice__name">{{ assessment.name }}</span>
+                    </label>
+                  </div>
+                </fieldset>
               </div>
               <div class="discipline-hero__side">
                 <p v-if="disciplineBest(discipline.id, disciplineAssessmentId) !== null" class="discipline-score">
@@ -5761,63 +5779,97 @@ button:disabled {
   border-bottom: 1px solid var(--border);
 }
 
-/* Верхняя навигация в духе Android: иконка + подпись, активный пункт — синий. */
+/* Разделы — карточки: иконка, название и короткая подсказка. */
 .app-nav {
-  position: sticky;
-  max-width: none;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  gap: 6px;
-  margin: 0 calc(var(--card-pad-x) * -1);
-  padding: 10px var(--card-pad-x);
-  padding-left: max(var(--card-pad-x), env(safe-area-inset-left));
-  padding-right: max(var(--card-pad-x), env(safe-area-inset-right));
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(10px);
-  scrollbar-width: thin;
-  scroll-padding-inline: var(--card-pad-x);
-  -webkit-overflow-scrolling: touch;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 4px 0 8px;
 }
 
 .app-nav__item {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
   color: var(--muted);
   font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
+  text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease,
+    transform 0.15s ease;
 }
 
 .app-nav__item:hover {
   background: var(--surface-soft);
   color: var(--text);
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+  transform: translateY(-1px);
 }
 
 .app-nav__item.active {
-  background: var(--accent-soft);
-  color: var(--primary);
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--primary);
 }
 
 .app-nav__icon {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  font-size: 15px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--primary);
+  font-size: 17px;
+}
+
+.app-nav__item.active .app-nav__icon {
+  background: var(--primary);
+  color: var(--surface);
+}
+
+.app-nav__body {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.app-nav__label {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.app-nav__hint {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.app-nav__item.active .app-nav__label,
+.app-nav__item.active .app-nav__hint {
+  color: var(--primary);
+}
+
+.app-nav__arrow {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .screen {
@@ -5954,19 +6006,71 @@ button:disabled {
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
 }
 
-.subject-assessment-select,
-.discipline-assessment-select {
-  display: grid;
-  gap: 6px;
-  width: min(100%, 360px);
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 13px;
+/* Выбор теста — карточки вместо выпадающего списка. */
+.assessment-choice-group {
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
 }
 
-.subject-assessment-select select,
-.discipline-assessment-select select {
-  width: 100%;
+.assessment-choice-group legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.assessment-choice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.assessment-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.assessment-choice:hover {
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+  background: var(--surface-soft);
+}
+
+.assessment-choice input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.assessment-choice__name {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.assessment-choice--active {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.assessment-choice--active .assessment-choice__name {
+  color: var(--primary);
 }
 
 .assessment-block {
@@ -6024,25 +6128,6 @@ button:disabled {
 
 .assessment-card .button-row {
   margin-top: 10px;
-}
-
-.assessment-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.assessment-chip--default {
-  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
-  color: var(--primary);
 }
 
 .attempt-assessment {
@@ -6660,7 +6745,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-weight: 700;
 }
 
-button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.log-toggle)):not(:disabled):hover {
+button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.app-nav__item):not(.log-toggle)):not(:disabled):hover {
   background: var(--primary-hover);
   box-shadow: 0 5px 14px color-mix(in srgb, var(--primary) 18%, transparent);
 }
@@ -8004,7 +8089,17 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   }
 
   .app-nav {
-    gap: 5px;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 8px;
+  }
+
+  .app-nav__item {
+    gap: 9px;
+    padding: 11px 12px;
+  }
+
+  .app-nav__arrow {
+    display: none;
   }
 
   .admin-section,
@@ -8077,10 +8172,8 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
     justify-content: stretch;
   }
 
-  .subject-assessment-select,
-  .discipline-assessment-select {
-    width: 100%;
-    max-width: none;
+  .assessment-choice-list {
+    grid-template-columns: 1fr;
   }
 
   .assessment-card .button-row > button {
@@ -8218,8 +8311,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 
 /*
 |--------------------------------------------------------------------------
-| Низкий ландшафт (телефон повёрнут): экономим вертикаль и убираем
-| «прилипший» навбар, который иначе съедает половину экрана.
+| Низкий ландшафт (телефон повёрнут): экономим вертикаль.
 |--------------------------------------------------------------------------
 */
 @media (orientation: landscape) and (max-height: 540px) {
@@ -8236,10 +8328,6 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
     gap: 16px;
     padding-top: 12px;
     padding-bottom: 10px;
-  }
-
-  .app-nav {
-    position: static;
   }
 
   .welcome-block {
@@ -8349,7 +8437,7 @@ html:has(.page.theme-ritg.theme-dark) body {
   padding-right: 92px;
 }
 
-.page.theme-ritg button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.log-toggle)),
+.page.theme-ritg button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.app-nav__item):not(.log-toggle)),
 .page.theme-ritg .secondary-button,
 .page.theme-ritg .danger-button {
   min-height: 50px;
