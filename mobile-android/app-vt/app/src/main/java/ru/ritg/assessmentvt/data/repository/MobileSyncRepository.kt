@@ -811,6 +811,17 @@ class MobileSyncRepository(
         Unit
     }
 
+    /** Сохранить ключ облачной модели на сервере (пустая строка — удалить). */
+    suspend fun setAiApiKey(apiKey: String): RemoteResult<Unit> = authorizedCall {
+        api.updateAiApiKey(buildJsonObject { put("api_key", apiKey) })
+        Unit
+    }
+
+    /** Статус ключа без раскрытия самого ключа. */
+    suspend fun aiKeyStatus(): RemoteResult<AiPayloadDto> = authorizedCall {
+        api.ai().data
+    }
+
     suspend fun setAiModel(purpose: AiPurpose, modelCode: String): RemoteResult<Unit> =
         authorizedCall {
             api.updateAiSetting(

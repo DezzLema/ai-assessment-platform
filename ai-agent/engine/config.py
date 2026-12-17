@@ -9,6 +9,7 @@
 """
 
 import os
+from contextvars import ContextVar
 
 
 def _int(name: str, default: int) -> int:
@@ -29,6 +30,20 @@ def _float(name: str, default: float) -> float:
 API_URL = os.getenv("LLM_API_URL", "https://openai.bothub.chat/v1")
 MODEL = os.getenv("LLM_MODEL", "qwen3.7-plus")
 API_KEY = os.getenv("LLM_API_KEY", "")
+# Ключ из админки приходит заголовком на время одного HTTP-запроса.
+_request_api_key: ContextVar[str | None] = ContextVar("request_api_key", default=None)
+
+
+def set_request_api_key(value: str | None):
+    return _request_api_key.set((value or "").strip() or None)
+
+
+def reset_request_api_key(token) -> None:
+    _request_api_key.reset(token)
+
+
+def current_api_key() -> str:
+    return (_request_api_key.get() or API_KEY or "").strip()
 # "schema" — JSON по схеме (response_format=json_schema), "object" — только
 # json_object. При отказе сервера от схемы клиент сам переходит на "object".
 API_JSON_MODE = os.getenv("LLM_JSON_MODE", "schema")
@@ -96,7 +111,7 @@ def resolve_model(model: str | None = None) -> str:
 
 def is_configured() -> bool:
     """Задан ли ключ доступа к облачной модели."""
-    return bool(API_KEY.strip())
+    return bool(current_api_key())
 
 
 def provider_name() -> str:

@@ -183,6 +183,9 @@ interface MobileApi {
     @PATCH("api/mobile/ai/settings")
     suspend fun updateAiSetting(@Body body: JsonObject): AiSettingResponse
 
+    @PUT("api/mobile/ai/api-key")
+    suspend fun updateAiApiKey(@Body body: JsonObject): AiKeyResponse
+
     @PUT("api/mobile/ai/prompts/{code}")
     suspend fun savePrompt(
         @Path("code") code: String,

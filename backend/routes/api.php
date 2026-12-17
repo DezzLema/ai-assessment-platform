@@ -96,6 +96,8 @@ Route::prefix('mobile')->group(function (): void {
 
         Route::get('/ai', [MobileAiController::class, 'index']);
         Route::patch('/ai/settings', [MobileAiController::class, 'updateSetting']);
+
+    Route::put('/ai/api-key', [MobileAiController::class, 'updateApiKey']);
         Route::get('/ai/prompts/{code}/versions', [MobileAiController::class, 'promptVersions']);
         Route::put('/ai/prompts/{code}', [MobileAiController::class, 'savePrompt']);
 

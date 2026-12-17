@@ -19,6 +19,15 @@ from pipeline import generate_batch, generate_question, grade_answer, skip_reaso
 
 app = FastAPI(title="AI Assessment Agent", version="1.0.0")
 
+@app.middleware("http")
+async def request_llm_api_key(request, call_next):
+    """Ключ из админки действует только на время запроса и не пишется в логи."""
+    token = config.set_request_api_key(request.headers.get("x-llm-api-key"))
+    try:
+        return await call_next(request)
+    finally:
+        config.reset_request_api_key(token)
+
 MAX_MATERIAL_BYTES = 50 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".txt", ".md", ".doc", ".docx", ".rtf", ".pdf"}
 

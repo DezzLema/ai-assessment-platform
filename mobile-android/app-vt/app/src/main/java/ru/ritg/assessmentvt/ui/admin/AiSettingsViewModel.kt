@@ -24,8 +24,11 @@ data class AiSettingsUiState(
     val evaluationModels: List<AiModelInfo> = emptyList(),
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
+    val isSavingKey: Boolean = false,
     /** Выбирать можно только модели, которые прислал сервер. */
     val canEdit: Boolean = false,
+    val hasApiKey: Boolean = false,
+    val apiKeyHint: String? = null,
     val error: String? = null,
     val status: String? = null
 )
@@ -72,6 +75,15 @@ class AiSettingsViewModel @Inject constructor(
                     is RemoteResult.Failure -> _state.update { it.copy(error = remote.message) }
                     else -> Unit
                 }
+                when (val status = mobileSync.aiKeyStatus()) {
+                    is RemoteResult.Success -> _state.update {
+                        it.copy(
+                            hasApiKey = status.value.hasApiKey,
+                            apiKeyHint = status.value.apiKeyHint
+                        )
+                    }
+                    else -> Unit
+                }
             }
 
             refreshFromDatabase()
@@ -110,6 +122,52 @@ class AiSettingsViewModel @Inject constructor(
         .filter { it.isNotBlank() }
         .joinToString(" · ")
         .ifBlank { "Модель на сервере" }
+
+    /** Сохраняет ключ на сервере; клиент его больше не хранит и не показывает. */
+    fun saveApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        if (clean.isBlank()) {
+            _state.update { it.copy(error = "Введите API-ключ") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isSavingKey = true, error = null, status = null) }
+            when (val result = mobileSync.setAiApiKey(clean)) {
+                is RemoteResult.Failure -> _state.update {
+                    it.copy(isSavingKey = false, error = result.message)
+                }
+                is RemoteResult.Skipped -> _state.update {
+                    it.copy(isSavingKey = false, error = "Нет связи с сервером. Войдите и повторите.")
+                }
+                is RemoteResult.Success -> {
+                    load()
+                    _state.update {
+                        it.copy(isSavingKey = false, status = "API-ключ сохранён на сервере")
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearApiKey() {
+        viewModelScope.launch {
+            _state.update { it.copy(isSavingKey = true, error = null, status = null) }
+            when (val result = mobileSync.setAiApiKey("")) {
+                is RemoteResult.Failure -> _state.update {
+                    it.copy(isSavingKey = false, error = result.message)
+                }
+                is RemoteResult.Skipped -> _state.update {
+                    it.copy(isSavingKey = false, error = "Нет связи с сервером. Войдите и повторите.")
+                }
+                is RemoteResult.Success -> {
+                    load()
+                    _state.update {
+                        it.copy(isSavingKey = false, status = "API-ключ удалён")
+                    }
+                }
+            }
+        }
+    }
 
     fun setGenerationModel(modelCode: String) {
         viewModelScope.launch {

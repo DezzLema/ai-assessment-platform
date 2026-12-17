@@ -152,7 +152,9 @@ data class PromptDto(
 data class AiPayloadDto(
     val models: List<AiModelDto> = emptyList(),
     val settings: List<AiSettingDto> = emptyList(),
-    val prompts: List<PromptDto> = emptyList()
+    val prompts: List<PromptDto> = emptyList(),
+    val hasApiKey: Boolean = false,
+    val apiKeyHint: String? = null
 )
 
 @Serializable
@@ -298,6 +300,14 @@ data class AttemptResponse(val data: AttemptDto)
 data class AiResponse(val data: AiPayloadDto)
 
 @Serializable
+data class AiKeyDto(
+    val hasApiKey: Boolean = false,
+    val apiKeyHint: String? = null
+)
+
+@Serializable
+data class AiKeyResponse(val data: AiKeyDto)
+
 data class AiSettingResponse(val data: AiSettingDto)
 
 @Serializable

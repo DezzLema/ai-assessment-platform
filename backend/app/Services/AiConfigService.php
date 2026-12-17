@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AiCredential;
 use App\Models\AiModel;
 use App\Models\AiModelSetting;
 use App\Models\PromptTemplate;
@@ -39,7 +40,52 @@ class AiConfigService
             'models' => $models,
             'settings' => $settings,
             'prompts' => $prompts,
+            'hasApiKey' => $this->apiKey() !== null,
+            'apiKeyHint' => $this->apiKeyHint(),
         ];
+    }
+
+    /**
+     * Ключ облачной модели для ai-agent. Приходит из БД (зашифрован),
+     * с откатом на переменную окружения LLM_API_KEY.
+     */
+    public function apiKey(): ?string
+    {
+        $credential = AiCredential::query()->where('provider', 'llm')->first();
+        $stored = $credential?->api_key;
+
+        if (is_string($stored) && trim($stored) !== '') {
+            return trim($stored);
+        }
+
+        $fallback = (string) env('LLM_API_KEY', '');
+
+        return $fallback !== '' ? $fallback : null;
+    }
+
+    /** Подсказка для админки: не раскрывает ключ, только последние 4 символа. */
+    public function apiKeyHint(): ?string
+    {
+        $key = $this->apiKey();
+
+        if ($key === null) {
+            return null;
+        }
+
+        $tail = substr($key, -4);
+
+        return $tail !== '' ? '••••'.$tail : 'задан';
+    }
+
+    /** Пустое значение очищает сохранённый ключ. */
+    public function setApiKey(?string $key, ?User $actor = null): void
+    {
+        $key = $key !== null ? trim($key) : null;
+
+        AiCredential::query()->updateOrCreate(
+            ['provider' => 'llm'],
+            ['api_key' => $key === '' ? null : $key]
+        );
     }
 
     /**
