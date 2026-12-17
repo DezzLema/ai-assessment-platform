@@ -1243,7 +1243,6 @@ const exam = reactive({
   submitting: false,
   completing: false,
   confirmOpen: false,
-  logOpen: true,
   note: '',
   noteKind: 'info',
   drafts: {},
@@ -1293,15 +1292,6 @@ function normalizeQuestion(raw, index) {
   }
 }
 
-function normalizeMessage(raw, index) {
-  return {
-    id: raw?.id ?? `message-${index}`,
-    role: raw?.role === 'user' ? 'user' : 'assistant',
-    content: raw?.content ?? raw?.text ?? '',
-    createdAt: raw?.createdAt ?? raw?.created_at ?? null,
-  }
-}
-
 function normalizeAttempt(payload) {
   const data = payload?.data ?? payload ?? {}
   const questions = Array.isArray(data.questions)
@@ -1326,9 +1316,6 @@ function normalizeAttempt(payload) {
     answeredCount,
     skippedCount,
     currentPosition: pickNumber(data.currentPosition, data.current_position),
-    messages: Array.isArray(data.messages)
-      ? data.messages.map(normalizeMessage)
-      : [],
     earnedPoints: pickNumber(data.earnedPoints, data.earned_points),
     maxPoints: pickNumber(data.maxPoints, data.max_points),
     percent: pickNumber(data.percent),
@@ -1535,7 +1522,6 @@ function hydrateExam(attempt) {
   exam.questions = attempt.questions
   exam.answeredCount = attempt.answeredCount
   exam.skippedCount = attempt.skippedCount
-  exam.messages = attempt.messages
   exam.earnedPoints = attempt.earnedPoints
   exam.maxPoints = attempt.maxPoints
   exam.percent = attempt.percent
@@ -1644,8 +1630,8 @@ async function startExam(subject, assessment = null) {
     if (!attempt.assessmentId) attempt.assessmentId = assessmentId
     hydrateExam(attempt)
 
-    // §4.1 не обязан содержать remainingSeconds/messages: если таймера нет,
-    // перечитываем попытку по §4.3, чтобы отсчёт и журнал были доступны сразу.
+    // §4.1 не обязан содержать remainingSeconds: если таймера нет,
+    // перечитываем попытку по §4.3, чтобы отсчёт и вопросы были доступны сразу.
     if (!exam.hasTimer) await refreshExamState()
 
     message.value = exam.questions.length
@@ -1675,22 +1661,12 @@ async function restoreExam() {
 
     if (attempt.status === 'in_progress') {
       hydrateExam(attempt)
-      message.value = `${labels.value.exam} восстановлена с сохранённым прогрессом.`
     } else {
       persistExamId(null)
     }
   } catch {
     persistExamId(null)
   }
-}
-
-function closeExam() {
-  exam.visible = false
-  exam.confirmOpen = false
-  // Отсчёт останавливаем: при возврате остаток времени перечитаем с сервера.
-  stopExamClock()
-  stopDictation()
-  stopSpeaking()
 }
 
 function goToQuestion(position) {
@@ -1785,24 +1761,12 @@ async function patchQuestion(body, { advance = true } = {}) {
   }
 }
 
-async function submitAnswer() {
-  if (!examCanAnswer.value) return
-
-  if (!examCurrentDraft.value.trim()) {
-    exam.note = 'Введите ответ или воспользуйтесь диктовкой.'
-    exam.noteKind = 'warning'
-    return
-  }
-
-  await patchQuestion({ answer: examCurrentDraft.value.trim() })
-}
-
 async function skipQuestion() {
   if (!examCanAnswer.value) return
 
-  // Не теряем набранный текст: сначала его нужно отправить или очистить поле.
+  // Не теряем набранный текст: сервер увидит его только при завершении.
   if (examCurrentDraft.value.trim()) {
-    exam.note = 'В поле есть ответ. Отправьте его кнопкой «Ответить» или очистите поле, чтобы пропустить вопрос.'
+    exam.note = 'В поле есть черновик ответа. Очистите поле, чтобы пропустить вопрос.'
     exam.noteKind = 'warning'
     return
   }
@@ -1858,7 +1822,8 @@ async function completeExam({ auto = false } = {}) {
 
   exam.confirmOpen = false
   exam.completing = true
-  exam.note = ''
+  message.value = ''
+  exam.note = 'Отправляем ответы на проверку…'
   exam.noteKind = 'info'
   let draftFailures = 0
 
@@ -1880,7 +1845,6 @@ async function completeExam({ auto = false } = {}) {
 
     exam.status = completed.status
     if (completed.questions.length > 0) exam.questions = completed.questions
-    if (completed.messages.length > 0) exam.messages = completed.messages
     exam.answeredCount = completed.answeredCount
     exam.skippedCount = completed.skippedCount
     exam.earnedPoints = completed.earnedPoints
@@ -1896,6 +1860,7 @@ async function completeExam({ auto = false } = {}) {
     stopSpeaking()
     persistExamId(null)
     clearExamDrafts()
+    message.value = ''
 
     exam.note = auto
       ? 'Время вышло: ответы отправлены, сервер рассчитал результат.'
@@ -1938,13 +1903,6 @@ function examErrorMessage(error) {
   if (errorStatus(error) === 404) return messages.attempt_not_found
 
   return getErrorMessage(error)
-}
-
-function onDraftKeydown(event) {
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && examCanAnswer.value) {
-    event.preventDefault()
-    submitAnswer()
-  }
 }
 
 // Применяет ответ списка попыток: данные + мета постраничной навигации.
@@ -2800,7 +2758,6 @@ async function logout() {
     exam.attemptId = null
     exam.questions = []
     exam.drafts = {}
-    exam.messages = []
     exam.percent = null
     exam.gradeCode = null
     lastSyncedAt.value = null
@@ -3274,6 +3231,7 @@ function handleVisibilityChange() {
 const voice = reactive({
   recognitionSupported: false,
   synthesisSupported: false,
+  insecureContext: false,
   listening: false,
   speaking: false,
   permission: 'prompt',
@@ -3282,16 +3240,38 @@ const voice = reactive({
 })
 
 let recognition = null
+let dictationSession = 0
 
 function detectVoiceSupport() {
   if (typeof window === 'undefined') return
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
-  voice.recognitionSupported = Boolean(Recognition)
+  voice.insecureContext = window.isSecureContext === false
+  voice.recognitionSupported = Boolean(Recognition) && !voice.insecureContext
   voice.synthesisSupported = typeof window.speechSynthesis !== 'undefined'
     && typeof window.SpeechSynthesisUtterance !== 'undefined'
 }
 
+async function syncMicrophonePermission() {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) return
+
+  try {
+    const status = await navigator.permissions.query({ name: 'microphone' })
+    voice.permission = status.state
+    status.onchange = () => {
+      voice.permission = status.state
+      if (status.state === 'granted') voice.error = ''
+    }
+  } catch {
+    // Браузер не умеет отдавать состояние разрешения — узнаем его при запуске.
+  }
+}
+
 async function requestMicrophone() {
+  if (voice.insecureContext) {
+    voice.error = 'Микрофон доступен только на странице по HTTPS или на localhost.'
+    return false
+  }
+
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     voice.error = 'Браузер не поддерживает доступ к микрофону.'
     return false
@@ -3302,34 +3282,52 @@ async function requestMicrophone() {
     stream.getTracks().forEach((track) => track.stop())
     voice.permission = 'granted'
     voice.error = ''
+    await syncMicrophonePermission()
     return true
-  } catch {
-    voice.permission = 'denied'
-    voice.error = 'Микрофон недоступен: разрешение не выдано или устройство занято.'
+  } catch (error) {
+    if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
+      voice.permission = 'denied'
+      voice.error = 'Доступ к микрофону запрещён. Разрешите его в настройках сайта и повторите.'
+    } else if (error?.name === 'NotFoundError') {
+      voice.error = 'Микрофон не найден. Подключите устройство записи и повторите.'
+    } else {
+      voice.error = 'Микрофон недоступен: устройство занято другим приложением.'
+    }
     return false
   }
 }
 
-async function toggleDictation() {
+function toggleDictation() {
   if (voice.listening) {
     stopDictation()
     return
   }
 
-  if (!voice.recognitionSupported) return
-
-  if (voice.permission !== 'granted') {
-    const granted = await requestMicrophone()
-    if (!granted) return
+  if (!voice.recognitionSupported) {
+    voice.error = voice.insecureContext
+      ? 'Голосовой ввод работает только по HTTPS или на localhost.'
+      : 'Голосовой ввод не поддерживается этим браузером.'
+    return
   }
 
+  if (voice.permission === 'denied') {
+    voice.error = 'Доступ к микрофону запрещён. Разрешите его в настройках сайта и повторите.'
+    return
+  }
+
+  // start() вызываем синхронно в обработчике клика: иначе браузер теряет
+  // user activation и отказывает в доступе к микрофону.
   startDictation()
 }
 
 function appendDictation(text) {
+  if (!examCanAnswer.value) return
+  const normalized = text.replace(/\s+/g, ' ').trim()
+  if (!normalized) return
+
   const current = exam.drafts[exam.position] ?? ''
   const separator = current && !/\s$/.test(current) ? ' ' : ''
-  exam.drafts[exam.position] = `${current}${separator}${text}`
+  exam.drafts[exam.position] = `${current}${separator}${normalized}`
   examTyping.value = true
   persistExamDrafts()
 }
@@ -3339,20 +3337,25 @@ function startDictation() {
   if (!Recognition) return
 
   stopDictation()
+  const session = ++dictationSession
+  const instance = new Recognition()
+  recognition = instance
 
-  recognition = new Recognition()
-  recognition.lang = 'ru-RU'
-  recognition.interimResults = true
-  recognition.continuous = false
-  recognition.maxAlternatives = 1
+  instance.lang = 'ru-RU'
+  instance.interimResults = true
+  instance.continuous = true
+  instance.maxAlternatives = 1
 
-  recognition.onstart = () => {
+  instance.onstart = () => {
+    if (session !== dictationSession || recognition !== instance) return
     voice.listening = true
     voice.error = ''
     voice.interim = ''
+    voice.permission = 'granted'
   }
 
-  recognition.onresult = (event) => {
+  instance.onresult = (event) => {
+    if (session !== dictationSession || recognition !== instance) return
     let finalText = ''
     let interim = ''
 
@@ -3366,7 +3369,8 @@ function startDictation() {
     if (finalText.trim()) appendDictation(finalText.trim())
   }
 
-  recognition.onerror = (event) => {
+  instance.onerror = (event) => {
+    if (session !== dictationSession || recognition !== instance) return
     voice.listening = false
     voice.interim = ''
 
@@ -3375,31 +3379,43 @@ function startDictation() {
       voice.error = 'Браузеру запрещён доступ к микрофону.'
     } else if (event.error === 'no-speech') {
       voice.error = 'Речь не распознана — попробуйте ещё раз.'
+    } else if (event.error === 'audio-capture') {
+      voice.error = 'Микрофон не найден или занят другим приложением.'
+    } else if (event.error === 'network') {
+      voice.error = 'Нет соединения с сервисом распознавания речи.'
+    } else if (event.error === 'language-not-supported') {
+      voice.error = 'Русский язык не поддерживается распознаванием в этом браузере.'
     } else {
       voice.error = 'Не удалось распознать речь. Проверьте микрофон.'
     }
   }
 
-  recognition.onend = () => {
+  instance.onend = () => {
+    if (session !== dictationSession || recognition !== instance) return
+    recognition = null
     voice.listening = false
     voice.interim = ''
   }
 
   try {
-    recognition.start()
+    instance.start()
   } catch {
+    if (session === dictationSession) recognition = null
     voice.error = 'Не удалось запустить диктовку.'
   }
 }
 
 function stopDictation() {
-  if (recognition) {
+  dictationSession += 1
+  const instance = recognition
+  recognition = null
+
+  if (instance) {
     try {
-      recognition.stop()
+      instance.stop()
     } catch {
       // Распознавание уже остановлено.
     }
-    recognition = null
   }
   voice.listening = false
   voice.interim = ''
@@ -3514,6 +3530,7 @@ function attemptGrade(attempt) {
 onMounted(async () => {
   themeMode.value = preferredTheme()
   detectVoiceSupport()
+  void syncMicrophonePermission()
   loadDirections()
 
   if (typeof document !== 'undefined') {
@@ -3710,9 +3727,6 @@ onBeforeUnmount(() => {
                 {{ examStatusText }}
               </span>
 
-              <button class="ghost-button" type="button" @click="closeExam">
-                Свернуть
-              </button>
             </div>
           </header>
 
@@ -3755,10 +3769,10 @@ onBeforeUnmount(() => {
 
               <p class="exam-question-text">{{ examQuestion.text }}</p>
 
-              <p v-if="examQuestion.score !== null" class="exam-question-score">
+              <p v-if="examFinished && examQuestion.score !== null" class="exam-question-score">
                 Балл за вопрос: {{ examQuestion.score }} из {{ examQuestion.maxScore }}
               </p>
-              <p v-if="examQuestion.feedback" class="exam-feedback">
+              <p v-if="examFinished && examQuestion.feedback" class="exam-feedback">
                 {{ examQuestion.feedback }}
               </p>
 
@@ -3774,36 +3788,47 @@ onBeforeUnmount(() => {
                   @input="onDraftInput"
                   @focus="examTyping = true"
                   @blur="examTyping = false"
-                  @keydown="onDraftKeydown"
                 />
 
                 <div class="exam-answer-foot">
-                  <span class="muted">{{ examDraftLength }} {{ pluralRu(examDraftLength, ['символ', 'символа', 'символов']) }} · Ctrl+Enter — ответить</span>
+                  <span class="muted">{{ examDraftLength }} {{ pluralRu(examDraftLength, ['символ', 'символа', 'символов']) }}</span>
 
-                  <span v-if="voice.listening" class="voice-indicator">
+                  <span v-if="voice.listening" class="voice-indicator" role="status" aria-live="polite">
                     <span class="voice-dot" aria-hidden="true" />
                     Слушаю…<span v-if="voice.interim"> {{ voice.interim }}</span>
                   </span>
-                  <span v-if="voice.error" class="voice-error">{{ voice.error }}</span>
 
                   <button
-                    v-if="voice.recognitionSupported"
                     class="secondary-button"
                     type="button"
-                    :disabled="exam.submitting"
+                    :disabled="exam.submitting || !voice.recognitionSupported"
+                    :aria-pressed="voice.listening"
                     @click="toggleDictation"
                   >
-                    {{ voice.listening ? 'Остановить диктовку' : 'Надиктовать ответ' }}
+                    {{ voice.listening ? 'Остановить голосовой ввод' : 'Голосовой ввод' }}
                   </button>
                 </div>
 
-                <p v-if="voice.recognitionSupported && voice.permission !== 'granted'" class="voice-hint">
+                <p v-if="voice.error" class="voice-error" role="alert">{{ voice.error }}</p>
+                <p v-if="!voice.recognitionSupported" class="voice-hint">
+                  <template v-if="voice.insecureContext">
+                    Голосовой ввод работает только на странице по HTTPS или на localhost.
+                  </template>
+                  <template v-else>
+                    Голосовой ввод не поддерживается этим браузером.
+                  </template>
+                  Введите ответ вручную.
+                </p>
+                <p v-else-if="voice.permission === 'prompt'" class="voice-hint">
                   Диктовка использует распознавание речи браузера. При первом запуске браузер
                   спросит разрешение на микрофон — запись обрабатывается на устройстве и не
                   отправляется на сервер платформы.
                   <button class="link-button" type="button" @click="requestMicrophone">
                     Разрешить микрофон
                   </button>
+                </p>
+                <p v-else-if="voice.permission === 'denied' && !voice.error" class="voice-hint">
+                  Доступ к микрофону запрещён. Разрешите его в настройках сайта и повторите.
                 </p>
               </template>
             </article>
@@ -3839,13 +3864,6 @@ onBeforeUnmount(() => {
                 @click="skipQuestion"
               >
                 Пропустить
-              </button>
-              <button
-                type="button"
-                :disabled="exam.submitting || !examDraftLength"
-                @click="submitAnswer"
-              >
-                {{ exam.submitting ? 'Сохраняем…' : 'Ответить' }}
               </button>
               <button
                 class="danger-button"
@@ -3967,34 +3985,6 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <!-- Журнал диалога: вопросы, ответы, комментарии проверки. -->
-          <section class="exam-log">
-            <button
-              class="log-toggle"
-              type="button"
-              :aria-expanded="exam.logOpen"
-              @click="exam.logOpen = !exam.logOpen"
-            >
-              <span>Журнал диалога</span>
-              <span class="muted">{{ exam.messages.length }} {{ pluralRu(exam.messages.length, ['запись', 'записи', 'записей']) }} · {{ exam.logOpen ? 'свернуть' : 'показать' }}</span>
-            </button>
-
-            <div v-if="exam.logOpen" class="exam-log-body">
-              <p v-if="exam.messages.length === 0" class="muted">
-                Журнал пуст: сервер ещё не прислал сообщения попытки.
-              </p>
-              <article
-                v-for="entry in exam.messages"
-                :key="entry.id"
-                class="exam-log-item"
-                :class="`exam-log-item--${entry.role}`"
-              >
-                <strong>{{ entry.role === 'user' ? 'Ответ участника' : 'Вопрос и комментарий' }}</strong>
-                <p>{{ entry.content }}</p>
-                <small>{{ formatDate(entry.createdAt) }}</small>
-              </article>
-            </div>
-          </section>
         </section>
 
         <!-- Админка и преподавательский кабинет. -->
@@ -5957,7 +5947,6 @@ button:disabled {
 
 button.icon-button,
 button.nav-cell,
-button.log-toggle,
 .attempt-card {
   min-height: 0;
 }
@@ -7415,78 +7404,6 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   white-space: pre-wrap;
 }
 
-.exam-log {
-  display: grid;
-  gap: 10px;
-}
-
-.log-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  color: var(--primary);
-  background: var(--surface);
-  font-size: 13px;
-  font-weight: 750;
-  text-align: left;
-}
-
-.log-toggle .muted {
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.exam-log-body {
-  display: grid;
-  gap: 10px;
-  max-height: 380px;
-  overflow-y: auto;
-  padding: 13px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--surface-soft);
-}
-
-.exam-log-item {
-  max-width: 88%;
-  padding: 11px 13px;
-  border: 1px solid var(--border);
-  border-radius: 11px 11px 11px 4px;
-  background: var(--surface);
-  overflow-wrap: anywhere;
-}
-
-.exam-log-item--user {
-  justify-self: end;
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-  border-radius: 11px 11px 4px 11px;
-  background: var(--surface-accent);
-}
-
-.exam-log-item strong {
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.exam-log-item p {
-  margin: 6px 0;
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-}
-
-.exam-log-item small {
-  color: var(--muted);
-  font-size: 11px;
-}
-
 /*
 |--------------------------------------------------------------------------
 | Результаты
@@ -7996,10 +7913,6 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   .nav-cell {
     width: 33px;
     min-height: 33px;
-  }
-
-  .exam-log-item {
-    max-width: 100%;
   }
 
   .exam-head-side {
