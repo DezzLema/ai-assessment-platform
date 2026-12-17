@@ -139,6 +139,17 @@ const aiGenerateNote = ref('')
 const generation = ref(null)
 const generationCollapsed = ref(false)
 const generationWarning = ref('')
+const questionsListOpen = ref(true)
+const onlyGeneratedQuestions = ref(false)
+
+const generatedQuestionsCount = computed(
+  () => adminQuestions.value.filter((question) => question.isGenerated).length,
+)
+const filteredAdminQuestions = computed(() => (
+  onlyGeneratedQuestions.value
+    ? adminQuestions.value.filter((question) => question.isGenerated)
+    : adminQuestions.value
+))
 
 // Навигация по экранам в стиле Android: один экран — одна задача.
 const SECTION_STORAGE_KEY = 'aiplat.section'
@@ -770,8 +781,8 @@ async function deleteAssessment(subject, assessment) {
   if (!window.confirm(`Удалить тест «${assessment.name}»?`)) return
 
   try {
-    await apiRequest(`/api/admin/assessments/${assessment.id}`, { method: 'DELETE' })
-    message.value = 'Тест удалён.'
+    const result = await apiRequest(`/api/admin/assessments/${assessment.id}`, { method: 'DELETE' })
+    message.value = result?.message || 'Тест удалён.'
     errorMessage.value = ''
     await Promise.all([loadAdminSubjects({ silent: true }), loadSubjects({ silent: true })])
 
@@ -1087,6 +1098,7 @@ async function pollGeneration() {
         questionsSubjectId.value === job.subjectId
         && (!job.assessmentId || questionsAssessmentId.value === job.assessmentId)
       ) {
+        questionsListOpen.value = true
         await loadQuestions(job.subjectId, { silent: true })
       }
 
@@ -1100,6 +1112,7 @@ async function pollGeneration() {
         questionsSubjectId.value === job.subjectId
         && (!job.assessmentId || questionsAssessmentId.value === job.assessmentId)
       ) {
+        questionsListOpen.value = true
         await loadQuestions(job.subjectId, { silent: true })
       }
 
@@ -1236,6 +1249,9 @@ const exam = reactive({
   needsReview: false,
   userName: '',
   userEmail: '',
+  // Откуда открыта попытка: из каталога (home) или из раздела «Результаты».
+  // Кнопка возврата ведёт туда, откуда пришли.
+  origin: 'home',
   readOnly: false,
   submitting: false,
   completing: false,
@@ -1567,6 +1583,9 @@ async function openAttempt(summary) {
   const id = attemptRouteId(summary)
   if (!id || exam.loading) return
 
+  // Запоминаем раздел, из которого открыли попытку, чтобы «Назад»
+  // вернул туда же (каталог или «Результаты»).
+  exam.origin = screen.value === 'results' ? 'results' : 'home'
   exam.loading = true
   errorMessage.value = ''
 
@@ -1882,6 +1901,10 @@ async function completeExam({ auto = false } = {}) {
 }
 
 function returnToDisciplines() {
+  // «Назад» возвращает в тот раздел, откуда открыли попытку:
+  // из «Результатов» — в «Результаты», иначе — в каталог дисциплин.
+  const backToResults = exam.origin === 'results'
+
   stopExamClock()
   stopDictation()
   stopSpeaking()
@@ -1913,8 +1936,11 @@ function returnToDisciplines() {
   exam.confirmOpen = false
   exam.note = ''
   exam.drafts = {}
+  exam.origin = 'home'
 
-  goScreen('home')
+  goScreen(backToResults ? 'results' : 'home')
+
+  if (backToResults) loadAttempts({ silent: true })
 }
 
 function examErrorMessage(error) {
@@ -2573,7 +2599,7 @@ async function deleteSubject(subject) {
   if (busy.value || !isAdmin.value) return
 
   const confirmed = window.confirm(
-    `Удалить предмет «${subject.name}»? Это действие нельзя отменить.`,
+    `Удалить предмет «${subject.name}»? Если у него уже есть попытки, предмет будет перемещён в архив, чтобы сохранить историю.`,
   )
   if (!confirmed) return
 
@@ -2582,9 +2608,9 @@ async function deleteSubject(subject) {
   errorMessage.value = ''
 
   try {
-    await apiRequest(`/api/admin/subjects/${subject.id}`, { method: 'DELETE' })
+    const result = await apiRequest(`/api/admin/subjects/${subject.id}`, { method: 'DELETE' })
     await Promise.all([loadAdminSubjects(), loadSubjects(), loadStats()])
-    message.value = 'Предмет удалён.'
+    message.value = result?.message || 'Предмет удалён.'
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -3990,7 +4016,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="exam-result-actions">
               <button type="button" class="secondary-button" @click="returnToDisciplines">
-                Вернуться в раздел «{{ labels.catalog }}»
+                {{ exam.origin === 'results' ? 'Назад' : `Вернуться в раздел «${labels.catalog}»` }}
               </button>
             </div>
           </section>
@@ -4182,6 +4208,9 @@ onBeforeUnmount(() => {
                         Вопросов: {{ assessment.questionsTotal }}
                         · В попытке: {{ assessment.questionsCount }}
                         · Время: {{ assessment.durationMinutes }} мин
+                        · {{ assessment.status === 'archived'
+                          ? 'в архиве'
+                          : assessment.status === 'draft' ? 'черновик' : 'опубликован' }}
                       </p>
                       <p v-if="assessment.availableUntil" class="muted">
                         Дедлайн: {{ formatDate(assessment.availableUntil) }}
@@ -4197,6 +4226,7 @@ onBeforeUnmount(() => {
                         Изменить
                       </button>
                       <button
+                        v-if="assessment.status !== 'archived'"
                         class="danger-button"
                         type="button"
                         :disabled="busy || assessment.isDefault || !assessment.id"
@@ -4552,15 +4582,105 @@ onBeforeUnmount(() => {
                       {{ generationWarning }}
                     </p>
                     <span v-else class="generation-chip">{{ generationLabel }}</span>
-                    <button type="button" class="ghost" @click="generationCollapsed = !generationCollapsed">
+                    <button
+                      type="button"
+                      class="ghost generation-action"
+                      @click="generationCollapsed = !generationCollapsed"
+                    >
                       {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
                     </button>
-                    <button type="button" class="ghost" @click="cancelQuestionGeneration">
+                    <button
+                      type="button"
+                      class="ghost generation-action"
+                      @click="cancelQuestionGeneration"
+                    >
                       Отменить
                     </button>
                   </template>
 
                   <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
+                </div>
+
+                <div class="bank-questions">
+                  <div class="bank-questions__head">
+                    <div>
+                      <h4>
+                        Вопросы в банке
+                        <span class="bank-questions__count">{{ adminQuestions.length }}</span>
+                      </h4>
+                      <p class="muted">
+                        <template v-if="generatedQuestionsCount">
+                          Сгенерировано ИИ: {{ generatedQuestionsCount }}.
+                        </template>
+                        Нажмите на вопрос, чтобы увидеть критерии оценивания.
+                      </p>
+                    </div>
+                    <div class="bank-questions__actions">
+                      <label v-if="adminQuestions.length" class="bank-questions__filter">
+                        <input v-model="onlyGeneratedQuestions" type="checkbox">
+                        Только ИИ
+                      </label>
+                      <button
+                        type="button"
+                        class="ghost"
+                        @click="questionsListOpen = !questionsListOpen"
+                      >
+                        {{ questionsListOpen ? 'Скрыть список' : 'Просмотреть вопросы' }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div v-if="questionsListOpen" class="bank-questions__body">
+                    <p v-if="!filteredAdminQuestions.length" class="muted bank-questions__empty">
+                      <template v-if="!adminQuestions.length">
+                        В банке пока нет вопросов. Сгенерируйте первые — они появятся здесь
+                        сразу после завершения.
+                      </template>
+                      <template v-else>
+                        Сгенерированных ИИ вопросов пока нет. Снимите фильтр, чтобы увидеть
+                        весь банк.
+                      </template>
+                    </p>
+
+                    <details
+                      v-for="(question, index) in filteredAdminQuestions"
+                      :key="question.id || index"
+                      class="bank-question"
+                      :open="index === 0"
+                    >
+                      <summary>
+                        <span class="bank-question__position">{{ index + 1 }}</span>
+                        <span class="bank-question__title">{{ question.text }}</span>
+                        <span class="bank-question__meta">
+                          <span v-if="question.isGenerated" class="bank-question__badge">ИИ</span>
+                          <span class="bank-question__score">
+                            {{ question.maxScore }}
+                            {{ pluralRu(question.maxScore, ['балл', 'балла', 'баллов']) }}
+                          </span>
+                        </span>
+                      </summary>
+
+                      <div class="bank-question__details">
+                        <p v-if="question.explanation">
+                          <strong>Пояснение.</strong> {{ question.explanation }}
+                        </p>
+
+                        <template v-if="question.points?.length">
+                          <p class="bank-question__label">Критерии оценивания</p>
+                          <ul class="bank-question__points">
+                            <li v-for="point in question.points" :key="point.position">
+                              {{ point.text }}
+                              <span v-if="point.weight" class="muted">— вес {{ point.weight }}</span>
+                              <blockquote v-if="point.quote" class="bank-question__quote">
+                                {{ point.quote }}
+                              </blockquote>
+                            </li>
+                          </ul>
+                        </template>
+                        <p v-else class="muted">Критерии оценивания не заданы.</p>
+                      </div>
+                    </details>
+                  </div>
                 </div>
               </div>
             </div>
@@ -5648,8 +5768,8 @@ button:disabled {
 }
 
 .screen--profile .profile-card {
-  justify-content: center;
-  text-align: center;
+  justify-content: flex-start;
+  text-align: left;
 }
 
 .screen--profile .profile-card > div:last-child {
@@ -6388,6 +6508,215 @@ button.nav-cell,
 .ai-generate .ghost {
   background: transparent;
   border: 1px solid var(--border);
+}
+
+.ai-generate .ghost.generation-action {
+  color: #fff;
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.ai-generate .ghost.generation-action:not(:disabled):hover {
+  color: #fff;
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.bank-questions {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+
+.bank-questions__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bank-questions__head h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+}
+
+.bank-questions__head p {
+  margin: 4px 0 0;
+}
+
+.bank-questions__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.bank-questions__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bank-questions__actions .ghost {
+  background: transparent;
+  border: 1px solid var(--border);
+}
+
+.bank-questions__filter {
+  display: flex;
+  grid-template-columns: none;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.bank-questions__filter input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.bank-questions__body {
+  display: grid;
+  gap: 8px;
+  max-height: min(48vh, 520px);
+  padding: 14px;
+  overflow: auto;
+}
+
+.bank-questions__empty {
+  margin: 0;
+}
+
+.bank-question {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.bank-question summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.bank-question summary::-webkit-details-marker {
+  display: none;
+}
+
+.bank-question summary::after {
+  content: '▾';
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 0.2s ease;
+}
+
+.bank-question[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.bank-question__position {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bank-question__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.bank-question__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.bank-question__badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 15%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.bank-question__score {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bank-question__details {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 12px 46px;
+  font-size: 13px;
+}
+
+.bank-question__details p {
+  margin: 0;
+}
+
+.bank-question__label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.bank-question__points {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.bank-question__points li {
+  overflow-wrap: anywhere;
+}
+
+.bank-question__quote {
+  margin: 6px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .subject-form {
@@ -8059,6 +8388,11 @@ html:has(.page.theme-ritg.theme-dark) body {
 .page.theme-ritg .danger-button {
   min-height: 50px;
   border-radius: 999px;
+}
+
+.page.theme-ritg .tabs button {
+  min-height: 44px;
+  border-radius: 8px;
 }
 
 .page.theme-ritg .secondary-button {

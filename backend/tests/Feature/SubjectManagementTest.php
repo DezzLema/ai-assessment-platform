@@ -265,7 +265,7 @@ class SubjectManagementTest extends TestCase
         $this->assertDatabaseMissing('subjects', ['id' => $subject->id]);
     }
 
-    public function test_admin_cannot_delete_subject_with_attempts(): void
+    public function test_admin_archives_subject_with_attempts_instead_of_deleting(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
         $student = User::factory()->create();
@@ -274,7 +274,7 @@ class SubjectManagementTest extends TestCase
             'name' => 'Предмет с попыткой',
         ]);
 
-        $student->assessmentAttempts()->create([
+        $attempt = $student->assessmentAttempts()->create([
             'subject_id' => $subject->id,
             'status' => 'in_progress',
             'started_at' => now(),
@@ -282,11 +282,23 @@ class SubjectManagementTest extends TestCase
 
         $this->actingAs($admin)
             ->deleteJson("/api/admin/subjects/{$subject->id}")
-            ->assertUnprocessable();
+            ->assertOk()
+            ->assertJsonPath('archived', true)
+            ->assertJsonPath('message', 'Предмет отправлен в архив: у него есть попытки.');
 
         $this->assertDatabaseHas('subjects', [
             'id' => $subject->id,
+            'status' => 'archived',
         ]);
+        $this->assertNotNull($subject->fresh()->deleted_at);
+        $this->assertFalse($subject->fresh()->is_active);
+        $this->assertDatabaseHas('assessment_attempts', ['id' => $attempt->id]);
+
+        // Архивный предмет пропадает из списка предметов.
+        $subjectIds = collect($this->getJson('/api/admin/subjects')->json('data'))
+            ->pluck('id')
+            ->all();
+        $this->assertNotContains($subject->id, $subjectIds);
     }
 
     public function test_regular_user_cannot_manage_subjects(): void

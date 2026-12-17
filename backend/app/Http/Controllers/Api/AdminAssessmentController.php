@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Concerns\EnsuresRoles;
 use App\Http\Controllers\Concerns\ResolvesAssessments;
 use App\Http\Controllers\Controller;
+use App\Models\Assessment;
 use App\Services\AssessmentService;
 use App\Support\MobilePresenter;
 use Illuminate\Http\JsonResponse;
@@ -75,9 +76,29 @@ class AdminAssessmentController extends Controller
         $this->ensureManager($request);
 
         $model = $this->resolveAssessment($assessment);
+
+        /*
+         * У теста уже есть попытки — удалять его нельзя: результаты и история
+         * студентов должны сохраниться. Вместо удаления переводим тест в архив:
+         * он пропадает из каталога студентов, но остаётся в админке с пометкой.
+         */
+        if (! $model->is_default && $model->attempts()->exists()) {
+            $model->forceFill([
+                'status' => Assessment::STATUS_ARCHIVED,
+                'published_at' => null,
+            ])->save();
+
+            return response()->json([
+                'message' => 'У теста есть попытки, поэтому он отправлен в архив — результаты студентов сохранены.',
+                'archived' => true,
+                'data' => MobilePresenter::assessment($model),
+            ]);
+        }
+
+        // Тест по умолчанию удалять нельзя — сервис вернёт 422 с объяснением.
         $assessments->delete($model);
 
-        return response()->json(['message' => 'Тест удалён.']);
+        return response()->json(['message' => 'Тест удалён.', 'archived' => false]);
     }
 
 }

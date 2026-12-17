@@ -366,25 +366,48 @@ class SubjectController extends Controller
         ], 201);
     }
 
-    public function destroy(Request $request, Subject $subject): JsonResponse
+    public function destroy(Request $request, Subject $subject, AuditLogger $audit): JsonResponse
     {
         $this->ensureAdmin($request);
 
+        $before = ['title' => $subject->name];
+
         if ($subject->attempts()->exists()) {
-            throw ValidationException::withMessages([
-                'subject' => [
-                    'У предмета уже есть попытки. Вместо удаления деактивируйте его.',
-                ],
-            ]);
+            // Историю попыток нельзя терять: предмет уходит в архив и
+            // пропадает из списков, как это уже делает мобильный API.
+            $subject->forceFill([
+                'is_active' => false,
+                'status' => 'archived',
+                'deleted_at' => now(),
+            ])->save();
+
+            $message = 'Предмет отправлен в архив: у него есть попытки.';
+            $archived = true;
+        } else {
+            if ($subject->material_path) {
+                Storage::disk('local')->delete($subject->material_path);
+            }
+
+            $subject->delete();
+
+            $message = 'Предмет удалён.';
+            $archived = false;
         }
 
-        if ($subject->material_path) {
-            Storage::disk('local')->delete($subject->material_path);
-        }
+        $audit->log(
+            $request->user(),
+            'admin.subject.deleted',
+            'subject',
+            $subject->external_id,
+            $before,
+            ['archived' => $archived],
+            $request
+        );
 
-        $subject->delete();
-
-        return response()->json(['message' => 'Предмет удалён.']);
+        return response()->json([
+            'message' => $message,
+            'archived' => $archived,
+        ]);
     }
 
     /**
