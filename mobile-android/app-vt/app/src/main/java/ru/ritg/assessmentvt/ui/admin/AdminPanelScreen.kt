@@ -677,14 +677,10 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
                                 containerColor = MaterialTheme.colorScheme.surface
                             )
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
                                 Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top
                                 ) {
                                     if (question.isGenerated) {
                                         Surface(
@@ -701,17 +697,34 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
                                         }
                                         Spacer(modifier = Modifier.width(8.dp))
                                     }
-                                    Text(question.text)
+                                    Text(
+                                        text = question.text,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-                                Row {
-                                    TextButton(onClick = {
-                                        editingQuestion = question
-                                        questionText = question.text
-                                    }) {
-                                        Text("Изменить")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            editingQuestion = question
+                                            questionText = question.text
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Изменить", fontSize = 12.sp)
                                     }
-                                    TextButton(onClick = { viewModel.deleteQuestion(question) }) {
-                                        Text("Удалить", color = MaterialTheme.colorScheme.error)
+                                    TextButton(
+                                        onClick = { viewModel.deleteQuestion(question) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            "Удалить",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
                                     }
                                 }
                             }
