@@ -112,7 +112,8 @@ const adminSubjects = ref([])
 const adminUsers = ref([])
 const adminDirections = ref([])
 const adminAi = ref({ models: [], settings: [] })
-const aiModelsLoading = ref(false)
+const aiKeyForm = reactive({ apiKey: '' })
+const aiKeySaving = ref(false)
 const aiStatus = ref('')
 const aiError = ref('')
 const adminQuestions = ref([])
@@ -634,7 +635,6 @@ function assessmentQuery(assessmentId) {
 }
 
 const questionAssessments = computed(() => subjectAssessments(findAdminSubject(questionsSubjectId.value)))
-const materialAssessments = computed(() => subjectAssessments(findAdminSubject(materialsSubjectId.value)))
 
 const questionsAssessment = computed(() => {
   const list = questionAssessments.value
@@ -645,11 +645,6 @@ const questionsAssessment = computed(() => {
 function selectQuestionsAssessment(assessmentId) {
   questionsAssessmentId.value = assessmentId || ''
   loadQuestions(questionsSubjectId.value, { assessmentId: questionsAssessmentId.value || null })
-}
-
-function selectMaterialsAssessment(assessmentId) {
-  materialsAssessmentId.value = assessmentId || ''
-  loadMaterials(materialsSubjectId.value, { assessmentId: materialsAssessmentId.value || null })
 }
 
 function resetAssessmentForm() {
@@ -792,11 +787,6 @@ async function deleteAssessment(subject, assessment) {
   }
 }
 
-function manageAssessment(subject, assessment) {
-  screen.value = 'admin-questions'
-  loadQuestions(subject.external_id, { assessmentId: assessment.id })
-}
-
 async function loadSubjects({ silent = false } = {}) {
   try {
     const result = await apiRequest('/api/subjects')
@@ -856,6 +846,7 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
   if (!isManager.value) {
     adminAi.value = { models: [], settings: [] }
     adminDirections.value = []
+    aiKeyForm.apiKey = ''
     aiError.value = ''
     return true
   }
@@ -866,6 +857,7 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
     adminAi.value = { models: [], settings: [] }
     aiForm.generationModelCode = ''
     aiForm.evaluationModelCode = ''
+    aiKeyForm.apiKey = ''
     aiError.value = ''
   }
 
@@ -914,22 +906,34 @@ function aiModelDescription(model) {
     'Модель на сервере'
 }
 
-async function refreshAiModels() {
+async function saveAiApiKey() {
   if (!isAdmin.value) return
-  if (aiModelsLoading.value || busy.value) return
+  if (busy.value || aiKeySaving.value) return
 
-  aiModelsLoading.value = true
+  const key = aiKeyForm.apiKey.trim()
   aiStatus.value = ''
   aiError.value = ''
 
+  if (!key) {
+    aiError.value = 'Вставьте API-ключ, чтобы сохранить его на сервере.'
+    return
+  }
+
+  aiKeySaving.value = true
+
   try {
-    const ai = await apiRequest('/api/mobile/ai')
-    adminAi.value = ai.data
-    syncAiModelFields(ai.data)
+    const result = await apiRequest('/api/mobile/ai/api-key', {
+      method: 'PUT',
+      body: { api_key: key },
+    })
+
+    adminAi.value = { ...adminAi.value, ...result.data }
+    aiKeyForm.apiKey = ''
+    aiStatus.value = 'API-ключ сохранён на сервере.'
   } catch (error) {
     aiError.value = aiRequestErrorMessage(error)
   } finally {
-    aiModelsLoading.value = false
+    aiKeySaving.value = false
   }
 }
 
@@ -2043,13 +2047,6 @@ const stats = reactive({
   },
 })
 
-const statsFilters = reactive({
-  subject_id: '',
-  direction_id: '',
-  from: '',
-  to: '',
-})
-
 function numberOrZero(value) {
   return pickNumber(value) ?? 0
 }
@@ -2097,36 +2094,13 @@ function normalizeStats(payload) {
   }
 }
 
-const statsGradeRows = computed(() => {
-  const distribution = stats.data.totals.gradeDistribution
-  const max = Math.max(1, ...[2, 3, 4, 5].map((grade) => distribution[grade] || 0))
-  return [5, 4, 3, 2].map((grade) => ({
-    grade,
-    label: gradeLabel(grade) || String(grade),
-    count: distribution[grade] || 0,
-    width: Math.round(((distribution[grade] || 0) / max) * 100),
-  }))
-})
-
-function statsQueryString() {
-  const params = new URLSearchParams()
-
-  if (statsFilters.subject_id) params.set('subject_id', statsFilters.subject_id)
-  if (statsFilters.direction_id) params.set('direction_id', statsFilters.direction_id)
-  if (statsFilters.from) params.set('from', `${statsFilters.from}T00:00:00`)
-  if (statsFilters.to) params.set('to', `${statsFilters.to}T23:59:59`)
-
-  const query = params.toString()
-  return query ? `?${query}` : ''
-}
-
-async function loadStats({ manual = false } = {}) {
+async function loadStats() {
   if (!isManager.value) return true
   // Фоновая синхронизация не должна дёргать кнопку и скелетон каждые 25 с.
-  if (manual || !stats.ready) stats.loading = true
+  if (!stats.ready) stats.loading = true
 
   try {
-    const result = await apiRequest(`/api/admin/stats${statsQueryString()}`)
+    const result = await apiRequest('/api/admin/stats')
     stats.data = normalizeStats(result.data)
     stats.error = ''
     stats.ready = true
@@ -2146,14 +2120,6 @@ async function loadStats({ manual = false } = {}) {
   } finally {
     stats.loading = false
   }
-}
-
-function resetStatsFilters() {
-  statsFilters.subject_id = ''
-  statsFilters.direction_id = ''
-  statsFilters.from = ''
-  statsFilters.to = ''
-  loadStats({ manual: true })
 }
 
 /*
@@ -2399,7 +2365,7 @@ async function saveUserEdit(account) {
 
 async function saveAiModel(purpose, event) {
   if (!isAdmin.value) return
-  if (busy.value || aiModelsLoading.value) return
+  if (busy.value) return
 
   const code = event.target.value
   const previousCode = purpose === 'generation'
@@ -2815,6 +2781,8 @@ async function logout() {
     adminDirections.value = []
     aiForm.generationModelCode = ''
     aiForm.evaluationModelCode = ''
+    aiKeyForm.apiKey = ''
+    aiKeySaving.value = false
     aiStatus.value = ''
     aiError.value = ''
     mode.value = 'login'
@@ -4059,6 +4027,11 @@ onBeforeUnmount(() => {
             <div>
               <p class="section-kicker">Рабочая область</p>
               <h2>Управление предметами</h2>
+              <div v-if="isAdmin" class="section-heading__actions">
+                <button type="button" @click="openSubjectCreate">
+                  Добавить предмет
+                </button>
+              </div>
             </div>
           </div>
 
@@ -4067,12 +4040,6 @@ onBeforeUnmount(() => {
             вопросов, материалов, дедлайнов и настроек ИИ. Создание и удаление предметов,
             а также управление пользователями доступно только администратору.
           </p>
-
-          <div class="section-actions section-actions--center">
-            <button v-if="isAdmin" type="button" @click="openSubjectCreate">
-              Добавить предмет
-            </button>
-          </div>
 
           <div v-if="subjectDialogOpen" class="modal-backdrop" @click.self="closeSubjectDialog">
             <div class="modal" role="dialog" aria-modal="true" aria-labelledby="subject-dialog-title">
@@ -4201,13 +4168,24 @@ onBeforeUnmount(() => {
               <div class="assessment-block">
                 <div class="assessment-block__head">
                   <h4>Тесты предмета</h4>
-                  <button
-                    class="secondary-button"
-                    type="button"
-                    @click="openAssessmentCreate(subject)"
-                  >
-                    Добавить тест
-                  </button>
+                  <div class="button-row">
+                    <button
+                      class="secondary-button"
+                      type="button"
+                      title="Изменить предмет"
+                      aria-label="Изменить предмет"
+                      @click="editSubject(subject)"
+                    >
+                      Изменить
+                    </button>
+                    <button
+                      class="secondary-button"
+                      type="button"
+                      @click="openAssessmentCreate(subject)"
+                    >
+                      Добавить тест
+                    </button>
+                  </div>
                 </div>
 
                 <p v-if="subjectAssessments(subject).length === 0" class="muted">
@@ -4234,14 +4212,6 @@ onBeforeUnmount(() => {
                       </p>
                     </div>
                     <div class="button-row">
-                      <button
-                        class="secondary-button"
-                        type="button"
-                        :disabled="busy || !assessment.id"
-                        @click="manageAssessment(subject, assessment)"
-                      >
-                        Вопросы и материалы
-                      </button>
                       <button
                         class="secondary-button"
                         type="button"
@@ -4297,20 +4267,8 @@ onBeforeUnmount(() => {
                 </ul>
               </div>
             </div>
-
-
-
-            <div class="button-row">
+            <div v-if="isAdmin" class="button-row">
               <button
-                class="secondary-button"
-                type="button"
-                :disabled="busy"
-                @click="editSubject(subject)"
-              >
-                Изменить
-              </button>
-              <button
-                v-if="isAdmin"
                 class="danger-button"
                 type="button"
                 :disabled="busy"
@@ -4320,8 +4278,6 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </article>
-
-
         </section>
 
         <section v-if="isManager" v-show="screen === 'admin-users' && !exam.visible" class="admin-section">
@@ -4339,16 +4295,16 @@ onBeforeUnmount(() => {
               <input v-model="userSearch" type="search" placeholder="Например, студент или @ulstu.ru">
             </label>
 
+            <div v-if="isAdmin" class="section-actions">
+              <button type="button" @click="userDialogOpen = true">
+                Добавить пользователя
+              </button>
+            </div>
+
             <p v-if="userAccessDenied" class="role-note">
               Сервер не отдаёт список пользователей вашей роли (403). Раздел включится,
               когда backend разрешит просмотр преподавателю.
             </p>
-
-            <div class="section-actions section-actions--center">
-            <button v-if="isAdmin" type="button" @click="userDialogOpen = true">
-              Добавить пользователя
-            </button>
-          </div>
 
           <div v-if="userDialogOpen" class="modal-backdrop" @click.self="userDialogOpen = false">
             <div class="modal" role="dialog" aria-modal="true" aria-labelledby="user-dialog-title">
@@ -4641,22 +4597,6 @@ onBeforeUnmount(() => {
               Общий банк материалов: те же файлы видит и Android-приложение.
             </p>
 
-            <label v-if="materialAssessments.length > 1">
-              Тест
-              <select
-                :value="materialsAssessmentId"
-                @change="selectMaterialsAssessment($event.target.value)"
-              >
-                <option
-                  v-for="assessment in materialAssessments"
-                  :key="assessment.id"
-                  :value="assessment.id"
-                >
-                  {{ assessment.name }}{{ assessment.isDefault ? ' (по умолчанию)' : '' }}
-                </option>
-              </select>
-            </label>
-
             <form class="material-upload" @submit.prevent="uploadBankMaterial">
               <label>
                 Добавить файл в общий банк
@@ -4730,8 +4670,40 @@ onBeforeUnmount(() => {
 
           <p class="muted">
             Выбор модели сохраняется на сервере сразу и применяется к генерации вопросов
-            и проверке ответов студентов. API-ключ хранится только на сервере.
+            и проверке ответов студентов. API-ключ задаётся ниже и хранится только на сервере.
           </p>
+
+          <form class="ai-key" @submit.prevent="saveAiApiKey">
+            <label for="ai-api-key">API-ключ облачной модели</label>
+            <div class="ai-key__row">
+              <input
+                id="ai-api-key"
+                v-model.trim="aiKeyForm.apiKey"
+                type="password"
+                autocomplete="new-password"
+                spellcheck="false"
+                placeholder="Вставьте API-ключ"
+                :disabled="busy || aiKeySaving"
+              >
+              <button
+                type="submit"
+                class="secondary-button"
+                :disabled="busy || aiKeySaving || !aiKeyForm.apiKey.trim()"
+              >
+                {{ aiKeySaving ? 'Сохраняем…' : 'Сохранить ключ' }}
+              </button>
+            </div>
+            <small class="muted">
+              <template v-if="adminAi.hasApiKey">
+                Ключ уже задан: {{ adminAi.apiKeyHint }}.
+              </template>
+              <template v-else>
+                Ключ ещё не задан.
+              </template>
+              Новое значение заменит сохранённое. Ключ хранится на сервере
+              в зашифрованном виде и в браузер не возвращается.
+            </small>
+          </form>
 
           <p v-if="!adminAi.models?.length" class="muted">
             Модели ещё не заполнены на сервере.
@@ -4742,7 +4714,7 @@ onBeforeUnmount(() => {
               Генерация вопросов
               <select
                 :value="aiGenerationModel?.code || ''"
-                :disabled="busy || aiModelsLoading || !adminAi.models?.length"
+                :disabled="busy || !adminAi.models?.length"
                 @change="saveAiModel('generation', $event)"
               >
                 <option
@@ -4765,7 +4737,7 @@ onBeforeUnmount(() => {
               Проверка ответов
               <select
                 :value="aiEvaluationModel?.code || ''"
-                :disabled="busy || aiModelsLoading || !adminAi.models?.length"
+                :disabled="busy || !adminAi.models?.length"
                 @change="saveAiModel('evaluation', $event)"
               >
                 <option
@@ -4784,21 +4756,6 @@ onBeforeUnmount(() => {
               </small>
             </label>
           </div>
-
-          <div class="button-row">
-            <button
-              type="button"
-              class="secondary-button"
-              :disabled="aiModelsLoading || busy"
-              @click="refreshAiModels"
-            >
-              {{ aiModelsLoading ? 'Загружаем список…' : 'Обновить список' }}
-            </button>
-          </div>
-
-          <p v-if="aiModelsLoading" class="muted" role="status">
-            Загружаем модели с сервера…
-          </p>
 
           <p v-if="aiStatus" class="message" role="status">{{ aiStatus }}</p>
           <p v-if="aiError" class="error" role="alert">{{ aiError }}</p>
@@ -4911,206 +4868,20 @@ onBeforeUnmount(() => {
             </article>
           </section>
 
-          <!-- Статистика: admin/teacher, компактные KPI и две таблицы. -->
-          <section v-if="isManager" v-show="screen === 'results' && !exam.visible" class="stats-section">
-            <div class="section-heading">
-              <span class="section-number">{{ sectionNo.stats }}</span>
-              <div>
-                <p class="section-kicker">Сводка</p>
-                <h2>Статистика по {{ labels.subjectsDative }}</h2>
-              </div>
-            </div>
-
-            <div class="filter-bar">
-              <label>
-                {{ labels.subject }}
-                <select v-model="statsFilters.subject_id">
-                  <option value="">Все</option>
-                  <option
-                    v-for="subject in adminSubjects"
-                    :key="subject.id"
-                    :value="subject.id"
-                  >
-                    {{ subject.name }}
-                  </option>
-                </select>
-              </label>
-
-              <label>
-                Направление
-                <select v-model="statsFilters.direction_id">
-                  <option value="">Все</option>
-                  <option
-                    v-for="direction in directions"
-                    :key="direction.id"
-                    :value="direction.id"
-                  >
-                    {{ direction.name }}
-                  </option>
-                </select>
-              </label>
-
-              <label>
-                С даты
-                <input v-model="statsFilters.from" type="date">
-              </label>
-
-              <label>
-                По дату
-                <input v-model="statsFilters.to" type="date">
-              </label>
-
-              <div class="filter-actions">
-                <button type="button" :disabled="stats.loading" @click="loadStats({ manual: true })">
-                  {{ stats.loading ? 'Считаем…' : 'Показать' }}
-                </button>
-                <button class="secondary-button" type="button" @click="resetStatsFilters">
-                  Сбросить
-                </button>
-              </div>
-            </div>
-
-            <p v-if="stats.error" class="inline-error">{{ stats.error }}</p>
-
-            <div v-else-if="stats.loading && !stats.ready" class="stats-skeleton" aria-live="polite">
-              <span class="skeleton" />
-              <span class="skeleton" />
-              <span class="skeleton" />
-              <span class="skeleton" />
-            </div>
-
-            <template v-else-if="stats.ready">
-              <div class="kpi-grid">
-                <article class="kpi-card">
-                  <p class="kpi-label">Попыток</p>
-                  <strong class="kpi-value">{{ stats.data.totals.attempts }}</strong>
-                  <p class="kpi-hint">за выбранный период</p>
-                </article>
-                <article class="kpi-card">
-                  <p class="kpi-label">{{ labels.participants }}</p>
-                  <strong class="kpi-value">{{ stats.data.totals.students }}</strong>
-                  <p class="kpi-hint">уникальных участников</p>
-                </article>
-                <article class="kpi-card kpi-card--accent">
-                  <p class="kpi-label">Средний результат</p>
-                  <strong class="kpi-value">{{ formatPercent(stats.data.totals.averagePercent) }}</strong>
-                  <p class="kpi-hint">по завершённым попыткам</p>
-                </article>
-                <article class="kpi-card" :class="{ 'kpi-card--warning': stats.data.totals.needsReview > 0 }">
-                  <p class="kpi-label">Требуют проверки</p>
-                  <strong class="kpi-value">{{ stats.data.totals.needsReview }}</strong>
-                  <p class="kpi-hint">ответов ждут преподавателя</p>
-                </article>
-              </div>
-
-              <div class="stats-panels">
-                <article class="stats-card">
-                  <h3>Распределение оценок</h3>
-                  <ul class="grade-bars">
-                    <li v-for="row in statsGradeRows" :key="row.grade" class="grade-row">
-                      <span class="grade-row-label">{{ row.label }}</span>
-                      <span class="grade-track">
-                        <span class="grade-fill" :style="{ width: `${row.width}%` }" />
-                      </span>
-                      <span class="grade-count">{{ row.count }}</span>
-                    </li>
-                  </ul>
-                </article>
-
-                <article class="stats-card">
-                  <h3>По {{ labels.subjectsDative }}</h3>
-                  <p v-if="stats.data.subjects.length === 0" class="muted">
-                    Нет данных за выбранный период.
-                  </p>
-                  <div v-else class="table-scroll">
-                    <table class="stats-table">
-                      <thead>
-                        <tr>
-                          <th>{{ labels.subject }}</th>
-                          <th>Попыток</th>
-                          <th>{{ labels.participants }}</th>
-                          <th>Средний</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="subject in stats.data.subjects" :key="subject.id || subject.title">
-                          <td>{{ subject.title }}</td>
-                          <td>{{ subject.attempts }}</td>
-                          <td>{{ subject.students }}</td>
-                          <td>{{ formatPercent(subject.averagePercent) }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </article>
-              </div>
-
-              <article class="stats-card">
-                <h3>По направлениям</h3>
-                <p v-if="stats.data.directions.length === 0" class="muted">
-                  Нет данных за выбранный период.
-                </p>
-                <div v-else class="table-scroll">
-                  <table class="stats-table">
-                    <thead>
-                      <tr>
-                        <th>Направление</th>
-                        <th>Попыток</th>
-                        <th>Студентов</th>
-                        <th>Средний</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="direction in stats.data.directions" :key="direction.id || direction.title">
-                        <td>{{ direction.title }}</td>
-                        <td>{{ direction.attempts }}</td>
-                        <td>{{ direction.students }}</td>
-                        <td>{{ formatPercent(direction.averagePercent) }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </article>
-
-              <article class="stats-card">
-                <h3>По студентам</h3>
-                <p v-if="stats.data.students.length === 0" class="muted">
-                  Нет данных за выбранный период.
-                </p>
-                <div v-else class="table-scroll">
-                  <table class="stats-table">
-                    <thead>
-                      <tr>
-                        <th>ФИО</th>
-                        <th>Попыток</th>
-                        <th>Средний</th>
-                        <th>Лучший</th>
-                        <th>Последняя попытка</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="student in stats.data.students" :key="student.id || student.fullName">
-                        <td>{{ student.fullName }}</td>
-                        <td>{{ student.attempts }}</td>
-                        <td>{{ formatPercent(student.averagePercent) }}</td>
-                        <td>{{ formatPercent(student.bestPercent) }}</td>
-                        <td>{{ formatDate(student.lastAttemptAt) }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </article>
-            </template>
-          </section>
-
           <section v-show="screen === 'results' && !exam.visible" class="dashboard-section">
             <div class="section-heading">
               <span class="section-number">{{ sectionNo.attempts }}</span>
               <div>
-                <p class="section-kicker">История</p>
-                <h2>{{ isManager ? 'Все попытки' : 'Мои попытки' }}</h2>
+                <p class="section-kicker">Проверка результатов</p>
+                <h2>{{ isManager ? 'Пройденные тесты' : 'Мои результаты' }}</h2>
               </div>
             </div>
+
+            <p class="results-note muted">
+              {{ isManager
+                ? 'Нажмите на попытку, чтобы открыть карточку результата: ответы студента, баллы и итоговую оценку.'
+                : 'Нажмите на попытку, чтобы открыть карточку результата: свои ответы, баллы и итоговую оценку.' }}
+            </p>
 
             <div class="filter-bar">
               <label>
@@ -5227,7 +4998,9 @@ onBeforeUnmount(() => {
                       {{ attempt.questions_count }} {{ pluralRu(attempt.questions_count, ['вопрос', 'вопроса', 'вопросов']) }}
                     </span>
                     <span class="attempt-open">
-                      {{ attempt.status === 'in_progress' && user.role === 'user' ? 'Продолжить' : 'Журнал' }}
+                      {{ attempt.status === 'in_progress' && user.role === 'user'
+                        ? 'Продолжить'
+                        : isManager ? 'Открыть карточку' : 'Результат' }}
                     </span>
                   </span>
                 </button>
@@ -6250,12 +6023,12 @@ button.log-toggle,
 
 .section-actions {
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   margin: 6px 0 14px;
 }
 
-.section-actions--center {
-  justify-content: center;
+.section-heading__actions {
+  margin-top: 8px;
 }
 
 .modal-backdrop {
@@ -6547,8 +6320,7 @@ button.log-toggle,
 }
 
 .admin-section,
-.dashboard-section,
-.stats-section {
+.dashboard-section {
   margin-top: 18px;
   padding: 20px 22px;
   border: 1px solid var(--border);
@@ -6563,8 +6335,7 @@ button.log-toggle,
 }
 
 .admin-section > *,
-.dashboard-section > *,
-.stats-section > * {
+.dashboard-section > * {
   min-width: 0;
 }
 
@@ -6742,6 +6513,42 @@ select:disabled {
   cursor: not-allowed;
 }
 
+.ai-key {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.ai-key > label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ai-key__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ai-key__row input {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.ai-key__row button {
+  flex: 0 0 auto;
+}
+
+.ai-key small {
+  font-weight: 400;
+  line-height: 1.45;
+}
+
 .ai-hint {
   margin-top: 18px;
   min-width: 0;
@@ -6776,8 +6583,70 @@ input[type="checkbox"] {
 }
 
 input[type="file"] {
-  padding: 8px;
+  width: 100%;
+  padding: 7px;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+input[type="file"]:hover {
+  border-color: color-mix(in srgb, var(--primary) 58%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 38%, var(--surface));
+}
+
+input[type="file"]:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+input[type="file"]:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+input[type="file"]::file-selector-button {
+  margin-right: 11px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--primary);
+  font-family: inherit;
   font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.18s ease, box-shadow 0.18s ease;
+}
+
+input[type="file"]:hover::file-selector-button {
+  background: var(--primary-hover);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+input[type="file"]:focus-visible::file-selector-button {
+  background: var(--primary-hover);
+}
+
+input[type="file"]:disabled::file-selector-button {
+  cursor: not-allowed;
+}
+
+.page.theme-dark input[type="file"]::file-selector-button {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.page.theme-dark input[type="file"]:hover::file-selector-button {
+  background: color-mix(in srgb, var(--accent) 16%, var(--accent-soft));
 }
 
 textarea {
@@ -7695,14 +7564,9 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
 
 /*
 |--------------------------------------------------------------------------
-| Статистика
+| Результаты
 |--------------------------------------------------------------------------
 */
-.stats-section {
-  display: grid;
-  gap: 13px;
-}
-
 .filter-bar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
@@ -7793,137 +7657,18 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-size: 11px;
 }
 
-.stats-panels {
-  display: grid;
-  grid-template-columns: minmax(240px, 0.85fr) minmax(280px, 1.15fr);
-  gap: 11px;
-}
-
-.stats-card {
-  display: grid;
-  gap: 11px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  background: var(--surface);
-}
-
-.stats-card h3 {
-  margin: 0;
-  font-size: 14px;
-}
-
-.grade-bars {
-  display: grid;
-  gap: 9px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.grade-row {
-  display: grid;
-  grid-template-columns: minmax(108px, auto) 1fr 34px;
-  align-items: center;
-  gap: 9px;
-  font-size: 12px;
-}
-
-.grade-row-label {
-  color: var(--text);
-  font-weight: 650;
-}
-
-.grade-track {
-  height: 8px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--primary) 9%, white);
-}
-
-.grade-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent), var(--primary));
-  transition: width 240ms ease;
-}
-
-.grade-count {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.table-scroll {
-  overflow-x: auto;
-}
-
-.stats-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-
-.stats-table th,
-.stats-table td {
-  padding: 8px 9px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.stats-table th {
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.stats-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.stats-table tbody tr:hover {
-  background: var(--surface-soft);
-}
-
-.stats-skeleton {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 11px;
-}
-
-.skeleton {
-  display: block;
-  height: 88px;
-  border-radius: 13px;
-  background: linear-gradient(
-    100deg,
-    var(--surface-soft) 20%,
-    var(--surface-accent) 42%,
-    var(--surface-soft) 64%
-  );
-  background-size: 240% 100%;
-  animation: skeleton-shimmer 1.5s ease-in-out infinite;
-}
-
-@keyframes skeleton-shimmer {
-  from {
-    background-position: 120% 0;
-  }
-
-  to {
-    background-position: -120% 0;
-  }
-}
-
 /*
 |--------------------------------------------------------------------------
 | Попытки
 |--------------------------------------------------------------------------
 */
+.results-note {
+  max-width: 760px;
+  margin: -4px 0 16px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .attempt-list {
   display: grid;
   gap: 8px;
@@ -8122,12 +7867,6 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-size: 11px;
 }
 
-@media (max-width: 900px) {
-  .stats-panels {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 720px) {
   .page {
     padding: 20px 12px;
@@ -8154,8 +7893,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   }
 
   .admin-section,
-  .dashboard-section,
-  .stats-section {
+  .dashboard-section {
     padding: 16px 14px;
   }
 
@@ -8339,12 +8077,6 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
     font-size: 23px;
   }
 
-  .grade-row {
-    grid-template-columns: minmax(92px, auto) 1fr 28px;
-    gap: 7px;
-    font-size: 11px;
-  }
-
   .nav-cell {
     width: 33px;
     min-height: 33px;
@@ -8446,12 +8178,10 @@ html:has(.page.theme-ritg.theme-dark) body {
 
 .page.theme-ritg .dashboard-section,
 .page.theme-ritg .admin-section,
-.page.theme-ritg .stats-section,
 .page.theme-ritg .panel,
 .page.theme-ritg .subject-card,
 .page.theme-ritg .attempt-card,
 .page.theme-ritg .kpi-card,
-.page.theme-ritg .stats-card,
 .page.theme-ritg .exam-shell,
 .page.theme-ritg .auth-panel {
   border-radius: 20px;
