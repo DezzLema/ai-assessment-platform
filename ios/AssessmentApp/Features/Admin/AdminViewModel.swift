@@ -18,7 +18,9 @@ final class AdminViewModel: ObservableObject {
     private let adminService = RemoteAdminService.shared
     private let subjectService = RemoteSubjectService.shared
     
-    func loadAllData(includeUsers: Bool = true) async {
+    /// `includeAi` включается только для администратора: раздел ИИ
+    /// преподавателю недоступен, и запрос настроек получает 403.
+    func loadAllData(includeUsers: Bool = true, includeAi: Bool = true) async {
         isLoading = true
         errorMessage = nil
         
@@ -27,7 +29,7 @@ final class AdminViewModel: ObservableObject {
             // Отказ по попыткам не должен скрывать остальные разделы админки.
             studentResults = (try? await adminService.fetchStudentResults(subjectId: nil)) ?? []
             
-            if let aiConfig = try? await adminService.fetchAiConfiguration() {
+            if includeAi, let aiConfig = try? await adminService.fetchAiConfiguration() {
                 let models = (aiConfig.models ?? [])
                     .filter { $0.isActive ?? true }
                     .map { $0.code }

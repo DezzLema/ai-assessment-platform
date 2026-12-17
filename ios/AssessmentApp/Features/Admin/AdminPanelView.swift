@@ -64,10 +64,10 @@ struct AdminPanelView: View {
                 }
             }
             .task {
-                await adminVM.loadAllData(includeUsers: isAdmin)
+                await adminVM.loadAllData(includeUsers: isAdmin, includeAi: isAdmin)
             }
             .refreshable {
-                await adminVM.loadAllData(includeUsers: isAdmin)
+                await adminVM.loadAllData(includeUsers: isAdmin, includeAi: isAdmin)
             }
             .sheet(isPresented: $showAddSubjectSheet) {
                 AddSubjectSheet(adminVM: adminVM)
@@ -84,11 +84,15 @@ struct AdminPanelView: View {
     private var subjectsManagementList: some View {
         List {
             ForEach(adminVM.subjects) { subject in
-                NavigationLink(destination: SubjectSettingsEditorView(subject: subject, adminVM: adminVM)) {
+                NavigationLink(destination: SubjectSettingsEditorView(
+                    subject: subject,
+                    adminVM: adminVM,
+                    isAdmin: isAdmin
+                )) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(subject.title)
                             .font(.headline)
-                        if !subject.selectedModel.isEmpty {
+                        if isAdmin && !subject.selectedModel.isEmpty {
                             Text("Модель: \(subject.selectedModel)")
                                 .font(.caption)
                                 .foregroundStyle(themeManager.accentColor)
@@ -188,6 +192,9 @@ struct SubjectSettingsEditorView: View {
     
     @State var subject: Subject
     @ObservedObject var adminVM: AdminViewModel
+    /// Настройки ИИ — только для администратора; преподаватель редактирует
+    /// остальные параметры предмета.
+    let isAdmin: Bool
     
     @State private var materials: [StudyMaterial] = []
     @State private var isLoadingMaterials = false
@@ -206,25 +213,27 @@ struct SubjectSettingsEditorView: View {
                 }
             }
             
-            Section("Модель ИИ и системный промпт") {
-                if adminVM.availableModels.isEmpty {
-                    Text("Список моделей загружается с сервера...")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Языковая модель", selection: $subject.selectedModel) {
-                        ForEach(adminVM.availableModels, id: \.self) { model in
-                            Text(model).tag(model)
+            if isAdmin {
+                Section("Модель ИИ и системный промпт") {
+                    if adminVM.availableModels.isEmpty {
+                        Text("Список моделей загружается с сервера...")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Языковая модель", selection: $subject.selectedModel) {
+                            ForEach(adminVM.availableModels, id: \.self) { model in
+                                Text(model).tag(model)
+                            }
                         }
                     }
-                }
-                
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Системный промпт оценивания")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextEditor(text: $subject.systemPrompt)
-                        .frame(minHeight: 110)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Системный промпт оценивания")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextEditor(text: $subject.systemPrompt)
+                            .frame(minHeight: 110)
+                    }
                 }
             }
             

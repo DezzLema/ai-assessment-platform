@@ -863,20 +863,33 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
     return true
   }
 
+  // Настройки ИИ — только администратор. Преподавателю нужны лишь
+  // направления для формы предмета, поэтому /api/mobile/ai не запрашиваем.
+  if (!isAdmin.value) {
+    adminAi.value = { models: [], settings: [] }
+    aiForm.generationModelCode = ''
+    aiForm.evaluationModelCode = ''
+    aiError.value = ''
+  }
+
   // Ошибка прошлой загрузки не должна висеть после успешной синхронизации.
   aiError.value = ''
 
   try {
-    const [ai, directionsResult] = await Promise.all([
-      apiRequest('/api/mobile/ai'),
-      apiRequest('/api/directions'),
-    ])
+    const requests = [apiRequest('/api/directions')]
 
-    adminAi.value = ai.data
+    if (isAdmin.value) requests.push(apiRequest('/api/mobile/ai'))
+
+    const [directionsResult, ai] = await Promise.all(requests)
+
     adminDirections.value = directionsResult.data
 
-    if (syncForm) {
-      syncAiModelFields(ai.data)
+    if (ai) {
+      adminAi.value = ai.data
+
+      if (syncForm) {
+        syncAiModelFields(ai.data)
+      }
     }
 
     return true
@@ -905,6 +918,7 @@ function aiModelDescription(model) {
 }
 
 async function refreshAiModels() {
+  if (!isAdmin.value) return
   if (aiModelsLoading.value || busy.value) return
 
   aiModelsLoading.value = true
@@ -2387,6 +2401,7 @@ async function saveUserEdit(account) {
 }
 
 async function saveAiModel(purpose, event) {
+  if (!isAdmin.value) return
   if (busy.value || aiModelsLoading.value) return
 
   const code = event.target.value
@@ -2855,13 +2870,19 @@ function selectMode(nextMode) {
 */
 const navItems = computed(() => {
   if (isManager.value) {
-    return [
+    const items = [
       { id: 'admin-users', label: 'Пользователи', icon: '◍' },
       { id: 'admin-subjects', label: 'Предметы', icon: '▤' },
       { id: 'admin-questions', label: 'Вопросы', icon: '✦' },
       { id: 'results', label: 'Результаты', icon: '◎' },
-      { id: 'ai', label: 'ИИ', icon: '◇' },
     ]
+
+    // Раздел ИИ — только администратор.
+    if (isAdmin.value) {
+      items.push({ id: 'ai', label: 'ИИ', icon: '◇' })
+    }
+
+    return items
   }
 
   return [
@@ -2871,6 +2892,10 @@ const navItems = computed(() => {
 })
 
 function goScreen(next) {
+  if (next === 'ai' && !isAdmin.value) {
+    next = 'admin-users'
+  }
+
   screen.value = next
   message.value = ''
   errorMessage.value = ''
@@ -2888,6 +2913,10 @@ function goScreen(next) {
 
 function applyDefaultScreen() {
   if (isManager.value && ['home', 'profile'].includes(screen.value)) {
+    screen.value = 'admin-users'
+  }
+
+  if (screen.value === 'ai' && !isAdmin.value) {
     screen.value = 'admin-users'
   }
 }
@@ -3143,7 +3172,11 @@ async function syncVisibleData() {
         if (!ok) errors.push(new Error('Не удалось обновить пользователей.'))
       }),
       loadAdminExtras({ syncForm: false, silent: true }).then((ok) => {
-        if (!ok) errors.push(new Error('Не удалось обновить настройки ИИ.'))
+        if (!ok) {
+          errors.push(new Error(isAdmin.value
+            ? 'Не удалось обновить настройки ИИ.'
+            : 'Не удалось обновить направления.'))
+        }
       }),
       // Ошибку статистики показывает её собственный блок, а не подсказка
       // о связи с сервером.
@@ -4641,7 +4674,7 @@ onBeforeUnmount(() => {
 
         </section>
 
-        <section v-if="isManager" v-show="screen === 'ai'" class="admin-section">
+        <section v-if="isAdmin && screen === 'ai'" class="admin-section">
           <div class="section-heading">
             <span class="section-number">05</span>
             <div>

@@ -17,7 +17,9 @@ class MobileAiController extends Controller
 
     public function index(Request $request, AiConfigService $aiConfig): JsonResponse
     {
-        $this->ensureManager($request);
+        // Раздел ИИ — инфраструктурная настройка администратора, а не
+        // преподавательский инструмент: преподавателям доступ запрещён.
+        $this->ensureAdmin($request);
 
         return response()->json(['data' => $aiConfig->payload()]);
     }
@@ -27,7 +29,7 @@ class MobileAiController extends Controller
         AiConfigService $aiConfig,
         AuditLogger $audit
     ): JsonResponse {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $validated = $request->validate([
             'purpose' => ['required', 'in:generation,evaluation'],
@@ -91,7 +93,7 @@ class MobileAiController extends Controller
         AiConfigService $aiConfig,
         AuditLogger $audit
     ): JsonResponse {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:200000'],
@@ -122,7 +124,7 @@ class MobileAiController extends Controller
 
     public function promptVersions(Request $request, string $code): JsonResponse
     {
-        $this->ensureManager($request);
+        $this->ensureAdmin($request);
 
         $template = PromptTemplate::where('code', $code)->firstOrFail();
 

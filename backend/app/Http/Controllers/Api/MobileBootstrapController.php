@@ -13,7 +13,7 @@ use Illuminate\Http\Request;
 
 /**
  * Снимок данных для Android: справочники, предметы, банк вопросов и
- * (для преподавателей) настройки ИИ. Один запрос — один атомарный кэш.
+ * (только для администраторов) настройки ИИ. Один запрос — один атомарный кэш.
  */
 class MobileBootstrapController extends Controller
 {
@@ -74,7 +74,9 @@ class MobileBootstrapController extends Controller
                 'subjects' => $subjects
                     ->map(fn (Subject $subject): array => MobilePresenter::subject($subject, true))
                     ->all(),
-                'ai' => $manager ? $aiConfig->payload() : null,
+                // Настройки ИИ — администраторский раздел. Преподаватель
+                // получает null, но остальные данные bootstrap не меняются.
+                'ai' => $user->isAdmin() ? $aiConfig->payload() : null,
             ],
         ]);
     }

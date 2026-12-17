@@ -51,7 +51,8 @@ fun AdminPanelScreen(
         if (isAdmin) {
             listOf("Пользователи", "Предметы", "Вопросы", "Результаты", "ИИ")
         } else {
-            listOf("Предметы", "Вопросы", "Результаты", "ИИ")
+            // Раздел ИИ — только для администратора.
+            listOf("Предметы", "Вопросы", "Результаты")
         }
     }
 
@@ -147,7 +148,7 @@ fun AdminPanelScreen(
 
                 2 -> QuestionsTab(subjects, viewModel)
                 3 -> AdminResultsTab()
-                4 -> AiSettingsTab()
+                4 -> if (isAdmin) AiSettingsTab()
             }
         }
     }
