@@ -475,6 +475,7 @@ class MobileSyncRepository(
             AssessmentEntity(
                 id = dto.id,
                 subjectId = dto.subjectId ?: subjectId,
+                isDefault = dto.isDefault,
                 title = dto.name.ifBlank { existing?.title ?: "Тест" },
                 description = dto.description ?: existing?.description,
                 type = AssessmentType.TEST,

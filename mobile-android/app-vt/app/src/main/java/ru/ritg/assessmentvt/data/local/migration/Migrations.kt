@@ -32,3 +32,12 @@ val MIGRATION_11_12: Migration = object : Migration(11, 12) {
         )
     }
 }
+
+/** Миграция 12 → 13: флаг теста по умолчанию, чтобы не показывать его студенту. */
+val MIGRATION_12_13: Migration = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `assessments` ADD COLUMN `isDefault` INTEGER NOT NULL DEFAULT 0"
+        )
+    }
+}

@@ -10,6 +10,13 @@ data class User(
     val direction: String = "" // Направление (для пользака)
 )
 
+data class SubjectFolder(
+    val id: String,
+    val title: String,
+    val description: String,
+    val testsCount: Int
+)
+
 data class Discipline(
     val id: String,
     val title: String,

@@ -8,12 +8,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import ru.ritg.assessmentvt.data.local.AssessmentCard
 import ru.ritg.assessmentvt.data.local.DirectionDao
 import ru.ritg.assessmentvt.data.local.DirectionEntity
 import ru.ritg.assessmentvt.data.local.SessionManager
 import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.data.model.Discipline
+import ru.ritg.assessmentvt.data.model.SubjectFolder
 import ru.ritg.assessmentvt.data.repository.AuthRepository
 import ru.ritg.assessmentvt.data.repository.LoginOutcome
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
@@ -27,6 +29,13 @@ sealed interface UiState<out T> {
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
 }
+
+data class SubjectTestsData(
+    val subjectId: String,
+    val title: String,
+    val description: String,
+    val tests: List<Discipline>
+)
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
@@ -55,8 +64,11 @@ class MainViewModel @Inject constructor(
     private val _directionsState = MutableStateFlow<UiState<List<DirectionEntity>>>(UiState.Loading)
     val directionsState: StateFlow<UiState<List<DirectionEntity>>> = _directionsState
 
-    private val _disciplinesState = MutableStateFlow<UiState<List<Discipline>>>(UiState.Loading)
-    val disciplinesState: StateFlow<UiState<List<Discipline>>> = _disciplinesState
+    private val _subjectsState = MutableStateFlow<UiState<List<SubjectFolder>>>(UiState.Loading)
+    val subjectsState: StateFlow<UiState<List<SubjectFolder>>> = _subjectsState
+
+    private val _subjectTestsState = MutableStateFlow<UiState<SubjectTestsData>>(UiState.Loading)
+    val subjectTestsState: StateFlow<UiState<SubjectTestsData>> = _subjectTestsState
 
     /** Почта, для которой сейчас подтверждается код. */
     private val _pendingEmail = MutableStateFlow("")
@@ -169,7 +181,7 @@ class MainViewModel @Inject constructor(
     fun syncFromServer() {
         viewModelScope.launch {
             mobileSync.refresh()
-            loadDisciplines()
+            loadSubjects()
         }
     }
 
@@ -188,31 +200,58 @@ class MainViewModel @Inject constructor(
         _currentUser.value = null
     }
 
-    fun loadDisciplines() {
+    fun loadSubjects() {
         viewModelScope.launch {
-            _disciplinesState.value = UiState.Loading
+            _subjectsState.value = UiState.Loading
             try {
-                val userId = sessionManager.userId.first()
-                val cards = subjectDao.assessmentCards(userId)
-                _disciplinesState.value = UiState.Success(
+                val cards = subjectDao.studentSubjectCards()
+                _subjectsState.value = UiState.Success(
                     cards.map { card ->
-                        Discipline(
-                            id = card.assessmentId,
+                        SubjectFolder(
+                            id = card.subjectId,
                             title = card.title,
                             description = card.description.orEmpty(),
-                            deadline = card.availableUntil?.let(::formatDate).orEmpty(),
-                            timeLimitMinutes = card.durationMinutes,
-                            questionsCount = card.questionsCount,
-                            bestScore = card.bestPercent,
-                            status = card.status.wire,
-                            materials = emptyList(),
-                            availableUntil = card.availableUntil
+                            testsCount = card.testsCount
                         )
                     }
                 )
             } catch (e: Exception) {
-                _disciplinesState.value = UiState.Error(e.message ?: "Ошибка загрузки")
+                _subjectsState.value = UiState.Error(e.message ?: "Ошибка загрузки предметов")
             }
         }
     }
+
+    fun loadSubjectTests(subjectId: String) {
+        viewModelScope.launch {
+            _subjectTestsState.value = UiState.Loading
+            try {
+                val subject = subjectDao.subjectById(subjectId)
+                val userId = sessionManager.userId.first()
+                val tests = subjectDao.testsForSubject(subjectId, userId).map { it.toDiscipline() }
+                _subjectTestsState.value = UiState.Success(
+                    SubjectTestsData(
+                        subjectId = subjectId,
+                        title = subject?.title ?: "Предмет",
+                        description = subject?.description.orEmpty(),
+                        tests = tests
+                    )
+                )
+            } catch (e: Exception) {
+                _subjectTestsState.value = UiState.Error(e.message ?: "Ошибка загрузки тестов")
+            }
+        }
+    }
+
+    private fun AssessmentCard.toDiscipline(): Discipline = Discipline(
+        id = assessmentId,
+        title = title,
+        description = description.orEmpty(),
+        deadline = availableUntil?.let(::formatDate).orEmpty(),
+        timeLimitMinutes = durationMinutes,
+        questionsCount = questionsCount,
+        bestScore = bestPercent,
+        status = status.wire,
+        materials = emptyList(),
+        availableUntil = availableUntil
+    )
 }
