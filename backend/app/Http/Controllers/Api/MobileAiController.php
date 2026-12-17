@@ -58,7 +58,8 @@ class MobileAiController extends Controller
         AiConfigService $aiConfig,
         AuditLogger $audit
     ): JsonResponse {
-        $this->ensureManager($request);
+        // Глобальный ключ облачной модели — только администратор.
+        $this->ensureAdmin($request);
 
         $validated = $request->validate([
             'api_key' => ['nullable', 'string', 'max:1000'],
