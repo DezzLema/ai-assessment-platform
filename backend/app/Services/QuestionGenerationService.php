@@ -138,7 +138,10 @@ class QuestionGenerationService
             );
         }
 
-        $quotas = $this->planQuotas($chunks, (int) $job->requested);
+        $target = max(1, (int) $job->requested);
+        // Берём с запасом: часть случайных фрагментов может не дать вопроса.
+        $candidateCount = min(count($chunks), max($target * 2, $target + 2));
+        $quotas = $this->planQuotas($chunks, $candidateCount);
 
         // Уже существующие вопросы банка: модель просят не повторяться.
         $existing = Question::query()
@@ -279,6 +282,10 @@ class QuestionGenerationService
 
                     $created++;
 
+                    if ($created >= $target) {
+                        break 2;
+                    }
+
                     $job->forceFill([
                         'created_count' => $created,
                         'skipped_count' => $duplicates,
@@ -354,7 +361,8 @@ class QuestionGenerationService
                     }
                 })
             )
-            ->orderBy('chunk_index');
+            // Берём разные фрагменты, а не только первые служебные страницы PDF.
+            ->reorder()->inRandomOrder();
     }
 
     /**
