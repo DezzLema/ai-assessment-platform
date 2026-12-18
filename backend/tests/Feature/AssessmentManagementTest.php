@@ -11,14 +11,14 @@ use Tests\TestCase;
 /**
  * Удаление теста из веб-админки.
  *
- * Если у теста есть попытки, удалять его нельзя — результаты студентов должны
- * остаться. В этом случае тест переводится в архив, а не удаляется.
+ * Тест удаляется вместе с содержимым, включая попытки студентов: админка
+ * предупреждает об этом в подтверждении, а тест по умолчанию не удаляется.
  */
 class AssessmentManagementTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_admin_archives_assessment_with_attempts_instead_of_deleting(): void
+    public function test_admin_deletes_assessment_with_attempts_and_their_results(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
         $student = User::factory()->create();
@@ -47,22 +47,12 @@ class AssessmentManagementTest extends TestCase
         $this->actingAs($admin)
             ->deleteJson("/api/admin/assessments/{$assessment->external_id}")
             ->assertOk()
-            ->assertJsonPath('archived', true)
-            ->assertJsonPath('data.status', Assessment::STATUS_ARCHIVED);
+            ->assertJsonPath('archived', false)
+            ->assertJsonPath('message', 'Тест удалён.');
 
-        // Тест не удалён, а переведён в архив.
-        $this->assertDatabaseHas('assessments', [
-            'id' => $assessment->id,
-            'status' => Assessment::STATUS_ARCHIVED,
-            'deleted_at' => null,
-        ]);
-
-        // Попытка студента и её результат сохранились.
-        $this->assertDatabaseHas('assessment_attempts', [
-            'id' => $attempt->id,
-            'assessment_id' => $assessment->id,
-            'percent' => 75,
-        ]);
+        // Тест удалён (soft delete), попытка и её результат — тоже.
+        $this->assertSoftDeleted('assessments', ['id' => $assessment->id]);
+        $this->assertDatabaseMissing('assessment_attempts', ['id' => $attempt->id]);
     }
 
     public function test_admin_deletes_assessment_without_attempts(): void

@@ -8,6 +8,7 @@ use App\Models\GenerationJob;
 use App\Models\Question;
 use App\Models\Subject;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Collection;
@@ -188,11 +189,38 @@ class QuestionGenerationService
          * сохраняем вопросы после каждой группы. Если очередная группа
          * упадёт (таймаут, обрыв связи с моделью), уже созданные вопросы
          * останутся в банке, а не пропадут вместе со всей задачей.
+         *
+         * Модель часто отказывается от первых фрагментов (вводные абзацы,
+         * метафоры без фактов), поэтому при нехватке вопросов задачу не
+         * роняем, а добираем следующие фрагменты — до лимита и бюджета времени.
          */
         $groupSize = max(1, (int) config('services.ai_agent.workers', 4));
-        $groups = array_chunk($items, $groupSize, true);
+        $maxChunks = min(
+            count($chunks),
+            max((int) $job->requested * 2, $groupSize + 2)
+        );
+        $budget = max(0, (int) config('services.ai_agent.job_budget_seconds', 900));
+        $startedAt = microtime(true);
 
-        foreach ($groups as $group) {
+        // Резерв: по одному вопросу с фрагментов, которые не попали в план квот.
+        $reserve = [];
+
+        foreach ($chunks as $index => $text) {
+            if (($quotas[$index] ?? 0) === 0) {
+                $reserve[] = [
+                    'chunk' => $text,
+                    'count' => 1,
+                    'existing' => $existing,
+                ];
+            }
+        }
+
+        $sent = count($items);
+        $queue = array_values($items);
+
+        while ($queue !== []) {
+            $group = array_splice($queue, 0, $groupSize);
+
             $job->refresh();
 
             // Отмену проверяем между группами: уже созданные вопросы остаются.
@@ -257,6 +285,20 @@ class QuestionGenerationService
                     ])->save();
                 }
             }
+
+            // Вопросов не хватает, а фрагменты остались — пробуем следующие.
+            if ($created >= (int) $job->requested) {
+                break;
+            }
+
+            if ($budget > 0 && microtime(true) - $startedAt > $budget) {
+                break;
+            }
+
+            while ($queue === [] && $reserve !== [] && $sent < $maxChunks) {
+                $queue[] = array_shift($reserve);
+                $sent++;
+            }
         }
 
         $job->refresh();
@@ -296,7 +338,7 @@ class QuestionGenerationService
      * Фрагменты материала выбранного теста. Для теста по умолчанию
      * подхватываются и «наследные» фрагменты без привязки.
      *
-     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     * @return HasMany
      */
     private function chunksQuery(Subject $subject, ?Assessment $assessment)
     {

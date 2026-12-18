@@ -3,9 +3,15 @@
 namespace App\Services;
 
 use App\Models\Assessment;
+use App\Models\AssessmentAttempt;
+use App\Models\GenerationJob;
+use App\Models\Material;
+use App\Models\MaterialChunk;
+use App\Models\Question;
 use App\Models\Subject;
 use App\Support\MobilePresenter;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -111,24 +117,52 @@ class AssessmentService
     }
 
     /**
-     * Удалить тест (soft delete). Тест по умолчанию и тест с попытками
-     * удалять нельзя — русские сообщения для клиента.
+     * Удалить тест вместе с содержимым: попытками, вопросами, материалами
+     * и задачами генерации. Удаление теста с попытками стирает результаты
+     * студентов — интерфейс предупреждает об этом до отправки запроса.
+     *
+     * Тест по умолчанию удалить нельзя: на него опираются поля предмета
+     * и legacy-клиенты.
      */
     public function delete(Assessment $assessment): void
     {
         if ($assessment->is_default) {
             throw ValidationException::withMessages([
-                'assessment' => ['Тест по умолчанию удалить нельзя. Измените его настройки или сделайте тестом по умолчанию другой тест.'],
+                'assessment' => ['Тест по умолчанию удалить нельзя. Сделайте тестом по умолчанию другой тест, затем удалите этот.'],
             ]);
         }
 
-        if ($assessment->attempts()->exists()) {
-            throw ValidationException::withMessages([
-                'assessment' => ['У теста уже есть попытки. Вместо удаления переведите тест в архив (status = archived).'],
-            ]);
-        }
+        DB::transaction(function () use ($assessment): void {
+            $id = $assessment->id;
 
-        $assessment->delete();
+            // Попытки: дочерние attempt_questions и attempt_messages удалятся
+            // каскадом на уровне БД.
+            AssessmentAttempt::query()->where('assessment_id', $id)->delete();
+
+            // Вопросы теста вместе с question_points (каскад БД).
+            Question::query()->where('assessment_id', $id)->delete();
+
+            // Материалы теста: сначала фрагменты и файлы, затем строки.
+            MaterialChunk::query()
+                ->whereIn('material_id', Material::query()
+                    ->select('id')
+                    ->where('assessment_id', $id))
+                ->delete();
+
+            MaterialChunk::query()->where('assessment_id', $id)->delete();
+
+            foreach (Material::query()->where('assessment_id', $id)->get() as $material) {
+                if (is_string($material->storage_key) && $material->storage_key !== '') {
+                    Storage::disk($material->storage_disk ?: 'local')->delete($material->storage_key);
+                }
+
+                $material->delete();
+            }
+
+            GenerationJob::query()->where('assessment_id', $id)->delete();
+
+            $assessment->delete();
+        });
     }
 
     /**

@@ -9,7 +9,6 @@ use App\Models\AssessmentAttempt;
 use App\Models\AttemptMessage;
 use App\Models\Direction;
 use App\Models\Material;
-use App\Models\PromptTemplate;
 use App\Models\Question;
 use App\Models\Subject;
 use App\Models\User;
@@ -272,22 +271,6 @@ class MobilePresenter
             'purpose' => $setting->purpose,
             'modelCode' => $setting->model_code,
             'parameters' => $setting->parameters,
-        ];
-    }
-
-    public static function promptTemplate(PromptTemplate $template): array
-    {
-        $active = $template->versions()->where('is_active', true)->first();
-
-        return [
-            'code' => $template->code,
-            'purpose' => $template->purpose,
-            'title' => $template->title,
-            'description' => $template->description,
-            'isActive' => (bool) $template->is_active,
-            'version' => $active?->version,
-            'body' => $active?->body,
-            'variables' => $active?->variables,
         ];
     }
 

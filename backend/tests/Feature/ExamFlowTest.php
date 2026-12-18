@@ -856,6 +856,87 @@ class ExamFlowTest extends TestCase
         $this->assertStringContainsString('Часть вопросов не создана', (string) $job->error);
     }
 
+    public function test_generation_brings_in_extra_chunks_when_model_skips_first_ones(): void
+    {
+        config(['services.ai_agent.workers' => 1]);
+
+        $teacher = $this->createUser(User::ROLE_STAFF);
+        $subject = $this->createSubject();
+
+        $texts = [
+            'Фрагмент номер ноль. Нормализация устраняет избыточность данных.',
+            'Фрагмент номер один. Индексирование ускоряет поиск записей.',
+            'Фрагмент номер два. Кэширование снижает нагрузку на базу данных.',
+        ];
+
+        foreach ($texts as $index => $text) {
+            MaterialChunk::create([
+                'subject_id' => $subject->id,
+                'chunk_index' => $index,
+                'text' => $text,
+                'eligible' => true,
+            ]);
+        }
+
+        $calls = 0;
+
+        $this->mock(AiAgentClient::class, function ($mock) use (&$calls): void {
+            $mock->shouldReceive('generateBatch')
+                ->times(3)
+                ->andReturnUsing(function () use (&$calls): array {
+                    $calls++;
+
+                    if ($calls < 3) {
+                        // Модель отказалась от первых фрагментов — вопросы не созданы.
+                        return [
+                            'data' => [
+                                'model' => 'mock',
+                                'results' => [[
+                                    'questions' => [],
+                                    'skipped' => true,
+                                    'error' => null,
+                                ]],
+                            ],
+                        ];
+                    }
+
+                    return [
+                        'data' => [
+                            'model' => 'mock',
+                            'results' => [[
+                                'questions' => [[
+                                    'question' => 'Что делает кэширование?',
+                                    'points' => [
+                                        ['text' => 'Снижает нагрузку на базу', 'quote' => 'Кэширование снижает нагрузку'],
+                                        ['text' => 'Кэш хранит данные', 'quote' => 'Фрагмент номер два'],
+                                    ],
+                                ]],
+                                'skipped' => false,
+                                'error' => null,
+                            ]],
+                        ],
+                    ];
+                });
+        });
+
+        $this->actingAs($teacher)
+            ->postJson("/api/mobile/admin/subjects/{$subject->external_id}/questions/generate", [
+                'count' => 2,
+            ])
+            ->assertStatus(202);
+
+        // Первые два фрагмента ничего не дали, третий (из резерва) — дал вопрос.
+        $this->assertDatabaseHas('questions', [
+            'subject_id' => $subject->id,
+            'text' => 'Что делает кэширование?',
+        ]);
+
+        $job = GenerationJob::firstOrFail();
+
+        $this->assertSame(GenerationJob::STATUS_DONE, $job->status);
+        $this->assertSame(1, $job->created_count);
+    }
+
     public function test_generation_job_can_be_cancelled_from_admin(): void
     {
         Queue::fake();

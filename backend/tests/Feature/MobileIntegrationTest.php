@@ -8,7 +8,6 @@ use App\Models\AuditLog;
 use App\Models\AssessmentAttempt;
 use App\Models\Direction;
 use App\Models\Material;
-use App\Models\PromptTemplate;
 use App\Models\Question;
 use App\Models\Subject;
 use App\Models\User;
@@ -385,7 +384,7 @@ class MobileIntegrationTest extends TestCase
             ->assertOk();
     }
 
-    public function test_ai_settings_and_prompt_are_shared_with_web(): void
+    public function test_ai_settings_are_shared_with_web_and_prompt_api_is_gone(): void
     {
         $admin = $this->createUser('admin');
         $this->seedAiModelsForTest();
@@ -399,13 +398,13 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('data.modelCode', 'cloud-evaluator');
 
         $this->actingAs($admin)
-            ->putJson('/api/mobile/ai/prompts/answer_evaluation', [
-                'body' => 'Новая версия промпта {language}',
-                'title' => 'Оценка',
-            ])
-            ->assertCreated()
-            ->assertJsonPath('data.body', 'Новая версия промпта {language}')
-            ->assertJsonPath('data.version', 2);
+            ->getJson('/api/mobile/ai')
+            ->assertOk()
+            ->assertJsonPath('data.prompts', []);
+
+        $this->actingAs($admin)
+            ->putJson('/api/mobile/ai/prompts/answer_evaluation', ['body' => 'Нельзя менять'])
+            ->assertNotFound();
 
         $this->assertSame(
             'cloud-evaluator',
@@ -416,12 +415,6 @@ class MobileIntegrationTest extends TestCase
         $this->assertSame(
             'cloud-evaluator',
             AuditLog::where('action', 'mobile.ai.model_selected')->value('entity_id')
-        );
-
-        $this->assertSame(
-            2,
-            PromptTemplate::where('code', 'answer_evaluation')->firstOrFail()
-                ->versions()->where('is_active', true)->value('version')
         );
     }
 
@@ -924,20 +917,6 @@ class MobileIntegrationTest extends TestCase
             'purpose' => 'evaluation',
             'model_code' => 'cloud-evaluator',
             'parameters' => [],
-            'is_active' => true,
-        ]);
-
-        $template = PromptTemplate::create([
-            'code' => 'answer_evaluation',
-            'purpose' => 'evaluation',
-            'title' => 'Оценка',
-            'is_active' => true,
-        ]);
-
-        $template->versions()->create([
-            'version' => 1,
-            'body' => 'Старый промпт',
-            'variables' => ['language'],
             'is_active' => true,
         ]);
     }
