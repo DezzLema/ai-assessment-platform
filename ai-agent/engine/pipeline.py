@@ -259,16 +259,24 @@ def generate_batch(items, model=None, prompt=None):
     """
     from concurrent.futures import ThreadPoolExecutor
 
+    # ContextVar с ключом из админки не наследуется потоками ThreadPoolExecutor.
+    # Запоминаем ключ в контексте HTTP-запроса и явно ставим его в каждом воркере.
+    request_api_key = config.current_api_key()
+
     def work(item):
-        made, skipped = generate_questions_for_chunk(
-            item["chunk"],
-            item.get("existing", []),
-            item.get("count", 1),
-            model,
-            prompt,
-            item.get("context", ""),
-        )
-        return {"questions": made, "skipped": skipped, "error": None}
+        token = config.set_request_api_key(request_api_key)
+        try:
+            made, skipped = generate_questions_for_chunk(
+                item["chunk"],
+                item.get("existing", []),
+                item.get("count", 1),
+                model,
+                prompt,
+                item.get("context", ""),
+            )
+            return {"questions": made, "skipped": skipped, "error": None}
+        finally:
+            config.reset_request_api_key(token)
 
     if not items:
         return []
