@@ -100,6 +100,10 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    # Отдельный entrypoint: CMD образа (docker/entrypoint.sh) здесь
+    # переопределён командой queue:work, поэтому APP_KEY нужно восстановить
+    # из общего volume, иначе воркер не расшифрует ключ LLM из админки.
+    entrypoint: ["sh", "docker/worker-entrypoint.sh"]
     command: ["php", "artisan", "queue:work", "--queue=ai,default", "--tries=1", "--timeout=1800", "--sleep=1"]
     environment:
       <<: *backend-env
@@ -135,7 +139,6 @@ services:
       dockerfile: Dockerfile
     environment:
       LLM_API_URL: ${LLM_API_URL:-https://openai.bothub.chat/v1}
-      LLM_API_KEY: ${LLM_API_KEY:?Задайте LLM_API_KEY в .env (ключ облачной модели)}
       LLM_MODEL: ${LLM_MODEL:-qwen3.7-plus}
       LLM_JSON_MODE: ${LLM_JSON_MODE:-schema}
       AI_LANGUAGE: ${AI_LANGUAGE:-Russian}

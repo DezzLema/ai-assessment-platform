@@ -10,9 +10,9 @@ use UnexpectedValueException;
 /**
  * HTTP-клиент внутреннего ИИ-сервиса (`ai-agent`).
  *
- * К запросам генерации и проверки добавляются выбранная в админке модель
- * (`ai_models.model_key`) и активный промпт (`prompt_versions`). Если
- * настройки ещё не заведены (или БД недоступна), ai-agent использует
+ * К запросам генерации и проверки добавляется выбранная в админке модель
+ * (`ai_models.model_key`). Промпты и схему работы задаёт сам ai-agent.
+ * Если модель не настроена (или БД недоступна), ai-agent использует
  * значения по умолчанию из окружения.
  */
 class AiAgentClient
@@ -47,7 +47,7 @@ class AiAgentClient
     {
         $this->allowLongRun();
 
-        $payload = $this->withAgentOptions($payload, 'generation', 'question_generation');
+        $payload = $this->withAgentOptions($payload, 'generation');
 
         $response = $this->authenticatedRequest()
             ->post($this->baseUrl().'/questions/generate', $payload)
@@ -67,11 +67,7 @@ class AiAgentClient
     {
         $this->allowLongRun();
 
-        $payload = $this->withAgentOptions(
-            ['items' => $items],
-            'generation',
-            'question_generation'
-        );
+        $payload = $this->withAgentOptions(['items' => $items], 'generation');
 
         $response = $this->authenticatedRequest()
             ->post($this->baseUrl().'/questions/batch_generate', $payload)
@@ -84,12 +80,7 @@ class AiAgentClient
     {
         $this->allowLongRun();
 
-        $points = $payload['question']['points'] ?? null;
-        $promptCode = is_array($points) && $points !== []
-            ? 'answer_evaluation'
-            : 'answer_evaluation_free';
-
-        $payload = $this->withAgentOptions($payload, 'evaluation', $promptCode);
+        $payload = $this->withAgentOptions($payload, 'evaluation');
 
         $response = $this->authenticatedRequest()
             ->post($this->baseUrl().'/answers/grade', $payload)
@@ -99,15 +90,15 @@ class AiAgentClient
     }
 
     /**
-     * Дополнить payload модели и промптом из настроек админки.
+     * Дополнить payload моделью из настроек админки.
      *
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    private function withAgentOptions(array $payload, string $purpose, string $promptCode): array
+    private function withAgentOptions(array $payload, string $purpose): array
     {
         try {
-            $options = $this->aiConfig?->agentOptions($purpose, $promptCode) ?? [];
+            $options = $this->aiConfig?->agentOptions($purpose) ?? [];
         } catch (Throwable) {
             // Настройки ИИ ещё не созданы (или БД недоступна в юнит-тестах):
             // не мешаем вызову, ai-agent применит значения по умолчанию.

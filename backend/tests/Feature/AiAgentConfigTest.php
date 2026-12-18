@@ -13,14 +13,14 @@ use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
- * Выбранная в админке модель и активный промпт должны доезжать до ai-agent
- * (docs/exam-flow.md §6: «Модель ИИ и промпты»).
+ * Выбранная в админке модель должна доезжать до ai-agent, а промпты из БД
+ * больше не передаются: их задаёт ветка ai-agent.
  */
 class AiAgentConfigTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_generation_forwards_model_and_active_prompt(): void
+    public function test_generation_forwards_model_without_prompt(): void
     {
         $this->configureModel('generation', 'qwen-test');
         $this->configurePrompt('question_generation', 'Сгенерируй вопрос на языке {language}.', 3);
@@ -50,13 +50,13 @@ class AiAgentConfigTest extends TestCase
 
             return $request->url() === 'http://ai-agent:8100/questions/generate'
                 && ($data['model'] ?? null) === 'qwen-test'
-                && ($data['prompt'] ?? null) === 'Сгенерируй вопрос на языке {language}.'
-                && ($data['prompt_version'] ?? null) === 3
+                && ! array_key_exists('prompt', $data)
+                && ! array_key_exists('prompt_version', $data)
                 && ($data['chunk'] ?? null) === 'Учебный фрагмент.';
         });
     }
 
-    public function test_grading_uses_free_prompt_without_points_and_regular_with_points(): void
+    public function test_grading_forwards_model_without_prompt_for_both_point_shapes(): void
     {
         $this->configureModel('evaluation', 'judge-test');
         $this->configurePrompt('answer_evaluation', 'Оцени по пунктам {language}.', 1);
@@ -87,9 +87,6 @@ class AiAgentConfigTest extends TestCase
             'answer' => 'Ответ.',
         ]);
 
-        Http::assertSent(fn (Request $request): bool => ($request->data()['prompt'] ?? null)
-            === 'Оцени свободно {language}.');
-
         $client->gradeAnswer([
             'question' => [
                 'question' => 'Вопрос?',
@@ -98,8 +95,18 @@ class AiAgentConfigTest extends TestCase
             'answer' => 'Ответ.',
         ]);
 
-        Http::assertSent(fn (Request $request): bool => ($request->data()['prompt'] ?? null)
-            === 'Оцени по пунктам {language}.');
+        $recorded = Http::recorded();
+        $this->assertCount(2, $recorded);
+
+        foreach ($recorded as [$request]) {
+            $data = $request->data();
+            $this->assertSame('judge-test', $data['model'] ?? null);
+            $this->assertArrayNotHasKey('prompt', $data);
+            $this->assertArrayNotHasKey('prompt_version', $data);
+        }
+
+        $this->assertSame([], $recorded[0][0]->data()['question']['points']);
+        $this->assertCount(1, $recorded[1][0]->data()['question']['points']);
     }
 
     private function configureModel(string $purpose, string $modelKey): void
@@ -126,19 +133,27 @@ class AiAgentConfigTest extends TestCase
 
     private function configurePrompt(string $code, string $body, int $version): void
     {
-        $template = PromptTemplate::create([
-            'code' => $code,
-            'purpose' => $code === 'question_generation' ? 'generation' : 'evaluation',
-            'title' => $code,
-            'is_active' => true,
-        ]);
+        // В тестовой БД могут остаться сидовые промпты: создаём или обновляем
+        // версию, чтобы проверка «промпт не уходит в ai-agent» была валидной.
+        $template = PromptTemplate::firstOrCreate(
+            ['code' => $code],
+            [
+                'purpose' => $code === 'question_generation' ? 'generation' : 'evaluation',
+                'title' => $code,
+                'is_active' => true,
+            ]
+        );
 
-        PromptVersion::create([
-            'prompt_template_id' => $template->id,
-            'version' => $version,
-            'body' => $body,
-            'variables' => ['language'],
-            'is_active' => true,
-        ]);
+        PromptVersion::updateOrCreate(
+            [
+                'prompt_template_id' => $template->id,
+                'version' => $version,
+            ],
+            [
+                'body' => $body,
+                'variables' => ['language'],
+                'is_active' => true,
+            ]
+        );
     }
 }

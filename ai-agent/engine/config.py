@@ -5,7 +5,7 @@
 воркеров и язык. Отличаются только пути к БД — в основном проекте данные
 живут в PostgreSQL за backend, а не в локальном SQLite.
 
-Секретов в коде нет: ключ приходит только из окружения (`LLM_API_KEY`).
+Секретов в коде нет: ключ приходит из админки заголовком на время запроса.
 """
 
 import os
@@ -29,7 +29,8 @@ def _float(name: str, default: float) -> float:
 # --- Провайдер модели -------------------------------------------------------
 API_URL = os.getenv("LLM_API_URL", "https://openai.bothub.chat/v1")
 MODEL = os.getenv("LLM_MODEL", "qwen3.7-plus")
-API_KEY = os.getenv("LLM_API_KEY", "")
+# Переменная окружения намеренно не читается: единственный источник — админка.
+API_KEY = ""
 # Ключ из админки приходит заголовком на время одного HTTP-запроса.
 _request_api_key: ContextVar[str | None] = ContextVar("request_api_key", default=None)
 
@@ -43,7 +44,7 @@ def reset_request_api_key(token) -> None:
 
 
 def current_api_key() -> str:
-    return (_request_api_key.get() or API_KEY or "").strip()
+    return (_request_api_key.get() or "").strip()
 # "schema" — JSON по схеме (response_format=json_schema), "object" — только
 # json_object. При отказе сервера от схемы клиент сам переходит на "object".
 API_JSON_MODE = os.getenv("LLM_JSON_MODE", "schema")

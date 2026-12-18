@@ -43,6 +43,8 @@ return [
         'questions_per_chunk' => (int) env('AI_QUESTIONS_PER_CHUNK', 3),
         'chars_per_question' => (int) env('AI_CHARS_PER_QUESTION', 600),
         'workers' => (int) env('AI_WORKERS', 4),
+        // Сколько секунд фоновой задаче можно добирать вопросы по новым фрагментам.
+        'job_budget_seconds' => (int) env('AI_JOB_BUDGET_SECONDS', 900),
     ],
 
 ];
