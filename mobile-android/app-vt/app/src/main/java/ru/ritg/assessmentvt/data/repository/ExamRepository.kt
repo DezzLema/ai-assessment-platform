@@ -1,5 +1,6 @@
 package ru.ritg.assessmentvt.data.repository
 
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import ru.ritg.assessmentvt.data.local.AnswerEvaluationEntity
@@ -436,7 +437,15 @@ class ExamRepository(
         // Снимок ответов уходит на сервер; при отсутствии сети попытка останется
         // syncedAt = null и будет дослана при следующем запуске. Итоговые баллы,
         // оценки и комментарии по вопросам приходят только от сервера.
-        val upload = mobileSync?.uploadAttempt(attemptId, answerOverrides)
+        // Не держим студента на экране «Проверяем» бесконечно: если сервер
+        // не ответил за две минуты, показываем результат как ожидающий проверки.
+        val upload = try {
+            withTimeoutOrNull(120_000L) {
+                mobileSync?.uploadAttempt(attemptId, answerOverrides)
+            }
+        } catch (_: Throwable) {
+            null
+        }
         val finalAttempt = attemptDao.attemptById(attemptId) ?: submitted
         if (upload is RemoteResult.Success) {
             attemptDao.insertEvent(
