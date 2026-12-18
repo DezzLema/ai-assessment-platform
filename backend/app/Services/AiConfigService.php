@@ -46,21 +46,25 @@ class AiConfigService
     }
 
     /**
-     * Ключ облачной модели для ai-agent. Приходит из БД (зашифрован),
-     * с откатом на переменную окружения LLM_API_KEY.
+     * Ключ облачной модели для ai-agent. Единственный источник — ключ,
+     * сохранённый в админке (экран «ИИ»). Переменная окружения LLM_API_KEY
+     * намеренно не используется, чтобы старый ключ с сервера не подменял
+     * актуальный ключ из интерфейса.
      */
     public function apiKey(): ?string
     {
-        $credential = AiCredential::query()->where('provider', 'llm')->first();
-        $stored = $credential?->api_key;
+        try {
+            $credential = AiCredential::query()->where('provider', 'llm')->first();
+            $stored = $credential?->api_key;
+        } catch (\Throwable) {
+            return null;
+        }
 
         if (is_string($stored) && trim($stored) !== '') {
             return trim($stored);
         }
 
-        $fallback = (string) env('LLM_API_KEY', '');
-
-        return $fallback !== '' ? $fallback : null;
+        return null;
     }
 
     /** Подсказка для админки: не раскрывает ключ, только последние 4 символа. */
@@ -82,10 +86,19 @@ class AiConfigService
     {
         $key = $key !== null ? trim($key) : null;
 
-        AiCredential::query()->updateOrCreate(
-            ['provider' => 'llm'],
-            ['api_key' => $key === '' ? null : $key]
-        );
+        // Старая запись могла быть зашифрована другим APP_KEY. Удаляем её
+        // целиком, иначе Eloquent попытается расшифровать её при обновлении
+        // и сохранение нового ключа упадёт с ошибкой MAC.
+        DB::transaction(function () use ($key): void {
+            AiCredential::query()->where('provider', 'llm')->delete();
+
+            if ($key !== null && $key !== '') {
+                AiCredential::create([
+                    'provider' => 'llm',
+                    'api_key' => $key,
+                ]);
+            }
+        });
     }
 
     /**
