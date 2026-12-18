@@ -208,16 +208,20 @@ class MobileSyncRepository(
         Unit
     }
 
-    /** Материалы предмета с сервера (только для доступного студенту предмета). */
-    suspend fun pullSubjectMaterials(subjectId: String): RemoteResult<Unit> = authorizedCall {
-        val materials = api.subjectMaterials(subjectId).data
+    /** Материалы предмета или конкретного теста с сервера. */
+    suspend fun pullSubjectMaterials(
+        subjectId: String,
+        assessmentId: String? = null
+    ): RemoteResult<Unit> = authorizedCall {
+        val materials = api.subjectMaterials(subjectId, assessmentId).data
         val now = nowMillis()
         val local = materialDao.getForSubject(subjectId)
         materials.forEach { dto ->
             val existing = materialDao.byId(dto.id)
-            // Материал, загруженный с этого же устройства, уже лежит в Room с локальным id:
-            // не создаём дубль по имени и размеру.
-            val duplicate = local.any {
+            // Для конкретного теста одинаковые по имени файлы — это разные материалы
+            // разных тестов, поэтому не склеиваем их. Для общего списка предмета
+            // оставляем защиту от дублей, загруженных с этого же устройства.
+            val duplicate = assessmentId == null && local.any {
                 it.id != dto.id &&
                     it.originalName == dto.originalName &&
                     it.sizeBytes == dto.sizeBytes

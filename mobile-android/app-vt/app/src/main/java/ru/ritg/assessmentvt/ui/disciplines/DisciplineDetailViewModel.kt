@@ -77,11 +77,11 @@ class DisciplineDetailViewModel @Inject constructor(
                 // Материалы студент видит только у доступной дисциплины: опубликована
                 // и текущее время внутри окна «доступ с / доступ до».
                 if (isAvailable(assessment)) {
-                    mobileSync.pullSubjectMaterials(subject.id)
+                    mobileSync.pullSubjectMaterials(subject.id, assessment.id)
                 }
 
                 val availableQuestions = subjectDao.countQuestions(subject.id)
-                val materials = materialDao.getForSubject(subject.id)
+                val materials = materialsForAssessment(subject.id, assessment.id)
                 val userId = sessionManager.userId.first()
                 val bestScore = if (userId.isNotBlank()) {
                     attemptDao.bestPercent(userId, assessment.id)?.roundToInt()
@@ -100,6 +100,28 @@ class DisciplineDetailViewModel @Inject constructor(
             } catch (e: Exception) {
                 _state.value = DisciplineDetailUiState.Error(e.message ?: "Ошибка загрузки")
             }
+        }
+    }
+
+    /**
+     * Материалы именно этого теста. Сервер уже фильтрует их по assessment_id;
+     * дополнительно отбираем локальный кэш по идентификаторам, чтобы в тесте
+     * не показывались файлы других тестов с тем же именем.
+     */
+    private suspend fun materialsForAssessment(
+        subjectId: String,
+        assessmentId: String
+    ): List<MaterialEntity> {
+        val cached = materialDao.getForSubject(subjectId)
+        val remote = mobileSync.assessmentMaterials(subjectId, assessmentId)
+
+        return when (remote) {
+            is RemoteResult.Success -> {
+                val allowed = remote.value.map { it.id }.toSet()
+                cached.filter { it.id in allowed }
+            }
+
+            else -> cached
         }
     }
 
