@@ -278,19 +278,13 @@ fun ExamScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Проверено ${state.checkedCount} из ${state.totalToCheck} ответов",
+                text = "Проверяем ответы на сервере. Это может занять несколько минут.",
                 fontSize = 14.sp,
                 color = textSecondaryColor,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(16.dp))
-            val progress = if (state.totalToCheck > 0) {
-                state.checkedCount.toFloat() / state.totalToCheck
-            } else {
-                0f
-            }
             LinearProgressIndicator(
-                progress = { progress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)

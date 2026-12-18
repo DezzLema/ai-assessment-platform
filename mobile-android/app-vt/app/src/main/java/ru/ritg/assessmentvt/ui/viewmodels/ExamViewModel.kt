@@ -208,7 +208,7 @@ class ExamViewModel @Inject constructor(
                     return@launch
                 }
 
-                when (val outcome = examRepository.finish(id)) {
+                when (val outcome = examRepository.finish(id, snapshot.answers)) {
                     is FinishExamOutcome.Success -> {
                         val results = outcome.results.map { answer ->
                             QuestionResult(

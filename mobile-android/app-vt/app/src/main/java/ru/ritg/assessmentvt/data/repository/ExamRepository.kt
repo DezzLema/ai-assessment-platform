@@ -275,7 +275,10 @@ class ExamRepository(
      * Локально баллы не считаются: до ответа сервера каждый ответ помечен
      * «Ожидает проверки», а итоговый балл появляется только из ответа сервера.
      */
-    suspend fun finish(attemptId: String): FinishExamOutcome {
+    suspend fun finish(
+        attemptId: String,
+        answerOverrides: Map<String, String> = emptyMap()
+    ): FinishExamOutcome {
         val attempt = attemptDao.attemptById(attemptId)
             ?: return FinishExamOutcome.Failure("Попытка не найдена")
 
@@ -433,7 +436,7 @@ class ExamRepository(
         // Снимок ответов уходит на сервер; при отсутствии сети попытка останется
         // syncedAt = null и будет дослана при следующем запуске. Итоговые баллы,
         // оценки и комментарии по вопросам приходят только от сервера.
-        val upload = mobileSync?.uploadAttempt(attemptId)
+        val upload = mobileSync?.uploadAttempt(attemptId, answerOverrides)
         val finalAttempt = attemptDao.attemptById(attemptId) ?: submitted
         if (upload is RemoteResult.Success) {
             attemptDao.insertEvent(
