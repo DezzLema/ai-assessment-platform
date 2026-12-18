@@ -140,17 +140,10 @@ const generation = ref(null)
 const generationCollapsed = ref(false)
 const generationWarning = ref('')
 const questionsListOpen = ref(true)
-const onlyGeneratedQuestions = ref(false)
 
 const generatedQuestionsCount = computed(
   () => adminQuestions.value.filter((question) => question.isGenerated).length,
 )
-const filteredAdminQuestions = computed(() => (
-  onlyGeneratedQuestions.value
-    ? adminQuestions.value.filter((question) => question.isGenerated)
-    : adminQuestions.value
-))
-
 // Навигация по экранам в стиле Android: один экран — одна задача.
 const SECTION_STORAGE_KEY = 'aiplat.section'
 const PERSISTED_SECTIONS = [
@@ -773,16 +766,27 @@ async function saveAssessment() {
 }
 
 async function deleteAssessment(subject, assessment) {
-  if (assessment.isDefault) {
-    errorMessage.value = 'Тест по умолчанию удалить нельзя. Сделайте тестом по умолчанию другой тест.'
+  if (!assessment.id) {
+    errorMessage.value = 'Не удалось определить тест. Обновите страницу и попробуйте снова.'
     return
   }
 
-  if (!window.confirm(`Удалить тест «${assessment.name}»?`)) return
+  if (assessment.isDefault) {
+    errorMessage.value = 'Тест по умолчанию удалить нельзя. Сделайте тестом по умолчанию другой тест, затем удалите этот.'
+    return
+  }
+
+  if (!window.confirm(
+    `Удалить тест «${assessment.name}»?\n\n`
+    + 'Вместе с тестом удалятся его вопросы, материалы и все попытки студентов '
+    + '(результаты этих попыток исчезнут без возможности восстановления).'
+  )) return
 
   try {
     const result = await apiRequest(`/api/admin/assessments/${assessment.id}`, { method: 'DELETE' })
-    message.value = result?.message || 'Тест удалён.'
+    message.value = result?.archived
+      ? 'У теста есть попытки, поэтому он отправлен в архив. Обновите страницу: тест остался в списке.'
+      : (result?.message || 'Тест удалён.')
     errorMessage.value = ''
     await Promise.all([loadAdminSubjects({ silent: true }), loadSubjects({ silent: true })])
 
@@ -4215,10 +4219,9 @@ onBeforeUnmount(() => {
                         Изменить
                       </button>
                       <button
-                        v-if="assessment.status !== 'archived'"
                         class="danger-button"
                         type="button"
-                        :disabled="busy || assessment.isDefault || !assessment.id"
+                        :disabled="busy"
                         @click="deleteAssessment(subject, assessment)"
                       >
                         Удалить
@@ -4571,20 +4574,22 @@ onBeforeUnmount(() => {
                       {{ generationWarning }}
                     </p>
                     <span v-else class="generation-chip">{{ generationLabel }}</span>
-                    <button
-                      type="button"
-                      class="ghost generation-action"
-                      @click="generationCollapsed = !generationCollapsed"
-                    >
-                      {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="ghost generation-action"
-                      @click="cancelQuestionGeneration"
-                    >
-                      Отменить
-                    </button>
+                    <div class="generation-actions">
+                      <button
+                        type="button"
+                        class="ghost generation-action"
+                        @click="generationCollapsed = !generationCollapsed"
+                      >
+                        {{ generationCollapsed ? 'Показать прогресс' : 'Свернуть' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="ghost generation-action"
+                        @click="cancelQuestionGeneration"
+                      >
+                        Отменить
+                      </button>
+                    </div>
                   </template>
 
                   <p v-else-if="aiGenerateNote" class="muted ai-generate__note">{{ aiGenerateNote }}</p>
@@ -4605,13 +4610,9 @@ onBeforeUnmount(() => {
                       </p>
                     </div>
                     <div class="bank-questions__actions">
-                      <label v-if="adminQuestions.length" class="bank-questions__filter">
-                        <input v-model="onlyGeneratedQuestions" type="checkbox">
-                        Только ИИ
-                      </label>
                       <button
                         type="button"
-                        class="ghost"
+                        class="ghost bank-questions__toggle"
                         @click="questionsListOpen = !questionsListOpen"
                       >
                         {{ questionsListOpen ? 'Скрыть список' : 'Просмотреть вопросы' }}
@@ -4620,19 +4621,13 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div v-if="questionsListOpen" class="bank-questions__body">
-                    <p v-if="!filteredAdminQuestions.length" class="muted bank-questions__empty">
-                      <template v-if="!adminQuestions.length">
-                        В банке пока нет вопросов. Сгенерируйте первые — они появятся здесь
-                        сразу после завершения.
-                      </template>
-                      <template v-else>
-                        Сгенерированных ИИ вопросов пока нет. Снимите фильтр, чтобы увидеть
-                        весь банк.
-                      </template>
+                    <p v-if="!adminQuestions.length" class="muted bank-questions__empty">
+                      В банке пока нет вопросов. Сгенерируйте первые — они появятся здесь
+                      сразу после завершения.
                     </p>
 
                     <details
-                      v-for="(question, index) in filteredAdminQuestions"
+                      v-for="(question, index) in adminQuestions"
                       :key="question.id || index"
                       class="bank-question"
                       :open="index === 0"
@@ -6511,6 +6506,15 @@ button.nav-cell,
   border-color: var(--primary-hover);
 }
 
+/* Кнопки управления генерацией прижимаются к правому краю строки статуса. */
+.generation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
+
 .bank-questions {
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -6560,27 +6564,31 @@ button.nav-cell,
   flex-wrap: wrap;
 }
 
-.bank-questions__actions .ghost {
-  background: transparent;
-  border: 1px solid var(--border);
-}
-
-.bank-questions__filter {
-  display: flex;
-  grid-template-columns: none;
-  align-items: center;
-  gap: 7px;
+/* Переключатель списка вопросов: акцентный (в цвете ссылки/основного действия),
+   чтобы его было видно на фоне нейтральной шапки банка. */
+.bank-questions__toggle {
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 999px;
+  color: var(--primary);
+  background: var(--surface-accent);
   font-size: 13px;
   font-weight: 650;
-  cursor: pointer;
 }
 
-.bank-questions__filter input {
-  width: auto;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  accent-color: var(--accent);
+.bank-questions__toggle:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: #fff;
+  background: var(--primary);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+/* В светлой теме РИТГ основной акцент слишком светлый для текста 13px:
+   берём его затемнённый вариант, чтобы кнопка читалась. */
+.page.theme-ritg:not(.theme-dark) .bank-questions__toggle {
+  border-color: color-mix(in srgb, var(--primary-hover) 55%, var(--border));
+  color: var(--primary-hover);
 }
 
 .bank-questions__body {
