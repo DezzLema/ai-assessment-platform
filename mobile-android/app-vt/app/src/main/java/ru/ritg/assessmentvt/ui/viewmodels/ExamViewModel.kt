@@ -208,7 +208,7 @@ class ExamViewModel @Inject constructor(
                     return@launch
                 }
 
-                when (val outcome = examRepository.finish(id)) {
+                when (val outcome = examRepository.finish(id, snapshot.answers)) {
                     is FinishExamOutcome.Success -> {
                         val results = outcome.results.map { answer ->
                             QuestionResult(
@@ -252,44 +252,6 @@ class ExamViewModel @Inject constructor(
                 }
             } finally {
                 isFinishing = false
-            }
-        }
-    }
-
-    /** Подтягивает актуальный результат с сервера, не перезапуская попытку. */
-    fun refreshResult() {
-        val id = attemptId ?: return
-        viewModelScope.launch {
-            when (val outcome = examRepository.refreshResult(id)) {
-                is FinishExamOutcome.Success -> {
-                    val results = outcome.results.map { answer ->
-                        QuestionResult(
-                            questionId = answer.attemptQuestionId,
-                            score = answer.score,
-                            maxScore = answer.maxScore.roundToInt().coerceAtLeast(1),
-                            feedback = answer.feedback,
-                            hasAnswer = answer.hasAnswer,
-                            points = answer.points
-                        )
-                    }
-                    _state.update {
-                        it.copy(
-                            isFinished = true,
-                            isChecking = false,
-                            score = outcome.attempt.percent?.roundToInt() ?: 0,
-                            gradeCode = outcome.attempt.gradeCode,
-                            earnedPoints = outcome.attempt.earnedPoints,
-                            maxPoints = outcome.attempt.maxPoints,
-                            needsReview = outcome.attempt.needsReview || outcome.attempt.percent == null,
-                            results = results,
-                            errorMessage = null
-                        )
-                    }
-                }
-
-                is FinishExamOutcome.Failure -> _state.update {
-                    it.copy(errorMessage = outcome.message)
-                }
             }
         }
     }

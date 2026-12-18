@@ -209,7 +209,19 @@ object ResultsAggregator {
         rows.firstNotNullOfOrNull { it.userName?.takeIf { name -> name.isNotBlank() } }
             ?: "Пользователь #$userId"
 
-    private fun subjectTitle(rows: List<AttemptResult>): String =
-        rows.firstNotNullOfOrNull { it.subjectTitle?.takeIf { title -> title.isNotBlank() } }
-            ?: "Дисциплина #${rows.first().disciplineId}"
-}
+    private fun subjectTitle(rows: List<AttemptResult>): String {
+    val subject = rows.firstNotNullOfOrNull {
+        it.subjectTitle?.takeIf { title -> title.isNotBlank() }
+    }
+    val assessment = rows.firstNotNullOfOrNull {
+        it.assessmentTitle?.takeIf { title -> title.isNotBlank() }
+    }
+
+    return when {
+        subject == null && assessment == null -> "Тест #${rows.first().disciplineId}"
+        assessment == null -> subject.orEmpty()
+        subject == null -> assessment
+        subject.equals(assessment, ignoreCase = true) -> subject
+        else -> "$subject — $assessment"
+    }
+}}

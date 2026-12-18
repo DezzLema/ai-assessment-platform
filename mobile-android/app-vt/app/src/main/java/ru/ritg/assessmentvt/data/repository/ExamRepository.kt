@@ -1,5 +1,6 @@
 package ru.ritg.assessmentvt.data.repository
 
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import ru.ritg.assessmentvt.data.local.AnswerEvaluationEntity
@@ -275,27 +276,10 @@ class ExamRepository(
      * Локально баллы не считаются: до ответа сервера каждый ответ помечен
      * «Ожидает проверки», а итоговый балл появляется только из ответа сервера.
      */
-    /**
-     * Перечитывает итог попытки с сервера. Нужно, если первая отправка совпала
-     * со сбоем облачной модели и локально остался ноль, а сервер позже
-     * пересчитал баллы.
-     */
-    suspend fun refreshResult(attemptId: String): FinishExamOutcome {
-        val attempt = attemptDao.attemptById(attemptId)
-            ?: return FinishExamOutcome.Failure("Попытка не найдена")
-
-        val remote = mobileSync?.refreshAttemptFromServer(attemptId)
-            ?: return FinishExamOutcome.Failure("Синхронизация недоступна")
-
-        if (remote is RemoteResult.Failure) {
-            return FinishExamOutcome.Failure(remote.message)
-        }
-
-        val refreshed = attemptDao.attemptById(attemptId) ?: attempt
-        return FinishExamOutcome.Success(refreshed, storedOutcomes(attemptId))
-    }
-
-    suspend fun finish(attemptId: String): FinishExamOutcome {
+    suspend fun finish(
+        attemptId: String,
+        answerOverrides: Map<String, String> = emptyMap()
+    ): FinishExamOutcome {
         val attempt = attemptDao.attemptById(attemptId)
             ?: return FinishExamOutcome.Failure("Попытка не найдена")
 
@@ -453,7 +437,15 @@ class ExamRepository(
         // Снимок ответов уходит на сервер; при отсутствии сети попытка останется
         // syncedAt = null и будет дослана при следующем запуске. Итоговые баллы,
         // оценки и комментарии по вопросам приходят только от сервера.
-        val upload = mobileSync?.uploadAttempt(attemptId)
+        // Не держим студента на экране «Проверяем» бесконечно: если сервер
+        // не ответил за две минуты, показываем результат как ожидающий проверки.
+        val upload = try {
+            withTimeoutOrNull(120_000L) {
+                mobileSync?.uploadAttempt(attemptId, answerOverrides)
+            }
+        } catch (_: Throwable) {
+            null
+        }
         val finalAttempt = attemptDao.attemptById(attemptId) ?: submitted
         if (upload is RemoteResult.Success) {
             attemptDao.insertEvent(

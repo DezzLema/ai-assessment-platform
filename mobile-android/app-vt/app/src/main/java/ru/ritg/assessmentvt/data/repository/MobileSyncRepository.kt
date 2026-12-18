@@ -208,16 +208,20 @@ class MobileSyncRepository(
         Unit
     }
 
-    /** Материалы предмета с сервера (только для доступного студенту предмета). */
-    suspend fun pullSubjectMaterials(subjectId: String): RemoteResult<Unit> = authorizedCall {
-        val materials = api.subjectMaterials(subjectId).data
+    /** Материалы предмета или конкретного теста с сервера. */
+    suspend fun pullSubjectMaterials(
+        subjectId: String,
+        assessmentId: String? = null
+    ): RemoteResult<Unit> = authorizedCall {
+        val materials = api.subjectMaterials(subjectId, assessmentId).data
         val now = nowMillis()
         val local = materialDao.getForSubject(subjectId)
         materials.forEach { dto ->
             val existing = materialDao.byId(dto.id)
-            // Материал, загруженный с этого же устройства, уже лежит в Room с локальным id:
-            // не создаём дубль по имени и размеру.
-            val duplicate = local.any {
+            // Для конкретного теста одинаковые по имени файлы — это разные материалы
+            // разных тестов, поэтому не склеиваем их. Для общего списка предмета
+            // оставляем защиту от дублей, загруженных с этого же устройства.
+            val duplicate = assessmentId == null && local.any {
                 it.id != dto.id &&
                     it.originalName == dto.originalName &&
                     it.sizeBytes == dto.sizeBytes
@@ -928,7 +932,10 @@ class MobileSyncRepository(
 
     // --- Попытки ---
 
-    suspend fun uploadAttempt(attemptId: String): RemoteResult<ServerGrading> {
+    suspend fun uploadAttempt(
+        attemptId: String,
+        answerOverrides: Map<String, String> = emptyMap()
+    ): RemoteResult<ServerGrading> {
         if (!tokenStore.hasToken()) return RemoteResult.Skipped()
 
         val attempt = attemptDao.attemptById(attemptId)
@@ -963,7 +970,10 @@ class MobileSyncRepository(
             putNullable("grade_code", attempt.gradeCode)
             put("needs_review", attempt.needsReview)
             put("settings", assessmentJson(assessment))
-            put("result", attemptResultJson(attempt, assessment, questions, answers, evaluations))
+            put(
+                "result",
+                attemptResultJson(attempt, assessment, questions, answers, evaluations, answerOverrides)
+            )
             put("messages", messagesJson(attemptId))
         }
 
@@ -1144,7 +1154,8 @@ class MobileSyncRepository(
         assessment: AssessmentEntity,
         questions: List<ru.ritg.assessmentvt.data.local.AttemptQuestionEntity>,
         answers: Map<String, ru.ritg.assessmentvt.data.local.AttemptAnswerEntity>,
-        evaluations: Map<String, ru.ritg.assessmentvt.data.local.AnswerEvaluationEntity>
+        evaluations: Map<String, ru.ritg.assessmentvt.data.local.AnswerEvaluationEntity>,
+        answerOverrides: Map<String, String> = emptyMap()
     ): JsonObject = buildJsonObject {
         put("attemptNumber", attempt.attemptNumber)
         put("assessment", assessmentJson(assessment))
@@ -1154,6 +1165,14 @@ class MobileSyncRepository(
                 questions.sortedBy { it.position }.forEach { question ->
                     val answer = answers[question.id]
                     val evaluation = answer?.let { evaluations[it.id] }
+                    // Финальный текст берём из состояния экрана: локальная запись
+                    // могла ещё не успеть сохраниться к моменту отправки.
+                    val overrideText = answerOverrides[question.id]?.trim().orEmpty()
+                    val effectiveText = if (overrideText.isNotEmpty()) {
+                        overrideText
+                    } else {
+                        answer?.answerText
+                    }
                     add(
                         buildJsonObject {
                             put("position", question.position)
@@ -1161,8 +1180,15 @@ class MobileSyncRepository(
                             put("text", question.questionTextSnapshot)
                             put("maxScore", question.maxScoreSnapshot)
                             put("points", jsonArrayOf(question.pointsSnapshot))
-                            putNullable("answer", answer?.answerText)
-                            put("answerStatus", answer?.status?.wire ?: AnswerStatus.NOT_ANSWERED.wire)
+                            putNullable("answer", effectiveText)
+                            put(
+                                "answerStatus",
+                                if (overrideText.isNotEmpty()) {
+                                    "submitted"
+                                } else {
+                                    answer?.status?.wire ?: AnswerStatus.NOT_ANSWERED.wire
+                                }
+                            )
                             putNullable("score", evaluation?.score)
                             putNullable("feedback", evaluation?.feedback)
                             put("needsReview", evaluation?.needsReview ?: false)

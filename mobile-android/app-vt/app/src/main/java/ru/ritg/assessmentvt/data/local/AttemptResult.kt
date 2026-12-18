@@ -18,6 +18,8 @@ data class AttemptResult(
     val userEmail: String?,
     val userDirection: String?,
     val subjectTitle: String?,
+    /** Название теста внутри предмета. */
+    val assessmentTitle: String? = null,
     /** Сервер ещё не подтвердил баллы — в статистике показываем «ожидает проверки». */
     val needsReview: Boolean = false
 )
