@@ -4,8 +4,7 @@
 #
 # РИТГ и ВТ — два независимых домена (RITG_DOMAIN и VT_DOMAIN) с общим
 # backend. Перед запуском в .env должны быть RITG_DOMAIN, VT_DOMAIN,
-# ACME_EMAIL, APP_KEY, пароль PostgreSQL, AI_AGENT_TOKEN, ключ облачной
-# модели LLM_API_KEY и реальные SMTP-параметры.
+# ACME_EMAIL, APP_KEY, пароль PostgreSQL, AI_AGENT_TOKEN и реальные SMTP-параметры.
 
 services:
   caddy:
@@ -52,12 +51,11 @@ services:
     environment:
       NUXT_PUBLIC_API_BASE: https://${VT_DOMAIN}
 
-  # ИИ работает в облаке: ai-agent ходит в OpenAI-совместимый API
-  # (LLM_API_URL/LLM_API_KEY/LLM_MODEL из .env). Локальная Ollama не нужна.
+  # ИИ работает в облаке: ai-agent ходит в OpenAI-совместимый API.
+  # Ключ модели задаётся в админке на вкладке «ИИ» и приходит заголовком.
   ai-agent:
     environment:
       LLM_API_URL: ${LLM_API_URL:-https://openai.bothub.chat/v1}
-      LLM_API_KEY: ${LLM_API_KEY:?Задайте LLM_API_KEY в .env}
       LLM_MODEL: ${LLM_MODEL:-qwen3.7-plus}
 
 volumes:
