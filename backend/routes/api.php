@@ -100,6 +100,7 @@ Route::prefix('mobile')->group(function (): void {
 
         // Админ/преподаватель.
         Route::prefix('admin')->group(function (): void {
+            Route::get('/stats', AdminStatsController::class);
             Route::get('/users', [MobileUserController::class, 'index']);
             Route::post('/users', [MobileUserController::class, 'store']);
             Route::patch('/users/{externalId}', [MobileUserController::class, 'update']);

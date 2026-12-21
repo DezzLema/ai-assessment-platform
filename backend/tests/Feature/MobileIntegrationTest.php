@@ -130,6 +130,85 @@ class MobileIntegrationTest extends TestCase
         $this->assertNotNull($student->email_verified_at);
     }
 
+    public function test_admin_updates_mobile_user_role_name_and_direction(): void
+    {
+        $admin = $this->createUser('admin');
+        $student = $this->createUser('student');
+        $direction = $this->createDirection();
+
+        $this->actingAs($admin)
+            ->patchJson("/api/mobile/admin/users/{$student->external_id}", [
+                'full_name' => '  Петрова Анна Сергеевна  ',
+                'role' => 'teacher',
+                'direction_id' => $direction->external_id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.id', $student->external_id)
+            ->assertJsonPath('data.fullName', 'Петрова Анна Сергеевна')
+            ->assertJsonPath('data.role', 'teacher')
+            ->assertJsonPath('data.directionId', $direction->external_id);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $student->id,
+            'name' => 'Петрова Анна Сергеевна',
+            'role' => User::ROLE_STAFF,
+            'direction_id' => $direction->id,
+        ]);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'mobile.user.updated',
+            'entity_type' => 'user',
+            'entity_id' => $student->external_id,
+        ]);
+
+        // Роль, изменённая через мобильный API, видна веб-админке.
+        $this->actingAs($admin)
+            ->getJson('/api/admin/users')
+            ->assertOk()
+            ->assertJsonFragment(['email' => $student->email, 'role' => User::ROLE_STAFF]);
+
+        $this->actingAs($admin)
+            ->patchJson("/api/mobile/admin/users/{$student->external_id}", ['role' => 'student'])
+            ->assertOk()
+            ->assertJsonPath('data.role', 'student');
+    }
+
+    public function test_role_update_validation_and_authorization(): void
+    {
+        $admin = $this->createUser('admin');
+        $student = $this->createUser('student');
+        $otherAdmin = $this->createUser('admin');
+
+        $this->actingAs($admin)
+            ->patchJson("/api/mobile/admin/users/{$student->external_id}", ['role' => 'owner'])
+            ->assertStatus(422)
+            ->assertJsonPath('details.errors.role.0', 'The selected role is invalid.');
+
+        $this->actingAs($admin)
+            ->patchJson('/api/mobile/admin/users/00000000-0000-0000-0000-000000000000', ['role' => 'teacher'])
+            ->assertNotFound();
+
+        $this->actingAs($student)
+            ->patchJson("/api/mobile/admin/users/{$otherAdmin->external_id}", ['role' => 'student'])
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->patchJson("/api/mobile/admin/users/{$admin->external_id}", ['role' => 'teacher'])
+            ->assertStatus(422)
+            ->assertJsonPath('details.errors.role.0', 'Нельзя изменить собственную роль.');
+    }
+
+    public function test_admin_cannot_change_own_role_through_mobile_api(): void
+    {
+        $admin = $this->createUser('admin');
+
+        $this->actingAs($admin)
+            ->patchJson("/api/mobile/admin/users/{$admin->external_id}", ['role' => 'teacher'])
+            ->assertStatus(422)
+            ->assertJsonPath('details.errors.role.0', 'Нельзя изменить собственную роль.');
+
+        $this->assertDatabaseHas('users', ['id' => $admin->id, 'role' => User::ROLE_ADMIN]);
+    }
+
     public function test_question_bank_and_bootstrap_are_shared(): void
     {
         $admin = $this->createUser('admin');
@@ -877,12 +956,16 @@ class MobileIntegrationTest extends TestCase
 
     private function createDirection(): Direction
     {
-        return Direction::create([
-            'name' => '09.03.01 Информатика и вычислительная техника',
-            'code' => '09.03.01',
-            'sort_order' => 0,
-            'is_active' => true,
-        ]);
+        // На тестовой БД могут оставаться направления из сидера/прошлых
+        // прогонов: код уникален, поэтому переиспользуем существующее.
+        return Direction::firstOrCreate(
+            ['code' => '09.03.01'],
+            [
+                'name' => '09.03.01 Информатика и вычислительная техника',
+                'sort_order' => 0,
+                'is_active' => true,
+            ]
+        );
     }
 
     private function createSubject(User $author): Subject

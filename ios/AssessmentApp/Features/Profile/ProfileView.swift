@@ -5,13 +5,78 @@ struct ProfileView: View {
     @ObservedObject var authViewModel: AuthViewModel
     @State private var showDeleteConfirmation = false
     @State private var showDirectionPicker = false
+    @State private var isEditingName = false
+    @State private var nameDraft = ""
+    @State private var showPasswordForm = false
+    @State private var currentPassword = ""
+    @State private var newPassword = ""
+    @State private var passwordConfirmation = ""
+
+    private var isProfileBusy: Bool {
+        authViewModel.isSavingFullName || authViewModel.isChangingPassword
+    }
     
     var body: some View {
         NavigationStack {
             List {
+                if let success = authViewModel.profileSuccessMessage {
+                    Section {
+                        Text(success)
+                            .font(.footnote)
+                            .foregroundStyle(.green)
+                            .accessibilityIdentifier("profile-success")
+                    }
+                }
+
+                if let error = authViewModel.errorMessage {
+                    Section {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("profile-error")
+                    }
+                }
+
                 if let user = authViewModel.currentUser {
                     Section("Личные данные") {
                         LabeledContent("ФИО", value: user.fullName)
+                        if isEditingName {
+                            TextField("ФИО", text: $nameDraft)
+                                .textContentType(.name)
+                                .autocorrectionDisabled()
+                                .accessibilityIdentifier("profile-name-field")
+
+                            Button {
+                                Task {
+                                    if await authViewModel.saveFullName(nameDraft) {
+                                        isEditingName = false
+                                    }
+                                }
+                            } label: {
+                                HStack {
+                                    if authViewModel.isSavingFullName {
+                                        ProgressView()
+                                    }
+                                    Text("Сохранить")
+                                        .foregroundStyle(themeManager.accentColor)
+                                }
+                            }
+                            .disabled(isProfileBusy)
+                            .accessibilityIdentifier("profile-save-name")
+                        } else {
+                            Button {
+                                nameDraft = user.fullName
+                                isEditingName = true
+                            } label: {
+                                HStack {
+                                    Label("Изменить ФИО", systemImage: "pencil")
+                                        .foregroundStyle(themeManager.accentColor)
+                                    Spacer()
+                                }
+                            }
+                            .accessibilityIdentifier("profile-edit-name")
+                            .disabled(isProfileBusy)
+                        }
                         LabeledContent("Почта", value: user.email)
                         LabeledContent("Роль", value: user.role.displayName)
                         VStack(alignment: .leading, spacing: 4) {
@@ -35,10 +100,85 @@ struct ProfileView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .disabled(authViewModel.isLoading)
+                        .disabled(
+                            authViewModel.isLoading
+                                || authViewModel.isSavingFullName
+                                || authViewModel.isChangingPassword
+                        )
+                    }
+                }
+
+                Section("Безопасность") {
+                    if showPasswordForm {
+                        SecureField("Текущий пароль", text: $currentPassword)
+                            .textContentType(.password)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("profile-current-password")
+
+                        SecureField("Новый пароль", text: $newPassword)
+                            .textContentType(.newPassword)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("profile-new-password")
+
+                        SecureField("Повторите новый пароль", text: $passwordConfirmation)
+                            .textContentType(.newPassword)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("profile-password-confirm")
+
+                        Button {
+                            Task {
+                                let changed = await authViewModel.changePassword(
+                                    currentPassword: currentPassword,
+                                    newPassword: newPassword,
+                                    confirmation: passwordConfirmation
+                                )
+                                if changed {
+                                    currentPassword = ""
+                                    newPassword = ""
+                                    passwordConfirmation = ""
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                if authViewModel.isChangingPassword {
+                                    ProgressView()
+                                }
+                                Text("Сохранить пароль")
+                                    .foregroundStyle(themeManager.accentColor)
+                            }
+                        }
+                        .disabled(isProfileBusy)
+                        .accessibilityIdentifier("profile-save-password")
+                    } else {
+                        Button {
+                            showPasswordForm = true
+                        } label: {
+                            HStack {
+                                Label("Сменить пароль", systemImage: "lock.rotation")
+                                    .foregroundStyle(themeManager.accentColor)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("profile-change-password")
+                        .disabled(isProfileBusy)
                     }
                 }
                 
+                Section("Успеваемость") {
+                    NavigationLink {
+                        AttemptsHistoryView()
+                    } label: {
+                        Label("Мои результаты", systemImage: "chart.bar.xaxis")
+                    }
+                    .accessibilityIdentifier("profile-attempts-history")
+                }
+
                 Section("Оформление") {
                     Picker("Тема приложения", selection: $themeManager.selectedScheme) {
                         ForEach(AppColorScheme.allCases) { scheme in
@@ -47,14 +187,6 @@ struct ProfileView: View {
                     }
                     .pickerStyle(.segmented)
                     .padding(.vertical, 4)
-                }
-                
-                if let error = authViewModel.errorMessage {
-                    Section {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
                 }
                 
                 Section {

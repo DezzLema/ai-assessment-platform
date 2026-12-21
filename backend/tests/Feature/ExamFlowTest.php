@@ -451,7 +451,8 @@ class ExamFlowTest extends TestCase
         $other = $this->createSubject(['name' => 'Сети']);
 
         $this->finishedAttempt($first, $subject, 90, '5');
-        $this->finishedAttempt($first, $subject, 75, '4');
+        $older = $this->finishedAttempt($first, $subject, 75, '4');
+        $older->forceFill(['started_at' => now()->subDays(10)])->save();
         $this->finishedAttempt($second, $other, 55, '2', true);
 
         $response = $this->actingAs($admin)
@@ -468,6 +469,7 @@ class ExamFlowTest extends TestCase
                     'needsReview',
                 ],
                 'subjects' => [['id', 'title', 'attempts', 'averagePercent', 'students']],
+                'directions' => [['id', 'title', 'attempts', 'averagePercent', 'students']],
                 'students' => [['id', 'fullName', 'attempts', 'averagePercent', 'bestPercent', 'lastAttemptAt']],
             ],
         ]);
@@ -502,6 +504,36 @@ class ExamFlowTest extends TestCase
             ->getJson("/api/admin/stats?direction_id={$direction->external_id}")
             ->assertOk()
             ->assertJsonPath('data.totals.attempts', 2);
+
+        $directions = collect($response->json('data.directions'))->keyBy('title');
+        $this->assertSame(2, $directions['Прикладная информатика']['attempts']);
+        $this->assertSame(1, $directions['Направление не указано']['attempts']);
+
+        // Фильтр по студенту, периоду и мобильный маршрут статистики.
+        $this->actingAs($admin)
+            ->getJson("/api/admin/stats?student_id={$first->external_id}")
+            ->assertOk()
+            ->assertJsonPath('data.totals.attempts', 2)
+            ->assertJsonPath('data.totals.students', 1);
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/stats?from='.now()->subDay()->toDateString())
+            ->assertOk()
+            ->assertJsonPath('data.totals.attempts', 2);
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/stats?to='.now()->subDays(5)->toDateString())
+            ->assertOk()
+            ->assertJsonPath('data.totals.attempts', 1);
+
+        $this->actingAs($admin)
+            ->getJson('/api/mobile/admin/stats?student_id='.$first->external_id)
+            ->assertOk()
+            ->assertJsonPath('data.totals.attempts', 2);
+
+        $this->actingAs($first)
+            ->getJson('/api/mobile/admin/stats')
+            ->assertForbidden();
 
         $this->actingAs($teacher)
             ->getJson('/api/admin/stats')

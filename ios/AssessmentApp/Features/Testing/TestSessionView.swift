@@ -20,7 +20,14 @@ struct TestSessionView: View {
         NavigationStack {
             Group {
                 if viewModel.isLoading && viewModel.questions.isEmpty {
-                    ProgressView("Подготовка вопросов...")
+                    VStack(spacing: 12) {
+                        ProgressView("Подготовка вопросов...")
+                        Button("Отмена") {
+                            leaveTest()
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(themeManager.accentColor)
+                    }
                 } else if let result = viewModel.testResult {
                     completedView(result: result)
                 } else if let error = viewModel.errorMessage, viewModel.questions.isEmpty {
@@ -37,6 +44,11 @@ struct TestSessionView: View {
                         }
                         .buttonStyle(BrandPrimaryButtonStyle())
                         .frame(width: 180)
+                        Button("Вернуться к дисциплинам") {
+                            leaveTest()
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(themeManager.accentColor)
                     }
                 } else if themeManager.currentBrand == .vtDepartment {
                     ulstuTestLayout
@@ -49,15 +61,6 @@ struct TestSessionView: View {
             .navigationTitle(subject.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Закрыть") {
-                        voiceService.stopSpeaking()
-                        voiceService.stopRecording()
-                        dismiss()
-                    }
-                    .foregroundStyle(themeManager.accentColor)
-                }
-                
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 4) {
                         Image(systemName: "clock")
@@ -77,12 +80,12 @@ struct TestSessionView: View {
             }
             .onChange(of: voiceService.recognizedText) { _, newValue in
                 if !newValue.isEmpty {
-                    viewModel.currentAnswerText = newValue
+                    viewModel.updateCurrentAnswer(newValue)
                 }
             }
-            .alert("Завершить попытку?", isPresented: $showFinishAlert) {
-                Button("Отмена", role: .cancel) {}
-                Button("Отправить всё и завершить", role: .destructive) {
+            .alert("Завершить тестирование?", isPresented: $showFinishAlert) {
+                Button("Остаться", role: .cancel) {}
+                Button("Закончить тестирование", role: .destructive) {
                     voiceService.stopSpeaking()
                     voiceService.stopRecording()
                     Task {
@@ -90,9 +93,15 @@ struct TestSessionView: View {
                     }
                 }
             } message: {
-                Text("После завершения изменить ответы будет нельзя.")
+                Text("Если выйти сейчас, текущая попытка будет завершена: ответы сохранятся, а результат засчитается.")
             }
         }
+    }
+
+    private func leaveTest() {
+        voiceService.stopSpeaking()
+        voiceService.stopRecording()
+        dismiss()
     }
     
     // MARK: - Макет теста в стиле СДО УлГТУ
@@ -135,8 +144,9 @@ struct TestSessionView: View {
                 }
                 
                 if let question = viewModel.currentQuestion {
-                    let isFlagged = flaggedQuestionIds.contains(question.id)
-                    let isAnswered = question.status == .submitted || !viewModel.currentAnswerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    let rowId = question.attemptQuestionId ?? question.id
+                    let isFlagged = flaggedQuestionIds.contains(rowId)
+                    let isAnswered = !viewModel.currentAnswerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -146,7 +156,7 @@ struct TestSessionView: View {
                                 .font(.title3.bold())
                         }
                         
-                        Text(question.status == .submitted ? "Ответ принят" : (isAnswered ? "Черновик сохранён" : "Пока нет ответа"))
+                        Text(isAnswered ? "Ответ введён" : "Пока нет ответа")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         
@@ -156,9 +166,9 @@ struct TestSessionView: View {
                         
                         Button {
                             if isFlagged {
-                                flaggedQuestionIds.remove(question.id)
+                                flaggedQuestionIds.remove(rowId)
                             } else {
-                                flaggedQuestionIds.insert(question.id)
+                                flaggedQuestionIds.insert(rowId)
                             }
                         } label: {
                             HStack(spacing: 5) {
@@ -205,7 +215,7 @@ struct TestSessionView: View {
                             .foregroundStyle(.secondary)
                         
                         VStack(alignment: .trailing, spacing: 8) {
-                            TextEditor(text: $viewModel.currentAnswerText)
+                            TextEditor(text: answerTextBinding)
                                 .frame(minHeight: 110)
                                 .padding(8)
                                 .background(Color(.systemBackground))
@@ -241,7 +251,7 @@ struct TestSessionView: View {
                                         await viewModel.submitCurrentAnswer()
                                     }
                                 } label: {
-                                    Text("Проверить ответ")
+                                    Text("Сохранить ответ")
                                         .font(.caption.weight(.medium))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
@@ -260,7 +270,7 @@ struct TestSessionView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(viewModel.currentQuestionLogs) { log in
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(log.role == .user ? "Ваш ответ:" : "Комментарий системы:")
+                                        Text(log.role == .user ? "Ваш ответ:" : "Комментарий:")
                                             .font(.caption2.bold())
                                             .foregroundStyle(log.role == .user ? .secondary : themeManager.accentColor)
                                         Text(log.text)
@@ -294,13 +304,11 @@ struct TestSessionView: View {
                             Button {
                                 voiceService.stopRecording()
                                 Task {
-                                    if !viewModel.currentAnswerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && question.status != .submitted {
-                                        await viewModel.submitCurrentAnswer()
-                                    }
+                                    await viewModel.submitCurrentAnswer()
                                     if viewModel.currentIndex + 1 >= viewModel.questions.count {
                                         showFinishAlert = true
                                     } else {
-                                        viewModel.moveToNextAvailableQuestion()
+                                        viewModel.moveToNextQuestion()
                                     }
                                 }
                             } label: {
@@ -342,8 +350,8 @@ struct TestSessionView: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 7), spacing: 8) {
                             ForEach(Array(viewModel.questions.enumerated()), id: \.element.id) { idx, q in
                                 let isCurrent = idx == viewModel.currentIndex
-                                let isAnswered = q.status == .submitted || !q.userAnswer.isEmpty
-                                let isFlagged = flaggedQuestionIds.contains(q.id)
+                                let isAnswered = !q.userAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                let isFlagged = flaggedQuestionIds.contains(q.attemptQuestionId ?? q.id)
                                 
                                 Button {
                                     voiceService.stopRecording()
@@ -455,7 +463,7 @@ struct TestSessionView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         
-                        TextEditor(text: $viewModel.currentAnswerText)
+                        TextEditor(text: answerTextBinding)
                             .frame(minHeight: 130)
                             .padding(10)
                             .brandCardStyle()
@@ -504,7 +512,7 @@ struct TestSessionView: View {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 8) {
                                 ForEach(Array(viewModel.questions.enumerated()), id: \.element.id) { idx, q in
                                     let isCurrent = idx == viewModel.currentIndex
-                                    let isAnswered = q.status == .submitted
+                                    let isAnswered = !q.userAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     let isSkipped = q.status == .skipped
                                     
                                     Button {
@@ -544,52 +552,25 @@ struct TestSessionView: View {
                         .brandCardStyle()
                     }
                     
-                    if !viewModel.currentQuestionLogs.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Диалог с ИИ-экспертом РИТГ")
-                                .font(.caption.bold())
-                                .foregroundStyle(themeManager.accentColor)
-                            
-                            ForEach(viewModel.currentQuestionLogs) { log in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(log.role == .user ? "Вы" : "ИИ-эксперт")
-                                        .font(.caption2.bold())
-                                        .foregroundStyle(.secondary)
-                                    Text(log.text)
-                                        .font(.subheadline)
-                                }
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .brandCardStyle()
-                            }
-                        }
-                    }
-                    
                     VStack(spacing: 10) {
                         Button {
                             voiceService.stopRecording()
                             Task {
                                 await viewModel.submitCurrentAnswer()
                                 if viewModel.currentIndex + 1 < viewModel.questions.count {
-                                    viewModel.moveToNextAvailableQuestion()
+                                    viewModel.moveToNextQuestion()
                                 } else {
                                     showFinishAlert = true
                                 }
                             }
                         } label: {
-                            HStack {
-                                if viewModel.isSendingAnswer {
-                                    ProgressView().tint(.white)
-                                } else {
-                                    Text(viewModel.currentIndex + 1 >= viewModel.questions.count ? "Отправить и завершить" : "Отправить и далее")
-                                        .fontWeight(.semibold)
-                                }
-                            }
+                            Text(viewModel.currentIndex + 1 >= viewModel.questions.count ? "Сохранить и завершить" : "Сохранить и далее")
+                                .fontWeight(.semibold)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 16)
                         }
-                        .buttonStyle(BrandPrimaryButtonStyle(isDisabled: viewModel.isSendingAnswer || viewModel.currentAnswerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                        .disabled(viewModel.isSendingAnswer || viewModel.currentAnswerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .buttonStyle(BrandPrimaryButtonStyle(isDisabled: viewModel.isSendingAnswer))
+                        .disabled(viewModel.isSendingAnswer)
                         
                         Button {
                             showFinishAlert = true
@@ -620,11 +601,11 @@ struct TestSessionView: View {
                 
                 HStack(spacing: 16) {
                     VStack(spacing: 4) {
-                        Text("Результат")
+                        Text(result.needsReview ? "Ожидает проверки" : "Результат")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         // Только авторитетный процент сервера: локально итог не считается.
-                        Text(result.percent.map { String(format: "%.0f%%", $0) } ?? "—")
+                        Text(result.needsReview ? "—" : (result.percent.map { String(format: "%.0f%%", $0) } ?? "—"))
                             .font(.title2.bold())
                             .foregroundStyle(themeManager.accentColor)
                     }
@@ -656,10 +637,15 @@ struct TestSessionView: View {
                 .frame(maxWidth: .infinity)
                 .brandCardStyle()
                 
+                Text("Вы ответили на \(answeredQuestionCount(result)) из \(result.breakdowns.count) вопросов")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+
                 if result.needsReview {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                        Text("Попытка отправлена на дополнительную проверку преподавателем.")
+                        Text("Баллы появятся, когда сервер проверит ответы. Пока попытка «ожидает проверки».")
                             .font(.caption.weight(.medium))
                     }
                     .foregroundStyle(.orange)
@@ -667,9 +653,7 @@ struct TestSessionView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.orange.opacity(0.12))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                
-                if result.percent == nil {
+                } else if result.percent == nil {
                     HStack(spacing: 8) {
                         Image(systemName: "hourglass")
                         Text("Сервер ещё не выставил итоговую оценку. Итог появится в разделе «Результаты».")
@@ -680,22 +664,38 @@ struct TestSessionView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(.systemGray6))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else if let grade = result.gradeCode, !grade.isEmpty {
+                    Text("Оценка: \(grade) · результат рассчитан сервером")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                } else {
+                    Text("Результат рассчитан сервером")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
                 
-                Text(result.aiFeedback)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                if !result.aiFeedback.isEmpty {
+                    Text(result.aiFeedback)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
                 
                 if !result.breakdowns.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Разбор по вопросам")
+                        Text("Разбор ответов")
                             .font(.headline)
                         
+                        Text("Комментарии по вопросам и итоговый балл приходят с сервера: ответы проверяет облачная модель.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
                         ForEach(result.breakdowns) { item in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Text("Вопрос №\(item.position)")
+                                    Text("Вопрос \(item.position)")
                                         .font(.subheadline.bold())
                                     Spacer()
                                     Text(breakdownScoreText(item))
@@ -712,6 +712,11 @@ struct TestSessionView: View {
                                         .foregroundStyle(.primary)
                                         .padding(.top, 2)
                                 }
+                                
+                                if !item.pointReviews.isEmpty {
+                                    PointReviewListView(points: item.pointReviews)
+                                        .padding(.top, 4)
+                                }
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -721,23 +726,21 @@ struct TestSessionView: View {
                     .padding(.top, 6)
                 }
                 
-                if !result.messages.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Журнал диалога")
-                            .font(.headline)
-                        
-                        DialogLogView(
-                            messages: result.messages,
-                            questionTitles: viewModel.questionTitles
-                        )
-                    }
-                    .padding(.top, 6)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Журнал диалога")
+                        .font(.headline)
+
+                    DialogLogView(
+                        messages: result.messages,
+                        questionTitles: viewModel.questionTitles
+                    )
                 }
+                .padding(.top, 6)
                 
                 Button {
                     dismiss()
                 } label: {
-                    Text("Вернуться к списку")
+                    Text("Вернуться к дисциплинам")
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 15)
@@ -757,6 +760,19 @@ struct TestSessionView: View {
         return String(format: "%.1f / %.1f б.", earned, item.maxScore)
     }
     
+    private func answeredQuestionCount(_ result: TestResult) -> Int {
+        result.breakdowns.filter {
+            !($0.userAnswer ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }.count
+    }
+
+    private var answerTextBinding: Binding<String> {
+        Binding(
+            get: { viewModel.currentAnswerText },
+            set: { viewModel.updateCurrentAnswer($0) }
+        )
+    }
+
     private func toggleVoiceInput() {
         if voiceService.isRecording {
             voiceService.stopRecording()

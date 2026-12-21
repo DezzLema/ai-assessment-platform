@@ -26,7 +26,7 @@ final class MockAuthService: AuthServiceProtocol {
         )
     }
     
-    func register(fullName: String, email: String, password: String, direction: String) async throws {
+    func register(fullName: String, email: String, password: String, directionId: UUID?, consent: Bool) async throws {
         try await Task.sleep(for: .milliseconds(400))
         guard password.count >= 4 else {
             throw NSError(domain: "Auth", code: 400, userInfo: [NSLocalizedDescriptionKey: "Пароль должен содержать минимум 4 символа"])
@@ -37,7 +37,7 @@ final class MockAuthService: AuthServiceProtocol {
             email: email.lowercased(),
             isEmailVerified: false,
             directionId: nil,
-            directionTitle: direction,
+            directionTitle: OrganizationBrand.current.availableDirections.first ?? "",
             role: .student,
             status: .active
         )
@@ -164,7 +164,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         ]
     }
     
-    func startTest(subject: Subject) async throws -> [TestQuestion] {
+    func startTest(subject: Subject) async throws -> StartedTestSession {
         try await Task.sleep(for: .milliseconds(200))
         var bank = [
             TestQuestion(
@@ -226,9 +226,10 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
             bank.shuffle()
         }
         let requested = subject.totalQuestions > 0 ? min(subject.totalQuestions, bank.count) : bank.count
-        return Array(bank.prefix(requested)).enumerated().map { idx, question in
+        let questions = Array(bank.prefix(requested)).enumerated().map { idx, question in
             TestQuestion(
                 id: question.id,
+                attemptQuestionId: question.id,
                 subjectId: question.subjectId ?? subject.id,
                 number: idx + 1,
                 text: question.text,
@@ -241,36 +242,23 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
                 status: .notAnswered
             )
         }
-    }
-    
-    func submitAnswer(questionId: UUID, answer: String) async throws -> ChatLogMessage {
-        try await Task.sleep(for: .milliseconds(400))
-        return ChatLogMessage(
-            id: UUID(),
-            attemptId: nil,
-            questionId: questionId,
-            sequence: 2,
-            role: .assistant,
-            messageType: .feedback,
-            text: "Ответ принят и залогирован. Хорошо раскрыта суть понятия; уточните при случае, как это применяется на практике в CI/CD.",
-            contentFormat: .text,
-            timestamp: Date()
+        return StartedTestSession(
+            attemptId: UUID(),
+            questions: questions,
+            expiresAt: Date().addingTimeInterval(Double(subject.timeLimitMinutes * 60))
         )
     }
     
-    func skipQuestion(questionId: UUID) async throws {}
-    
-    func finishTest(subjectId: UUID, answers: [TestQuestion]) async throws -> TestResult {
+    func finishTest(attemptId: UUID, expired: Bool) async throws -> TestResult {
         try await Task.sleep(for: .milliseconds(300))
-        let answeredCount = answers.filter { $0.status == .submitted }.count
-        let score = Int((Double(answeredCount) / Double(max(answers.count, 1))) * 100)
         return TestResult(
-            id: UUID(),
-            percent: Double(score),
-            aiFeedback: "Вы ответили на \(answeredCount) из \(answers.count) вопросов. Диалог с моделью успешно сохранен в систему.",
+            id: attemptId,
+            aiFeedback: "",
             completedAt: Date()
         )
     }
+
+    func uploadPendingAttempts() async {}
     
     // MARK: - AdminServiceProtocol
     
@@ -372,7 +360,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
             email: email.lowercased(),
             isEmailVerified: true,
             directionId: nil,
-            directionTitle: direction,
+            directionTitle: OrganizationBrand.current.availableDirections.first ?? "",
             role: role,
             status: .active
         )

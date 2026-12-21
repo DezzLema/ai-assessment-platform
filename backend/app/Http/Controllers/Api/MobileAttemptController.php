@@ -68,6 +68,36 @@ class MobileAttemptController extends Controller
                 $request->query('status'),
                 fn ($query, $status) => $query->where('status', (string) $status)
             )
+            ->when(
+                $request->query('direction_id'),
+                function ($query, $directionExternalId): void {
+                    $query->whereHas('user.direction', fn ($directionQuery) => $directionQuery
+                        ->where('external_id', (string) $directionExternalId));
+                }
+            )
+            ->when(
+                $request->query('student_id'),
+                fn ($query, $studentExternalId) => $query->where(
+                    'user_id',
+                    $this->resolveUserId((string) $studentExternalId)
+                )
+            )
+            ->when(
+                $request->query('from'),
+                fn ($query, $from) => $query->where(
+                    'started_at',
+                    '>=',
+                    Carbon::parse((string) $from)->startOfDay()
+                )
+            )
+            ->when(
+                $request->query('to'),
+                fn ($query, $to) => $query->where(
+                    'started_at',
+                    '<=',
+                    Carbon::parse((string) $to)->endOfDay()
+                )
+            )
             ->orderByDesc('started_at')
             ->limit($limit)
             ->get();

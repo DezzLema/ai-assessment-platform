@@ -428,6 +428,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "AssessmentApp-VT-Info-Debug.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Кафедра ВТ";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Микрофон используется для записи ваших голосовых ответов во время прохождения тестирования.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Распознавание речи необходимо для автоматического перевода ваших голосовых ответов в текст.";
@@ -472,6 +473,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "AssessmentApp-VT-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Кафедра ВТ";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Микрофон используется для записи ваших голосовых ответов во время прохождения тестирования.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Распознавание речи необходимо для автоматического перевода ваших голосовых ответов в текст.";

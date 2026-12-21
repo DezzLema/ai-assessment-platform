@@ -65,6 +65,90 @@ struct DialogLogView: View {
     }
 }
 
+// Проверка ключевых пунктов ответа: зачёт ставит только сервер, поэтому
+// неизвестный или отсутствующий статус показывается нейтрально и не считается
+// зачтённым.
+struct PointReviewListView: View {
+    let points: [QuestionPointReview]
+    
+    var body: some View {
+        if !points.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Ключевые пункты ответа")
+                    .font(.caption.bold())
+                
+                ForEach(points) { point in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: icon(for: point.status))
+                            .font(.caption)
+                            .foregroundStyle(color(for: point.status))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(point.text)
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 6) {
+                                Text(statusTitle(for: point.status))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(color(for: point.status))
+                                Text("вес \(String(format: "%.1f", point.weight))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if point.isEvaluated, let evidence = point.evidence, !evidence.isEmpty {
+                                Text(evidence)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("point-review-\(point.position)")
+                }
+            }
+        }
+    }
+    
+    private func statusTitle(for status: PointReviewStatus) -> String {
+        switch status {
+        case .full:
+            return "Засчитан полностью"
+        case .partial:
+            return "Засчитан частично"
+        case .none:
+            return "Не засчитан"
+        case .unknown:
+            return "Не оценён"
+        }
+    }
+    
+    private func icon(for status: PointReviewStatus) -> String {
+        switch status {
+        case .full:
+            return "checkmark.circle.fill"
+        case .partial:
+            return "circle.lefthalf.filled"
+        case .none:
+            return "xmark.circle.fill"
+        case .unknown:
+            return "questionmark.circle"
+        }
+    }
+    
+    private func color(for status: PointReviewStatus) -> Color {
+        switch status {
+        case .full:
+            return .green
+        case .partial:
+            return .orange
+        case .none:
+            return .red
+        case .unknown:
+            return .gray
+        }
+    }
+}
+
 // Карточка попытки для преподавателя и администратора: авторитетные баллы
 // с сервера + снимок ответов + лог диалога (GET /api/mobile/attempts/{id}).
 
@@ -143,6 +227,11 @@ struct AdminAttemptDetailView: View {
                                         Text(feedback)
                                             .font(.caption)
                                             .foregroundStyle(themeManager.accentColor)
+                                    }
+                                    
+                                    if !item.pointReviews.isEmpty {
+                                        PointReviewListView(points: item.pointReviews)
+                                            .padding(.top, 4)
                                     }
                                 }
                                 .padding(12)

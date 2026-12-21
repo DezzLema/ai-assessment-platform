@@ -125,6 +125,24 @@ enum SyncState: String, Codable {
     case conflict
 }
 
+enum AttemptEventType: String, Codable {
+    case started
+    case questionViewed = "question_viewed"
+    case answerSaved = "answer_saved"
+    case answerUpdated = "answer_updated"
+    case skipped
+    case navigated
+    case submitted
+    case expired
+    case graded
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self).lowercased()
+        self = AttemptEventType(rawValue: raw) ?? .navigated
+    }
+}
+
 // MARK: - Справочники и Профиль (Разделы 4.1, 10.1)
 
 struct Direction: Identifiable, Codable, Hashable {
@@ -162,6 +180,45 @@ struct QuestionPoint: Identifiable, Codable, Hashable {
     var weight: Decimal
 }
 
+/// Тест внутри дисциплины. У одной дисциплины может быть несколько тестов;
+/// ровно один из них может быть назначен тестом по умолчанию.
+struct Assessment: Identifiable, Codable, Hashable {
+    let id: UUID
+    let subjectId: UUID
+    var name: String
+    var description: String?
+    var isDefault: Bool
+    var code: String?
+    var status: AssessmentStatus
+    var availableFrom: Date?
+    var availableUntil: Date?
+    var durationMinutes: Int
+    var questionsCount: Int
+    var timezone: String
+    var passingScore: Decimal
+    var maxAttempts: Int?
+    var shuffleQuestions: Bool
+    var showResultsImmediately: Bool
+    var questionsTotal: Int
+    var materialsTotal: Int
+    var createdBy: String?
+    var publishedAt: Date?
+    var createdAt: Date?
+    var updatedAt: Date?
+    /// Локальная статистика студента по этому тесту. Сервер её не присылает:
+    /// значения вычисляются из /api/mobile/attempts и в ответы API не входят.
+    var completedAttempts: Int? = nil
+    var bestScore: Int? = nil
+
+    var statusTitle: String {
+        switch status {
+        case .draft: return "Черновик"
+        case .published: return "Опубликован"
+        case .archived: return "В архиве"
+        }
+    }
+}
+
 struct Subject: Identifiable, Codable {
     let id: UUID
     var assessmentId: UUID?
@@ -184,10 +241,49 @@ struct Subject: Identifiable, Codable {
     
     var selectedModel: String
     var systemPrompt: String
+    /// Тесты дисциплины. Пустой список означает, что сервер ещё не прислал
+    /// расширенный контракт; в этом случае используется legacy-настройка предмета.
+    var assessments: [Assessment] = []
+
+    /// Настройки выбранного теста, наложенные на параметры предмета. Нужны для
+    /// локального старта попытки и офлайн-расчёта: серверный контракт попытки
+    /// хранит assessment_id, а правила (время, число вопросов, попытки) относятся
+    /// к конкретному тесту.
+    func scoped(to assessment: Assessment) -> Subject {
+        var scoped = self
+        scoped.assessmentId = assessment.id
+        scoped.status = assessment.status
+        scoped.availableFrom = assessment.availableFrom
+        scoped.deadline = assessment.availableUntil
+        scoped.timeLimitMinutes = assessment.durationMinutes
+        scoped.totalQuestions = assessment.questionsCount
+        scoped.maxAttempts = assessment.maxAttempts
+        scoped.passingScore = assessment.passingScore
+        scoped.timezone = assessment.timezone
+        scoped.shuffleQuestions = assessment.shuffleQuestions
+        scoped.showResultsImmediately = assessment.showResultsImmediately
+        if let completedAttempts = assessment.completedAttempts {
+            scoped.completedAttempts = completedAttempts
+        }
+        if let bestScore = assessment.bestScore {
+            scoped.bestScore = bestScore
+        }
+        scoped.assessments = assessments
+        return scoped
+    }
+
+    /// Выбранный тест по умолчанию с откатом к legacy-настройкам предмета.
+    var defaultAssessment: Assessment? {
+        assessments.first(where: \.isDefault) ?? assessments.first
+    }
 }
 
 struct TestQuestion: Identifiable, Codable {
     let id: UUID
+    var assessmentId: UUID? = nil
+    /// Идентификатор строки attempt_questions (им используется UI и сообщения),
+    /// тогда как `id` остаётся идентификатором вопроса банка для снимков.
+    var attemptQuestionId: UUID? = nil
     let subjectId: UUID?
     let number: Int
     let text: String
@@ -195,6 +291,8 @@ struct TestQuestion: Identifiable, Codable {
     var maxScore: Decimal
     var explanation: String?
     var points: [QuestionPoint]
+    /// Признак вопроса, сгенерированного ИИ (для бейджа «ИИ» в банке вопросов).
+    var isGenerated: Bool? = nil
     
     var userAnswer: String
     var answerFormat: AnswerFormat
@@ -204,6 +302,7 @@ struct TestQuestion: Identifiable, Codable {
 struct MaterialMetadata: Identifiable, Codable {
     let id: UUID
     let subjectId: UUID
+    var assessmentId: UUID? = nil
     var originalName: String
     var mimeType: String
     var sizeBytes: Int64
@@ -228,6 +327,7 @@ struct ChatLogMessage: Identifiable, Codable {
 
 struct StudentAttemptRecord: Identifiable, Codable {
     let id: UUID
+    var assessmentId: UUID? = nil
     let userId: UUID?
     let studentName: String
     let direction: String

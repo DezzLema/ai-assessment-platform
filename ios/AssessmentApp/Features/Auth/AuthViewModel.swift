@@ -9,6 +9,12 @@ final class AuthViewModel: ObservableObject {
     }
     @Published var isLoading = false
     @Published var errorMessage: String?
+    /// Отдельные состояния форм редактирования профиля нужны для индикаторов
+    /// загрузки и защиты от повторной отправки. Смена направления в UI
+    /// блокируется на время запроса ФИО, чтобы не перезаписать `direction_id`.
+    @Published var isSavingFullName = false
+    @Published var isChangingPassword = false
+    @Published var profileSuccessMessage: String?
     
     // Состояние подтверждения регистрации (6-значный код)
     @Published var isAwaitingVerification = false
@@ -16,6 +22,7 @@ final class AuthViewModel: ObservableObject {
     @Published var pendingEmail = ""
     @Published var pendingPassword = ""
     @Published var pendingDirectionId: UUID?
+    @Published var pendingConsent = false
     @Published var debugVerificationCode: String?
     
     private let authService: RemoteAuthCapable
@@ -25,6 +32,14 @@ final class AuthViewModel: ObservableObject {
     
     init(authService: RemoteAuthCapable = RemoteAuthService.shared) {
         self.authService = authService
+        #if DEBUG
+        // Детерминированный старт UI-тестов: без этого запуск после
+        // авторизованного сценария зависел бы от содержимого Keychain.
+        if ProcessInfo.processInfo.environment["UITEST_RESET_SESSION"] == "1" {
+            keychain.clearAllTokens()
+            localDB.clearAllUserData()
+        }
+        #endif
         restoreSession()
         observeUnauthorizedEvents()
     }
@@ -96,9 +111,76 @@ final class AuthViewModel: ObservableObject {
     func updateDirection(_ directionId: UUID) async -> Bool {
         isLoading = true
         errorMessage = nil
+        profileSuccessMessage = nil
         defer { isLoading = false }
         do {
             currentUser = try await authService.updateDirection(directionId: directionId)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - Редактирование профиля
+
+    /// `PATCH /api/mobile/me` с новым `full_name`.
+    /// Текущее направление передаётся явно, чтобы не сбросить его.
+    func saveFullName(_ fullName: String) async -> Bool {
+        let trimmed = ProfileEditingValidator.normalizedFullName(fullName)
+        if let validationError = ProfileEditingValidator.fullNameValidationError(for: trimmed) {
+            profileSuccessMessage = nil
+            errorMessage = validationError
+            return false
+        }
+        guard !isSavingFullName else { return false }
+
+        isSavingFullName = true
+        errorMessage = nil
+        profileSuccessMessage = nil
+        defer { isSavingFullName = false }
+
+        do {
+            currentUser = try await authService.updateFullName(
+                trimmed,
+                directionId: currentUser?.directionId
+            )
+            profileSuccessMessage = "ФИО сохранено."
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    /// `POST /api/mobile/me/password`. Пароли не логируются и не сохраняются.
+    func changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmation: String
+    ) async -> Bool {
+        if let validationError = ProfileEditingValidator.passwordValidationError(
+            currentPassword: currentPassword,
+            newPassword: newPassword,
+            confirmation: confirmation
+        ) {
+            profileSuccessMessage = nil
+            errorMessage = validationError
+            return false
+        }
+        guard !isChangingPassword else { return false }
+
+        isChangingPassword = true
+        errorMessage = nil
+        profileSuccessMessage = nil
+        defer { isChangingPassword = false }
+
+        do {
+            profileSuccessMessage = try await authService.changePassword(
+                currentPassword: currentPassword,
+                newPassword: newPassword,
+                confirmation: confirmation
+            )
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -133,20 +215,35 @@ final class AuthViewModel: ObservableObject {
     
     // MARK: - Регистрация (шаг 1: отправка 6-значного кода на почту)
     
-    func register(fullName: String, email: String, password: String, directionId: UUID?) async {
+    func register(
+        fullName: String,
+        email: String,
+        password: String,
+        directionId: UUID?,
+        consent: Bool,
+        consentRequired: Bool
+    ) async {
         let cleanName = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         
-        guard !cleanName.isEmpty else {
-            errorMessage = "Введите ФИО полностью"
+        guard cleanName.count >= 3 else {
+            errorMessage = "Укажите ФИО полностью"
             return
         }
-        guard !cleanEmail.isEmpty else {
-            errorMessage = "Введите электронную почту"
+        guard cleanEmail.contains("@"), cleanEmail.contains(".") else {
+            errorMessage = "Проверьте адрес почты"
             return
         }
         guard password.count >= 8 else {
-            errorMessage = "Пароль должен содержать минимум 8 символов"
+            errorMessage = "Пароль должен быть не короче 8 символов"
+            return
+        }
+        guard !consentRequired || consent else {
+            errorMessage = "Без согласия на обработку персональных данных регистрация невозможна"
+            return
+        }
+        guard directionId != nil else {
+            errorMessage = "Выберите направление"
             return
         }
         
@@ -158,6 +255,9 @@ final class AuthViewModel: ObservableObject {
             pendingEmail = cleanEmail
             pendingPassword = password
             pendingDirectionId = directionId
+            // Для ВТ согласие уже проверено выше; для РИТГ оно необязательно,
+            // но отмеченное пользователем согласие всё равно сохраняем локально.
+            pendingConsent = consent
             debugVerificationCode = debugCode
             isAwaitingVerification = true
         } catch {
@@ -187,12 +287,28 @@ final class AuthViewModel: ObservableObject {
             )
             currentUser = user
             isAwaitingVerification = false
+            if pendingConsent {
+                storePersonalDataConsent(for: user)
+            }
             pendingPassword = ""
             debugVerificationCode = nil
         } catch {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    /// Согласие на обработку ПДн хранится только на устройстве:
+    /// серверный контракт регистрации не содержит такого поля.
+    private func storePersonalDataConsent(for user: UserProfile) {
+        let payload: [String: String] = [
+            "acceptedAt": ISO8601DateFormatter().string(from: Date()),
+            "email": user.email
+        ]
+        if let data = try? JSONEncoder().encode(payload) {
+            UserDefaults.standard.set(data, forKey: "personal_data_consent.\(user.id.uuidString)")
+        }
+        pendingConsent = false
     }
     
     func resendRegistrationCode() async {
@@ -220,15 +336,20 @@ final class AuthViewModel: ObservableObject {
         keychain.clearAllTokens()
         localDB.clearAllUserData()
         currentUser = nil
+        profileSuccessMessage = nil
+        isSavingFullName = false
+        isChangingPassword = false
         isAwaitingVerification = false
         pendingEmail = ""
         pendingPassword = ""
+        pendingConsent = false
         debugVerificationCode = nil
     }
     
     func deleteAccount() async {
         isLoading = true
         errorMessage = nil
+        profileSuccessMessage = nil
         do {
             try await authService.deleteAccount()
             forceLocalLogout()

@@ -16,8 +16,7 @@ struct AttemptsHistoryView: View {
     }
     
     var body: some View {
-        NavigationStack {
-            Group {
+        Group {
                 if isLoading && attempts.isEmpty {
                     ProgressView("Загрузка статистики...")
                 } else if attempts.isEmpty {
@@ -73,7 +72,6 @@ struct AttemptsHistoryView: View {
             .task {
                 await loadAttempts()
             }
-        }
     }
     
     private func loadAttempts() async {

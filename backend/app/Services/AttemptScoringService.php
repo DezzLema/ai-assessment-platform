@@ -188,13 +188,14 @@ class AttemptScoringService
         foreach (array_values($points) as $index => $point) {
             $graded = $statuses[$index + 1] ?? [];
             $status = (string) ($graded['status'] ?? 'none');
+            $validStatus = in_array($status, ['full', 'partial', 'none'], true);
 
             $pointResults[] = [
                 'position' => (int) ($point['position'] ?? $index + 1),
                 'text' => (string) ($point['text'] ?? ''),
                 'weight' => (float) ($point['weight'] ?? 1),
-                'status' => in_array($status, ['full', 'partial', 'none'], true) ? $status : 'none',
-                'evidence' => (string) ($graded['evidence'] ?? ''),
+                'status' => $validStatus ? $status : 'none',
+                'evidence' => $validStatus ? (string) ($graded['evidence'] ?? '') : '',
             ];
         }
 
@@ -262,6 +263,7 @@ class AttemptScoringService
             'answer' => null,
             'score' => 0,
             'feedback' => null,
+            'point_results' => null,
             'skipped_at' => now(),
             'visited_at' => $question->visited_at ?? now(),
         ])->save();
