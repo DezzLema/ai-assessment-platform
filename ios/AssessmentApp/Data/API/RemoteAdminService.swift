@@ -45,6 +45,18 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
 
+    /// Ключ хранится на сервере; nil очищает сохранённый ключ (остаётся fallback из env).
+    func updateAiApiKey(_ apiKey: String?) async throws -> ApiKeyStatusDto {
+        let body = UpdateApiKeyRequestDto(apiKey: apiKey)
+        let response: APIEnvelope<ApiKeyStatusDto> = try await api.request(
+            endpoint: "/api/mobile/ai/api-key",
+            method: .put,
+            body: body,
+            requiresAuth: true
+        )
+        return response.data
+    }
+
     // MARK: - Серверная генерация вопросов
 
     func startQuestionGeneration(

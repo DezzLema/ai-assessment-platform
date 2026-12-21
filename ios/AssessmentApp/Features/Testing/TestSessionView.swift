@@ -20,7 +20,14 @@ struct TestSessionView: View {
         NavigationStack {
             Group {
                 if viewModel.isLoading && viewModel.questions.isEmpty {
-                    ProgressView("Подготовка вопросов...")
+                    VStack(spacing: 12) {
+                        ProgressView("Подготовка вопросов...")
+                        Button("Отмена") {
+                            leaveTest()
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(themeManager.accentColor)
+                    }
                 } else if let result = viewModel.testResult {
                     completedView(result: result)
                 } else if let error = viewModel.errorMessage, viewModel.questions.isEmpty {
@@ -37,6 +44,11 @@ struct TestSessionView: View {
                         }
                         .buttonStyle(BrandPrimaryButtonStyle())
                         .frame(width: 180)
+                        Button("Вернуться к дисциплинам") {
+                            leaveTest()
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(themeManager.accentColor)
                     }
                 } else if themeManager.currentBrand == .vtDepartment {
                     ulstuTestLayout
@@ -49,13 +61,6 @@ struct TestSessionView: View {
             .navigationTitle(subject.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Закрыть") {
-                        handleCloseButton()
-                    }
-                    .foregroundStyle(themeManager.accentColor)
-                }
-                
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 4) {
                         Image(systemName: "clock")
@@ -91,21 +96,6 @@ struct TestSessionView: View {
                 Text("Если выйти сейчас, текущая попытка будет завершена: ответы сохранятся, а результат засчитается.")
             }
         }
-    }
-
-    /// В активном тесте закрытие требует подтверждения, как системный «назад»
-    /// на Android. Экран результата и состояния без активных вопросов можно
-    /// закрыть сразу.
-    private func handleCloseButton() {
-        if viewModel.testResult != nil || viewModel.isFinished {
-            leaveTest()
-            return
-        }
-        if !viewModel.isLoading, !viewModel.isChecking, !viewModel.questions.isEmpty {
-            showFinishAlert = true
-            return
-        }
-        leaveTest()
     }
 
     private func leaveTest() {

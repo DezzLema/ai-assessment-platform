@@ -170,6 +170,15 @@ struct ProfileView: View {
                     }
                 }
                 
+                Section("Успеваемость") {
+                    NavigationLink {
+                        AttemptsHistoryView()
+                    } label: {
+                        Label("Мои результаты", systemImage: "chart.bar.xaxis")
+                    }
+                    .accessibilityIdentifier("profile-attempts-history")
+                }
+
                 Section("Оформление") {
                     Picker("Тема приложения", selection: $themeManager.selectedScheme) {
                         ForEach(AppColorScheme.allCases) { scheme in

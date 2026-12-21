@@ -16,9 +16,10 @@ struct SubjectDetailView: View {
     
     private let subjectService = RemoteSubjectService.shared
 
-    init(subject: Subject) {
+    init(subject: Subject, assessmentID: UUID? = nil) {
         self.subject = subject
         _liveSubject = State(initialValue: subject)
+        _selectedAssessmentId = State(initialValue: assessmentID)
     }
 
     /// Студенту доступны только опубликованные тесты. Если расширенный
@@ -79,36 +80,6 @@ struct SubjectDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if !liveSubject.assessments.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Тест")
-                            .font(.headline)
-                        if availableAssessments.isEmpty {
-                            Text("Опубликованных тестов пока нет")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Picker("Тест", selection: Binding(
-                                get: { selectedAssessment?.id ?? availableAssessments[0].id },
-                                set: { selectedAssessmentId = $0 }
-                            )) {
-                                ForEach(availableAssessments) { assessment in
-                                    Text(assessment.name).tag(assessment.id)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(themeManager.accentColor)
-                            if let selectedAssessment {
-                                Text("Время: \(selectedAssessment.durationMinutes) мин · вопросов: \(selectedAssessment.questionsCount)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .padding()
-                    .brandCardStyle()
-                }
-
                 VStack(alignment: .leading, spacing: 10) {
                     Text(liveSubject.title)
                         .font(.title2.bold())
@@ -212,22 +183,11 @@ struct SubjectDetailView: View {
                     }
                 }
                 
-                Button {
-                    isStartingTest = true
-                } label: {
-                    HStack {
-                        Image(systemName: "play.fill")
-                        Text(isAvailableNow ? (themeManager.currentBrand == .vtDepartment ? "Начать тестирование" : "Начать аттестацию") : unavailableReason)
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                }
-                .buttonStyle(BrandPrimaryButtonStyle(isDisabled: !isAvailableNow))
-                .disabled(!isAvailableNow)
-                .padding(.top, 8)
             }
             .padding()
+        }
+        .safeAreaInset(edge: .bottom) {
+            startBar
         }
         .background(themeManager.backgroundColor)
         .navigationTitle(themeManager.currentBrand == .vtDepartment ? "О дисциплине" : "О модуле")
@@ -263,7 +223,30 @@ struct SubjectDetailView: View {
             TestSessionView(subject: activeSubject)
         }
     }
-    
+
+    /// Кнопка запуска закреплена внизу экрана — аналог `bottomBar` на Android.
+    private var startBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button {
+                isStartingTest = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "play.fill")
+                    Text(isAvailableNow ? (themeManager.currentBrand == .vtDepartment ? "Начать тестирование" : "Начать аттестацию") : unavailableReason)
+                        .fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+            }
+            .buttonStyle(BrandPrimaryButtonStyle(isDisabled: !isAvailableNow))
+            .disabled(!isAvailableNow)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .background(themeManager.backgroundColor)
+    }
+
     private func loadMaterials() async {
         guard hasAvailableTest else {
             materials = []

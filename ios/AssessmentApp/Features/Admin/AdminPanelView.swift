@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
+import CoreTransferable
 
 enum AdminSection: String, CaseIterable, Identifiable {
     case users
@@ -32,17 +33,38 @@ enum AdminSection: String, CaseIterable, Identifiable {
     }
 }
 
+
+
 struct AdminPanelView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var authViewModel: AuthViewModel
     @StateObject private var adminVM = AdminViewModel()
-    
+
     @State private var selectedSection: AdminSection = .subjects
-    @State private var showAddSubjectSheet = false
-    @State private var showAddUserSheet = false
     @State private var showResultsFilterSheet = false
     @State private var roleErrorMessage: String?
-    
+    @State private var aiApiKeyDraft = ""
+
+    // Пользователи: добавление — форма на экране, а не sheet.
+    @State private var showAddUserForm = false
+    @State private var newUserName = ""
+    @State private var newUserEmail = ""
+    @State private var newUserPassword = ""
+    @State private var newUserRole: UserRole = .student
+    @State private var newUserDirectionId: UUID?
+    @State private var directions: [Direction] = []
+    @State private var userFormError: String?
+    @State private var userFormInProgress = false
+
+    // Предметы: добавление и карандаш — форма на экране.
+    @State private var showAddSubjectForm = false
+    @State private var newSubjectTitle = ""
+    @State private var newSubjectDescription = ""
+    @State private var subjectFormError: String?
+    @State private var subjectFormInProgress = false
+    @State private var editingSubject: Subject?
+    @State private var testsSubject: Subject?
+
     var isAdmin: Bool {
         authViewModel.currentUser?.role == .admin
     }
@@ -50,30 +72,26 @@ struct AdminPanelView: View {
     private var visibleSections: [AdminSection] {
         AdminSection.allCases.filter { isAdmin || $0 != .users }
     }
-    
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 adminTabsBar
-                .background(themeManager.cardBackgroundColor)
-                
+
                 if let error = adminVM.errorMessage {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.red)
-                        .padding(.horizontal)
-                        .padding(.top, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
                 }
-                
+
                 switch selectedSection {
                 case .subjects:
-                    subjectsManagementList
+                    subjectsTab
                 case .users:
-                    if isAdmin {
-                        usersManagementList
-                    } else {
-                        questionsTab
-                    }
+                    if isAdmin { usersTab } else { questionsTab }
                 case .questions:
                     questionsTab
                 case .results:
@@ -82,64 +100,64 @@ struct AdminPanelView: View {
                     aiSettingsTab
                 }
             }
-            .background(themeManager.backgroundColor)
-            .navigationTitle(isAdmin ? "Админ-панель" : "Панель преподавателя")
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle("Администрирование")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if isAdmin && selectedSection == .subjects {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { showAddSubjectSheet = true } label: {
-                            Image(systemName: "plus")
-                        }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        authViewModel.logout()
+                    } label: {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                            .foregroundStyle(.red)
                     }
+                    .accessibilityIdentifier("admin-logout-button")
                 }
-                if isAdmin && selectedSection == .users {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { showAddUserSheet = true } label: {
-                            Image(systemName: "person.badge.plus")
-                        }
-                    }
-                }
-                if selectedSection == .results {
+                if isAdmin && selectedSection == .results {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             showResultsFilterSheet = true
                         } label: {
                             Image(systemName: "line.3.horizontal.decrease.circle")
                         }
-                        .accessibilityLabel("Фильтры результатов")
-                        .accessibilityIdentifier("results-filter-button")
+                        .accessibilityIdentifier("admin-results-filter-button")
                     }
                 }
             }
             .task {
                 await adminVM.loadAllData(includeUsers: isAdmin)
+                loadDirections()
+                if selectedSection == .ai {
+                    await adminVM.reloadAiModels()
+                }
             }
-            .refreshable {
-                await adminVM.loadAllData(includeUsers: isAdmin)
-            }
-            .sheet(isPresented: $showAddSubjectSheet) {
-                AddSubjectSheet(adminVM: adminVM)
-                    .presentationDetents([.medium])
-            }
-            .sheet(isPresented: $showAddUserSheet) {
-                AddUserSheet(adminVM: adminVM)
-                    .presentationDetents([.medium, .large])
+            .onChange(of: selectedSection) { _, section in
+                if section == .ai {
+                    Task { await adminVM.reloadAiModels() }
+                }
             }
             .sheet(isPresented: $showResultsFilterSheet) {
                 ResultsFilterSheet(adminVM: adminVM)
-                    .presentationDetents([.medium, .large])
+            }
+            .sheet(item: $editingSubject) { subject in
+                EditSubjectSheet(subject: subject, adminVM: adminVM)
+            }
+            .sheet(item: $testsSubject) { subject in
+                SubjectTestsDialog(adminVM: adminVM, subject: subject)
             }
             .alert(
                 "Не удалось изменить роль",
                 isPresented: Binding(
                     get: { roleErrorMessage != nil },
                     set: { if !$0 { roleErrorMessage = nil } }
-                )
-            ) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(roleErrorMessage ?? "")
-            }
+                ),
+                actions: {
+                    Button("Понятно", role: .cancel) { roleErrorMessage = nil }
+                },
+                message: {
+                    Text(roleErrorMessage ?? "")
+                }
+            )
         }
     }
 
@@ -178,116 +196,684 @@ struct AdminPanelView: View {
             .padding(.horizontal, 8)
         }
         .padding(.vertical, 4)
-    }
-    
-    // 1. Настройка предметов (Преподаватель + Админ, создание/удаление только Админ)
-    private var subjectsManagementList: some View {
-        List {
-            ForEach(adminVM.subjects) { subject in
-                NavigationLink(destination: SubjectSettingsEditorView(subject: subject, adminVM: adminVM)) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(subject.title)
-                            .font(.headline)
-                        Text("Вопросов: \(subject.totalQuestions) • Таймер: \(subject.timeLimitMinutes) мин")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-            .onDelete(perform: isAdmin ? { offsets in
-                Task { await adminVM.deleteSubject(at: offsets) }
-            } : nil)
-        }
+        .background(Color(.systemBackground))
     }
 
-    // 2. Банк вопросов по дисциплинам. Редактор открывается отдельным экраном.
-    private var questionsTab: some View {
-        List {
-            if adminVM.subjects.isEmpty {
-                ContentUnavailableView(
-                    "Нет дисциплин",
-                    systemImage: "list.bullet.rectangle.portrait",
-                    description: Text("Сначала добавьте дисциплину в разделе «Предметы».")
-                )
-                .listRowBackground(Color.clear)
-            } else {
-                ForEach(adminVM.subjects) { subject in
-                    NavigationLink(destination: AdminQuestionsEditorView(subject: subject, adminVM: adminVM)) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(subject.title)
-                                .font(.headline)
-                            Text("Вопросов: \(subject.totalQuestions)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            }
-        }
-    }
+    // MARK: - Пользователи
 
-    // 3. Глобальные настройки моделей и промптов ИИ.
-    private var aiSettingsTab: some View {
-        List {
-            Section("Генерация вопросов — глобально") {
-                if adminVM.availableModels.isEmpty {
-                    Text("Модели недоступны")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Модель", selection: $adminVM.selectedGenerationModelCode) {
-                        ForEach(adminVM.availableModels, id: \.self) { model in
-                            Text(model).tag(model)
-                        }
-                    }
-                    .accessibilityIdentifier("ai-generation-model-picker")
-                }
-                TextEditor(text: $adminVM.activeGenerationPromptBody)
-                    .frame(minHeight: 120)
-                    .font(.system(.footnote, design: .monospaced))
-                    .accessibilityIdentifier("ai-generation-prompt-editor")
-            }
-
-            Section("Проверка ответов — глобально") {
-                if !adminVM.availableModels.isEmpty {
-                    Picker("Модель", selection: $adminVM.selectedGradingModelCode) {
-                        ForEach(adminVM.availableModels, id: \.self) { model in
-                            Text(model).tag(model)
-                        }
-                    }
-                    .accessibilityIdentifier("ai-grading-model-picker")
-                }
-                TextEditor(text: $adminVM.activeGradingPromptBody)
-                    .frame(minHeight: 120)
-                    .font(.system(.footnote, design: .monospaced))
-                    .accessibilityIdentifier("ai-grading-prompt-editor")
-            }
-
-            Section {
+    private var usersTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
                 Button {
-                    Task { _ = await adminVM.saveAiConfiguration() }
+                    showAddUserForm.toggle()
                 } label: {
-                    if adminVM.isSavingSubjectSettings {
-                        ProgressView()
-                    } else {
-                        Text("Сохранить настройки ИИ")
+                    Label("Добавить пользователя", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(themeManager.accentColor)
+                .accessibilityIdentifier("admin-add-user-button")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        showAddUserForm.toggle()
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: showAddUserForm ? "chevron.up" : "chevron.down")
+                        Text(showAddUserForm ? "Скрыть форму" : "Добавить пользователя")
+                        Spacer()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("admin-add-user-toggle")
+
+                if showAddUserForm {
+                    addUserForm
+                }
+
+                if adminVM.users.isEmpty {
+                    Text("Пользователей пока нет.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                } else {
+                    ForEach(adminVM.users) { user in
+                        userCard(user)
                     }
                 }
+            }
+            .padding(16)
+        }
+        .refreshable {
+            await adminVM.loadAllData(includeUsers: isAdmin)
+        }
+    }
+
+    private var addUserForm: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Новый пользователь")
+                .font(.headline)
+
+            TextField("ФИО", text: $newUserName)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("admin-user-fullname-field")
+
+            TextField("Электронная почта", text: $newUserEmail)
+                .textFieldStyle(.roundedBorder)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("admin-user-email-field")
+
+            SecureField("Пароль (минимум 8 символов)", text: $newUserPassword)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("admin-user-password-field")
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Роль:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(UserRole.allCases, id: \.self) { role in
+                        Button {
+                            newUserRole = role
+                        } label: {
+                            Text(role.displayName)
+                                .font(.caption)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(
+                                    newUserRole == role
+                                        ? themeManager.accentColor.opacity(0.15)
+                                        : Color(.secondarySystemBackground)
+                                )
+                                .foregroundStyle(
+                                    newUserRole == role ? themeManager.accentColor : .primary
+                                )
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(
+                                            newUserRole == role ? themeManager.accentColor : Color.clear,
+                                            lineWidth: 1
+                                        )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("admin-user-role-\(role.rawValue)")
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Направление")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("Направление", selection: $newUserDirectionId) {
+                    Text("Не выбрано").tag(UUID?.none)
+                    ForEach(directions) { direction in
+                        Text(direction.title).tag(UUID?.some(direction.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("admin-user-direction-picker")
+            }
+
+            if let userFormError {
+                Text(userFormError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            Button {
+                submitUser()
+            } label: {
+                HStack {
+                    if userFormInProgress {
+                        ProgressView()
+                    }
+                    Text("Создать")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(
+                newUserName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || newUserEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || newUserPassword.count < 8
+                    || userFormInProgress
+            )
+            .accessibilityIdentifier("admin-user-create-button")
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func userCard(_ user: UserProfile) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(user.fullName)
+                        .font(.headline)
+                    Text("\(user.email) • \(user.role.displayName)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Menu {
+                    ForEach(UserRole.allCases, id: \.self) { role in
+                        Button {
+                            changeRole(user, to: role)
+                        } label: {
+                            if role == user.role {
+                                Label(role.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(role.displayName)
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
+                        .foregroundStyle(themeManager.accentColor)
+                }
+                .accessibilityIdentifier("user-role-\(user.id.uuidString)")
+
+                Button(role: .destructive) {
+                    deleteUser(user)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.title3)
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("user-delete-\(user.id.uuidString)")
+            }
+
+            if !user.directionTitle.isEmpty {
+                Text(user.directionTitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func loadDirections() {
+        do {
+            let descriptor = FetchDescriptor<CachedDirectionEntity>(
+                sortBy: [SortDescriptor(\.sortOrder)]
+            )
+            let entities = try LocalDatabaseManager.shared.context.fetch(descriptor)
+            directions = entities.map { $0.toDomain() }
+            if newUserDirectionId == nil {
+                newUserDirectionId = directions.first?.id
+            }
+        } catch {
+            directions = []
+        }
+    }
+
+    private func submitUser() {
+        guard !userFormInProgress else { return }
+        userFormError = nil
+        userFormInProgress = true
+        let name = newUserName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let email = newUserEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            await adminVM.addUser(
+                fullName: name,
+                email: email,
+                password: newUserPassword,
+                directionId: newUserDirectionId,
+                role: newUserRole
+            )
+            userFormInProgress = false
+            if let error = adminVM.errorMessage {
+                userFormError = error
+            } else {
+                newUserName = ""
+                newUserEmail = ""
+                newUserPassword = ""
+                newUserRole = .student
+                newUserDirectionId = directions.first?.id
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    showAddUserForm = false
+                }
+            }
+        }
+    }
+
+    private func changeRole(_ user: UserProfile, to role: UserRole) {
+        Task {
+            if let error = await adminVM.updateUserRole(user, to: role) {
+                roleErrorMessage = error
+            }
+        }
+    }
+
+    private func deleteUser(_ user: UserProfile) {
+        guard let index = adminVM.users.firstIndex(where: { $0.id == user.id }) else { return }
+        Task {
+            await adminVM.deleteUser(at: IndexSet(integer: index))
+        }
+    }
+
+    // MARK: - Предметы
+
+    private var subjectsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        showAddSubjectForm.toggle()
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: showAddSubjectForm ? "chevron.up" : "chevron.down")
+                        Text(showAddSubjectForm ? "Скрыть форму" : "Добавить предмет")
+                        Spacer()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("admin-add-subject-toggle")
+
+                if showAddSubjectForm {
+                    addSubjectForm
+                }
+
+                if adminVM.subjects.isEmpty {
+                    Text("Предметов пока нет.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                } else {
+                    ForEach(adminVM.subjects) { subject in
+                        subjectCard(subject)
+                    }
+                }
+
+                Text("Предмет — папка. Тесты и их параметры добавляются внутри предмета.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
+            }
+            .padding(16)
+        }
+        .refreshable {
+            await adminVM.loadAllData(includeUsers: isAdmin)
+        }
+    }
+
+    private var addSubjectForm: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Новый предмет")
+                .font(.headline)
+
+            TextField("Название предмета", text: $newSubjectTitle)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("admin-subject-title-field")
+
+            TextField("Описание", text: $newSubjectDescription, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...4)
+                .accessibilityIdentifier("admin-subject-description-field")
+
+            if let subjectFormError {
+                Text(subjectFormError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            Button {
+                submitSubject()
+            } label: {
+                HStack {
+                    if subjectFormInProgress {
+                        ProgressView()
+                    }
+                    Text("Создать")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(
+                newSubjectTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || subjectFormInProgress
+            )
+            .accessibilityIdentifier("admin-subject-create-button")
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func subjectCard(_ subject: Subject) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(subject.title)
+                    .font(.headline)
+                if !subject.description.isEmpty {
+                    Text(subject.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Text("Тестов: \(subject.assessments.count)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                editingSubject = subject
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.title3)
+                    .foregroundStyle(themeManager.accentColor)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("subject-edit-\(subject.id.uuidString)")
+
+            Button {
+                testsSubject = subject
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.title3)
+                    .foregroundStyle(themeManager.accentColor)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("subject-tests-\(subject.id.uuidString)")
+
+            Button(role: .destructive) {
+                deleteSubject(subject)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.title3)
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("subject-delete-\(subject.id.uuidString)")
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func submitSubject() {
+        guard !subjectFormInProgress else { return }
+        subjectFormError = nil
+        subjectFormInProgress = true
+        let title = newSubjectTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = newSubjectDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            await adminVM.createSubject(title: title, description: description)
+            subjectFormInProgress = false
+            if let error = adminVM.errorMessage {
+                subjectFormError = error
+            } else {
+                newSubjectTitle = ""
+                newSubjectDescription = ""
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    showAddSubjectForm = false
+                }
+            }
+        }
+    }
+
+    private func deleteSubject(_ subject: Subject) {
+        guard let index = adminVM.subjects.firstIndex(where: { $0.id == subject.id }) else { return }
+        Task {
+            await adminVM.deleteSubject(at: IndexSet(integer: index))
+        }
+    }
+
+    // MARK: - Вопросы
+
+    private var questionsTab: some View {
+        AdminQuestionsTabView(adminVM: adminVM)
+    }
+
+    // MARK: - ИИ
+
+    private var aiSettingsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Настройки ИИ")
+                        .font(.system(size: 18, weight: .bold))
+                    Text("Модели для генерации вопросов и проверки ответов")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                aiModelCard(
+                    title: "Генерация вопросов",
+                    subtitle: "Создаёт вопросы по прикреплённым материалам теста",
+                    selection: $adminVM.selectedGenerationModelCode,
+                    identifier: "ai-generation-model-picker"
+                )
+
+                aiModelCard(
+                    title: "Проверка ответов",
+                    subtitle: "Проверяет ответы студента после завершения теста",
+                    selection: $adminVM.selectedGradingModelCode,
+                    identifier: "ai-grading-model-picker"
+                )
+
+                Button {
+                    Task { await adminVM.reloadAiModels() }
+                } label: {
+                    HStack {
+                        if adminVM.isLoadingAiModels {
+                            ProgressView()
+                        }
+                        Text("Обновить список")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(adminVM.isLoadingAiModels)
+                .accessibilityIdentifier("ai-reload-models-button")
+
+                aiApiKeySection
+
+                Button {
+                    Task { await adminVM.saveAiConfiguration() }
+                } label: {
+                    Text("Сохранить настройки ИИ")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
                 .disabled(adminVM.isSavingSubjectSettings)
                 .accessibilityIdentifier("ai-save-button")
+
+                Text("openai.bothub.chat - qwen3.7-plus")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 4)
             }
+            .padding(16)
         }
-            .refreshable {
-                await adminVM.loadAllData(includeUsers: isAdmin)
-            }
-            .onChange(of: isAdmin) { _, newValue in
-                if !newValue && selectedSection == .users {
-                    selectedSection = .subjects
+        .refreshable {
+            await adminVM.reloadAiModels()
+        }
+    }
+
+    private func aiModelCard(
+        title: String,
+        subtitle: String,
+        selection: Binding<String>,
+        identifier: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Menu {
+                if adminVM.availableModels.isEmpty {
+                    Text("Список моделей пуст")
+                } else {
+                    ForEach(adminVM.availableModels, id: \.self) { code in
+                        Button {
+                            selection.wrappedValue = code
+                        } label: {
+                            if code == selection.wrappedValue {
+                                Label(aiModelLabel(for: code), systemImage: "checkmark")
+                            } else {
+                                Text(aiModelLabel(for: code))
+                            }
+                        }
+                    }
                 }
+            } label: {
+                HStack {
+                    Text(
+                        selection.wrappedValue.isEmpty
+                            ? "Выберите модель"
+                            : aiModelLabel(for: selection.wrappedValue)
+                    )
+                    .font(.subheadline)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.caption)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color(.tertiarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .accessibilityIdentifier(identifier)
+
+            Text(selectedModelDescription(for: selection.wrappedValue))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func selectedModelDescription(for code: String) -> String {
+        guard let model = adminVM.availableModelInfos.first(where: { $0.code == code }) else {
+            return code.isEmpty ? "Модель не выбрана" : code
+        }
+        let provider = model.provider ?? "—"
+        let key = model.modelKey ?? model.code
+        return "\(provider) · \(key)"
+    }
+
+    private var aiApiKeySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("API-ключ облачной модели")
+                .font(.headline)
+
+            HStack(spacing: 8) {
+                Image(systemName: adminVM.aiHasApiKey ? "checkmark.seal.fill" : "key.slash")
+                    .foregroundStyle(adminVM.aiHasApiKey ? .green : .secondary)
+                Text(aiApiKeyStatusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            SecureField("Вставьте ключ", text: $aiApiKeyDraft)
+                .textFieldStyle(.roundedBorder)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("ai-api-key-field")
+
+            HStack(spacing: 10) {
+                Button {
+                    Task {
+                        let saved = await adminVM.saveAiApiKey(aiApiKeyDraft)
+                        if saved {
+                            aiApiKeyDraft = ""
+                        }
+                    }
+                } label: {
+                    HStack {
+                        if adminVM.isSavingAiApiKey {
+                            ProgressView()
+                        }
+                        Text("Сохранить ключ")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(
+                    aiApiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || adminVM.isSavingAiApiKey
+                )
+                .accessibilityIdentifier("ai-api-key-save-button")
+
+                Button(role: .destructive) {
+                    Task { await adminVM.removeAiApiKey() }
+                } label: {
+                    Text("Удалить сохранённый ключ")
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .disabled(!adminVM.aiHasApiKey || adminVM.isSavingAiApiKey)
+                .accessibilityIdentifier("ai-api-key-delete-button")
+            }
+
+            if let aiError = adminVM.aiApiKeyError {
+                Text(aiError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if let aiMessage = adminVM.aiApiKeyMessage {
+                Text(aiMessage)
+                    .font(.caption)
+                    .foregroundStyle(.green)
             }
         }
-    
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+    /// В пикере показываем человеческое имя и фактический ключ модели с сервера.
+    private func aiModelLabel(for code: String) -> String {
+        guard let model = adminVM.availableModelInfos.first(where: { $0.code == code }) else {
+            return code
+        }
+        guard let modelKey = model.modelKey, !modelKey.isEmpty else {
+            return model.displayName
+        }
+        return "\(model.displayName) · \(modelKey)"
+    }
+
+    private var aiApiKeyStatusText: String {
+        if adminVM.aiHasApiKey {
+            if let hint = adminVM.aiApiKeyHint, !hint.isEmpty {
+                return "Ключ задан на сервере: \(hint)"
+            }
+            return "Ключ задан на сервере."
+        }
+        return "Ключ не задан: генерация работать не будет, пока ключ не добавлен."
+    }
     // 4. Результаты: сводка, распределение оценок, разрезы и попытки.
     private var resultsList: some View {
         List {
@@ -334,18 +920,6 @@ struct AdminPanelView: View {
                         )
                     }
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                }
-
-                Section("Распределение оценок") {
-                    ForEach([5, 4, 3, 2], id: \.self) { grade in
-                        HStack {
-                            Text("\(grade) — \(gradeTitle(grade))")
-                            Spacer()
-                            Text("\(stats.totals.gradeCount(grade))")
-                                .font(.body.monospacedDigit().bold())
-                        }
-                        .accessibilityIdentifier("grade-distribution-\(grade)")
-                    }
                 }
 
                 Section("По дисциплинам") {
@@ -555,16 +1129,88 @@ struct AdminPanelView: View {
         String(format: "%.1f%%", value)
     }
 
-    private func gradeTitle(_ grade: Int) -> String {
-        switch grade {
-        case 5: return "Отлично"
-        case 4: return "Хорошо"
-        case 3: return "Удовлетворительно"
-        default: return "Неудовлетворительно"
+}
+// MARK: - Редактирование предмета (карандаш)
+
+struct EditSubjectSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var adminVM: AdminViewModel
+    let subject: Subject
+
+    @State private var title: String
+    @State private var description: String
+    @State private var errorMessage: String?
+    @State private var isSaving = false
+
+    init(subject: Subject, adminVM: AdminViewModel) {
+        self.subject = subject
+        self.adminVM = adminVM
+        _title = State(initialValue: subject.title)
+        _description = State(initialValue: subject.description)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Предмет") {
+                    TextField("Название предмета", text: $title)
+                        .accessibilityIdentifier("edit-subject-title-field")
+                    TextField("Описание", text: $description, axis: .vertical)
+                        .lineLimit(2...5)
+                        .accessibilityIdentifier("edit-subject-description-field")
+                }
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("Редактирование предмета")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        save()
+                    } label: {
+                        if isSaving {
+                            ProgressView()
+                        } else {
+                            Text("Сохранить")
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else {
+            errorMessage = "Укажите название предмета."
+            return
+        }
+        var updated = subject
+        updated.title = trimmedTitle
+        updated.description = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        isSaving = true
+        errorMessage = nil
+        Task {
+            let error = await adminVM.saveSubjectSettings(updated)
+            isSaving = false
+            if let error {
+                errorMessage = error
+            } else {
+                dismiss()
+            }
         }
     }
 }
-
 private struct ResultsFilterSheet: View {
     @ObservedObject var adminVM: AdminViewModel
     @Environment(\.dismiss) private var dismiss
@@ -698,378 +1344,737 @@ private struct ResultsFilterSheet: View {
     }
 }
 
-// Экран настройки параметров экзамена и материалов
-struct SubjectSettingsEditorView: View {
+
+// MARK: - Тесты предмета (иконка «три полоски»)
+
+struct SubjectTestsDialog: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var themeManager: ThemeManager
-    
-    @State var subject: Subject
     @ObservedObject var adminVM: AdminViewModel
-    
+    let subject: Subject
+
+    @State private var assessments: [Assessment] = []
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    @State private var showTestForm = false
+    @State private var editingAssessment: Assessment?
+    @State private var draftName = ""
+    @State private var draftDescription = ""
+    @State private var draftQuestions = "10"
+    @State private var draftMinutes = "30"
+    @State private var draftAttempts = "1"
+    @State private var hasDeadline = false
+    @State private var deadline = Date().addingTimeInterval(86400 * 7)
+    @State private var isSaving = false
+    @State private var pendingDeletion: Assessment?
+
+    @State private var expandedMaterialsId: UUID?
     @State private var materials: [StudyMaterial] = []
     @State private var isLoadingMaterials = false
-    @State private var isUploadingMaterial = false
-    @State private var showFileImporter = false
     @State private var materialError: String?
+    @State private var showFileImporter = false
+    @State private var uploadingAssessmentId: UUID?
+    @State private var pendingAssessmentId: UUID?
+    @State private var isDropTargeted = false
+    @State private var showPasteMaterial = false
+    @State private var pastedMaterialTitle = ""
+    @State private var pastedMaterialText = ""
     @State private var downloadingMaterialId: UUID?
     @State private var downloadedFileURL: URL?
-    @State private var isSaving = false
-    @State private var saveError: String?
-    @State private var selectedAssessmentId: UUID?
-    @State private var isLoadingAssessments = false
-    @State private var assessmentError: String?
-    @State private var editingAssessment: Assessment?
-    @State private var pendingAssessmentDeletion: Assessment?
-    @State private var assessmentActionInProgress = false
-    
+
     var body: some View {
-        Form {
-            if let saveError {
-                Section {
-                    Text(saveError)
-                        .font(.callout)
-                        .foregroundStyle(.red)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Тесты предмета «\(subject.title)»")
+                        .font(.headline)
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+
+                    if isLoading && assessments.isEmpty {
+                        HStack {
+                            Spacer()
+                            ProgressView("Загрузка тестов...")
+                            Spacer()
+                        }
+                        .padding(.vertical, 12)
+                    } else if assessments.isEmpty {
+                        Text("В этом предмете пока нет тестов.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(assessments) { assessment in
+                            assessmentCard(assessment)
+                        }
+                    }
+
+                    Button {
+                        startNewTest()
+                    } label: {
+                        Label("Добавить тест", systemImage: "plus")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(themeManager.accentColor)
+                    .accessibilityIdentifier("subject-add-test-button")
+
+                    if showTestForm {
+                        testForm
+                    }
+
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("Закрыть")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("subject-tests-close-button")
+                }
+                .padding(16)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("Тесты")
+            .navigationBarTitleDisplayMode(.inline)
+            .task {
+                await loadAssessments()
+            }
+            .refreshable {
+                await loadAssessments()
+            }
+            .overlay {
+                dropHighlight
+            }
+            .dropDestination(for: ImportedMaterialFile.self) { files, _ in
+                handleDroppedFiles(files.map(\.url))
+            } isTargeted: { targeted in
+                isDropTargeted = targeted
+            }
+            .sheet(isPresented: $showPasteMaterial) {
+                pasteMaterialSheet
+            }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [.pdf, .plainText, .data]
+            ) { result in
+                switch result {
+                case .success(let url):
+                    handlePickedFile(url)
+                case .failure(let error):
+                    materialError = error.localizedDescription
                 }
             }
+            .sheet(item: Binding(
+                get: { downloadedFileURL.map(DownloadedFile.init) },
+                set: { if $0 == nil { downloadedFileURL = nil } }
+            )) { file in
+                ActivityShareSheet(items: [file.url])
+            }
+            .confirmationDialog(
+                "Удалить тест?",
+                isPresented: Binding(
+                    get: { pendingDeletion != nil },
+                    set: { if !$0 { pendingDeletion = nil } }
+                ),
+                presenting: pendingDeletion
+            ) { assessment in
+                Button("Удалить", role: .destructive) {
+                    deleteAssessment(assessment)
+                }
+                Button("Отмена", role: .cancel) { pendingDeletion = nil }
+            } message: { assessment in
+                Text("Тест «\(assessment.name)» будет удалён вместе с привязанными материалами.")
+            }
+        }
+    }
 
-            Section("Тесты дисциплины") {
-                if let assessmentError {
-                    Text(assessmentError)
+    private func assessmentCard(_ assessment: Assessment) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(assessment.name)
+                        .font(.headline)
+                    Text("\(assessment.questionsCount) вопросов · \(assessment.durationMinutes) мин · \(assessment.statusTitle)")
                         .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let description = assessment.description, !description.isEmpty {
+                        Text(description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 4)
+
+                Button {
+                    startEditing(assessment)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.title3)
+                        .foregroundStyle(themeManager.accentColor)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("test-edit-\(assessment.id.uuidString)")
+
+                Button {
+                    toggleMaterials(for: assessment)
+                } label: {
+                    Image(systemName: "paperclip")
+                        .font(.title3)
+                        .foregroundStyle(themeManager.accentColor)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("test-materials-\(assessment.id.uuidString)")
+
+                Button(role: .destructive) {
+                    pendingDeletion = assessment
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.title3)
                         .foregroundStyle(.red)
                 }
-                if isLoadingAssessments {
-                    ProgressView()
-                } else if subject.assessments.isEmpty {
-                    Text("У дисциплины пока нет тестов.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(subject.assessments) { assessment in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(assessment.name)
-                                        .font(.subheadline)
-                                    if assessment.isDefault {
-                                        Text("Основной")
-                                            .font(.caption2)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 2)
-                                            .background(themeManager.accentColor.opacity(0.15))
-                                            .clipShape(Capsule())
-                                    }
-                                }
-                                Text(assessment.statusTitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("test-delete-\(assessment.id.uuidString)")
+            }
+
+            if expandedMaterialsId == assessment.id {
+                materialsSection(for: assessment)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func materialsSection(for assessment: Assessment) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+
+            if let materialError {
+                Text(materialError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            if isLoadingMaterials {
+                ProgressView()
+            } else if materials.isEmpty {
+                Text("Материалов пока нет.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(materials) { material in
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(material.title)
+                                .font(.subheadline)
+                            Text(material.fileType)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if downloadingMaterialId == material.id {
+                            ProgressView()
+                        } else {
                             Button {
-                                editingAssessment = assessment
+                                Task { await downloadMaterial(material) }
                             } label: {
-                                Image(systemName: "pencil")
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.title3)
+                                    .foregroundStyle(themeManager.accentColor)
                             }
                             .buttonStyle(.borderless)
-                            .accessibilityLabel("Редактировать тест")
-
-                            if !assessment.isDefault {
-                                Button {
-                                    Task { await makeDefault(assessment) }
-                                } label: {
-                                    Image(systemName: "star")
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(assessmentActionInProgress)
-                                .accessibilityLabel("Сделать тестом по умолчанию")
-
-                                Button(role: .destructive) {
-                                    pendingAssessmentDeletion = assessment
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(assessmentActionInProgress)
-                                .accessibilityLabel("Удалить тест")
-                            }
+                            .disabled(downloadingMaterialId != nil)
                         }
+                        Button(role: .destructive) {
+                            deleteMaterial(material, assessmentId: assessment.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.body)
+                                .foregroundStyle(.red)
+                        }
+                        .buttonStyle(.borderless)
                     }
                 }
-                Button {
-                    editingAssessment = newAssessmentDraft()
-                } label: {
-                    Label("Добавить тест", systemImage: "plus.circle")
-                }
-                .disabled(assessmentActionInProgress)
             }
 
-            Section("Параметры тестирования") {
-                Stepper("Количество вопросов в билете: \(subject.totalQuestions)", value: $subject.totalQuestions, in: 1...50)
-                Stepper("Лимит времени: \(subject.timeLimitMinutes) мин", value: $subject.timeLimitMinutes, in: 5...180, step: 5)
-            }
-            
-            Section("Ограничение доступа и дедлайн") {
-                DatePicker(
-                    "Открыть доступ с",
-                    selection: Binding(
-                        get: { subject.availableFrom ?? Date() },
-                        set: { subject.availableFrom = $0 }
-                    ),
-                    displayedComponents: [.date, .hourAndMinute]
-                )
-                
-                DatePicker(
-                    "Дедлайн сдачи",
-                    selection: Binding(
-                        get: { subject.deadline ?? Date().addingTimeInterval(86400 * 7) },
-                        set: { subject.deadline = $0 }
-                    ),
-                    displayedComponents: [.date, .hourAndMinute]
-                )
-            }
-            
-            Section("Учебные материалы") {
-                if !subject.assessments.isEmpty {
-                    Picker("Тест", selection: $selectedAssessmentId) {
-                        ForEach(subject.assessments) { assessment in
-                            Text(assessment.name).tag(Optional(assessment.id))
-                        }
+            #if targetEnvironment(simulator)
+            materialPasteButton(for: assessment, prominent: true)
+            Text("В симуляторе iOS нет доступа к файлам Mac, поэтому выбрать файл невозможно. Введите текст материала — он уйдёт на сервер так же, как файл.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            #else
+            Button {
+                beginMaterialUpload(for: assessment)
+                showFileImporter = true
+            } label: {
+                HStack {
+                    if uploadingAssessmentId == assessment.id {
+                        ProgressView()
+                        Text("Загрузка файла...")
+                    } else {
+                        Label("Загрузить материал (PDF / DOCX / TXT / MD)", systemImage: "doc.badge.plus")
+                            .font(.caption)
                     }
                 }
+            }
+            .buttonStyle(.borderless)
+            .disabled(uploadingAssessmentId != nil)
+            .accessibilityIdentifier("material-upload-import-\(assessment.id.uuidString)")
+
+            materialPasteButton(for: assessment, prominent: false)
+
+            Text("Файл можно перетащить из Finder (iPad / Mac) в это окно или вставить текст материала.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private func materialPasteButton(for assessment: Assessment, prominent: Bool) -> some View {
+        Button {
+            beginMaterialUpload(for: assessment)
+            pastedMaterialTitle = ""
+            pastedMaterialText = ""
+            showPasteMaterial = true
+        } label: {
+            Label(
+                prominent ? "Добавить материал текстом" : "Вставить текст материала",
+                systemImage: "doc.badge.plus"
+            )
+            .font(prominent ? .subheadline.weight(.semibold) : .caption)
+            .frame(maxWidth: prominent ? .infinity : nil)
+            .padding(.vertical, prominent ? 6 : 0)
+        }
+        .buttonStyle(.borderless)
+        .disabled(uploadingAssessmentId != nil)
+        .accessibilityIdentifier("material-upload-paste-\(assessment.id.uuidString)")
+    }
+
+    @ViewBuilder
+    private var dropHighlight: some View {
+        if isDropTargeted {
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(
+                        themeManager.accentColor,
+                        style: StrokeStyle(lineWidth: 2, dash: [6, 4])
+                    )
+                    .padding(6)
+                Text("Отпустите файл, чтобы загрузить материал")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.thinMaterial, in: Capsule())
+                    .padding(.top, 20)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var pasteMaterialSheet: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("Название материала", text: $pastedMaterialTitle)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("material-title-field")
+
+                Text("Текст материала")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                TextEditor(text: $pastedMaterialText)
+                    .frame(minHeight: 220)
+                    .padding(6)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(Color(.separator))
+                    }
+                    .accessibilityIdentifier("material-text-editor")
+
                 if let materialError {
                     Text(materialError)
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
-                
-                if isLoadingMaterials {
-                    ProgressView()
-                } else {
-                    ForEach(materials) { mat in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(mat.title)
-                                    .font(.subheadline)
-                                Text(mat.fileType)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            
-                            // Скачивание и предпросмотр материала (общий с SubjectDetailView путь).
-                            if downloadingMaterialId == mat.id {
-                                ProgressView()
-                            } else {
-                                Button {
-                                    Task { await downloadMaterial(mat) }
-                                } label: {
-                                    Image(systemName: "arrow.down.circle")
-                                        .font(.title3)
-                                        .foregroundStyle(themeManager.accentColor)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(downloadingMaterialId != nil)
-                            }
-                        }
-                    }
-                    .onDelete { offsets in
-                        Task { await deleteMaterials(at: offsets) }
-                    }
+
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .navigationTitle("Текст материала")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { showPasteMaterial = false }
                 }
-                
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Загрузить") { uploadPastedMaterial() }
+                        .disabled(
+                            pastedMaterialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || pendingAssessmentId == nil
+                        )
+                        .accessibilityIdentifier("material-paste-upload-button")
+                }
+            }
+        }
+    }
+
+    private var testForm: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(editingAssessment == nil ? "Новый тест" : "Редактирование теста")
+                .font(.headline)
+
+            TextField("Название теста", text: $draftName)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("test-name-field")
+
+            TextField("Описание", text: $draftDescription, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...4)
+                .accessibilityIdentifier("test-description-field")
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Вопросов")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    TextField("Вопросы", text: $draftQuestions)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.numberPad)
+                        .accessibilityIdentifier("test-questions-field")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Время, мин")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    TextField("Минуты", text: $draftMinutes)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.numberPad)
+                        .accessibilityIdentifier("test-minutes-field")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Попытки")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                TextField("Попытки", text: $draftAttempts)
+                    .textFieldStyle(.roundedBorder)
+                    .keyboardType(.numberPad)
+                    .accessibilityIdentifier("test-attempts-field")
+            }
+
+            Toggle("Дедлайн", isOn: $hasDeadline)
+                .accessibilityIdentifier("test-deadline-toggle")
+            if hasDeadline {
+                DatePicker(
+                    "Сдать до",
+                    selection: $deadline,
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+                .accessibilityIdentifier("test-deadline-picker")
+            }
+
+            HStack(spacing: 10) {
+                Button("Отмена") {
+                    resetForm()
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("test-form-cancel-button")
+
                 Button {
-                    showFileImporter = true
+                    saveTest()
                 } label: {
                     HStack {
-                        if isUploadingMaterial {
+                        if isSaving {
                             ProgressView()
-                            Text("Загрузка файла...")
-                        } else {
-                            Label("Загрузить материал (PDF / DOCX / TXT / MD)", systemImage: "doc.badge.plus")
                         }
-                    }
-                }
-                .disabled(isUploadingMaterial)
-            }
-        }
-        .disabled(isSaving)
-        .navigationTitle("Настройка дисциплины")
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            await loadAssessments()
-            await reloadMaterials()
-        }
-        .onChange(of: selectedAssessmentId) { _, _ in
-            Task { await reloadMaterials() }
-        }
-        .fullScreenCover(item: $editingAssessment) { assessment in
-            NavigationStack {
-                AssessmentEditorView(
-                    draft: assessment,
-                    isNew: !subject.assessments.contains(where: { $0.id == assessment.id }),
-                    adminVM: adminVM
-                ) { saved in
-                    Task { await handleSavedAssessment(saved) }
-                }
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task {
-                        isSaving = true
-                        saveError = nil
-                        let error = await adminVM.saveSubjectSettings(subject)
-                        isSaving = false
-                        if let error {
-                            saveError = error
-                        } else {
-                            dismiss()
-                        }
-                    }
-                } label: {
-                    if isSaving {
-                        ProgressView()
-                    } else {
                         Text("Сохранить")
                     }
                 }
-                .fontWeight(.semibold)
-                .disabled(isSaving)
+                .buttonStyle(.borderedProminent)
+                .disabled(
+                    draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving
+                )
+                .accessibilityIdentifier("test-form-save-button")
             }
         }
-        .confirmationDialog(
-            "Удалить тест «\(pendingAssessmentDeletion?.name ?? "")»?",
-            isPresented: Binding(
-                get: { pendingAssessmentDeletion != nil },
-                set: { if !$0 { pendingAssessmentDeletion = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Удалить", role: .destructive) {
-                guard let assessment = pendingAssessmentDeletion else { return }
-                pendingAssessmentDeletion = nil
-                Task { await deleteAssessment(assessment) }
-            }
-            Button("Отмена", role: .cancel) {
-                pendingAssessmentDeletion = nil
-            }
-        }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.pdf, .plainText, .data],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                Task { await uploadSelectedFile(url) }
-            }
-        }
-        .sheet(isPresented: Binding(
-            get: { downloadedFileURL != nil },
-            set: { if !$0 { downloadedFileURL = nil } }
-        )) {
-            if let fileURL = downloadedFileURL {
-                ActivityShareSheet(items: [fileURL])
-            }
-        }
+        .padding(12)
+        .background(Color(.tertiarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
+
+    // MARK: - Действия
 
     private func loadAssessments() async {
-        isLoadingAssessments = true
-        assessmentError = nil
+        isLoading = true
+        errorMessage = nil
         do {
-            let loaded = try await adminVM.loadAssessments(for: subject.id)
-            subject.assessments = loaded
-            if let selectedAssessmentId,
-               loaded.contains(where: { $0.id == selectedAssessmentId }) {
-                // Выбор сохраняем.
-            } else {
-                self.selectedAssessmentId = subject.defaultAssessment?.id
-            }
+            assessments = try await adminVM.loadAssessments(for: subject.id)
         } catch {
-            assessmentError = error.localizedDescription
+            errorMessage = error.localizedDescription
+            assessments = adminVM.subjects.first(where: { $0.id == subject.id })?.assessments ?? []
         }
-        isLoadingAssessments = false
+        isLoading = false
     }
 
-    private func reloadMaterials() async {
+    private func startNewTest() {
+        editingAssessment = nil
+        draftName = ""
+        draftDescription = ""
+        draftQuestions = "\(subject.totalQuestions)"
+        draftMinutes = "\(subject.timeLimitMinutes)"
+        draftAttempts = "\(subject.maxAttempts ?? 1)"
+        hasDeadline = subject.deadline != nil
+        deadline = subject.deadline ?? Date().addingTimeInterval(86400 * 7)
+        withAnimation(.easeInOut(duration: 0.15)) {
+            showTestForm = true
+        }
+    }
+
+    private func startEditing(_ assessment: Assessment) {
+        editingAssessment = assessment
+        draftName = assessment.name
+        draftDescription = assessment.description ?? ""
+        draftQuestions = "\(assessment.questionsCount)"
+        draftMinutes = "\(assessment.durationMinutes)"
+        draftAttempts = "\(assessment.maxAttempts ?? 1)"
+        hasDeadline = assessment.availableUntil != nil
+        deadline = assessment.availableUntil ?? Date().addingTimeInterval(86400 * 7)
+        withAnimation(.easeInOut(duration: 0.15)) {
+            showTestForm = true
+        }
+    }
+
+    private func resetForm() {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            showTestForm = false
+        }
+        editingAssessment = nil
+    }
+
+    private func saveTest() {
+        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let description = draftDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        let questionsCount = max(1, Int(draftQuestions) ?? subject.totalQuestions)
+        let duration = max(1, Int(draftMinutes) ?? subject.timeLimitMinutes)
+        let attempts = max(1, Int(draftAttempts) ?? (subject.maxAttempts ?? 1))
+        isSaving = true
+        errorMessage = nil
+
+        if var existing = editingAssessment {
+            existing.name = name
+            existing.description = description.isEmpty ? nil : description
+            existing.questionsCount = questionsCount
+            existing.durationMinutes = duration
+            existing.maxAttempts = attempts
+            existing.availableUntil = hasDeadline ? deadline : nil
+            Task {
+                do {
+                    _ = try await adminVM.updateAssessment(existing)
+                    isSaving = false
+                    resetForm()
+                    await loadAssessments()
+                } catch {
+                    isSaving = false
+                    errorMessage = error.localizedDescription
+                }
+            }
+        } else {
+            let draft = Assessment(
+                id: UUID(),
+                subjectId: subject.id,
+                name: name,
+                description: description.isEmpty ? nil : description,
+                isDefault: assessments.isEmpty,
+                code: nil,
+                status: .published,
+                availableFrom: nil,
+                availableUntil: hasDeadline ? deadline : nil,
+                durationMinutes: duration,
+                questionsCount: questionsCount,
+                timezone: subject.timezone,
+                passingScore: subject.passingScore,
+                maxAttempts: attempts,
+                shuffleQuestions: subject.shuffleQuestions,
+                showResultsImmediately: subject.showResultsImmediately,
+                questionsTotal: 0,
+                materialsTotal: 0,
+                createdBy: nil,
+                publishedAt: nil,
+                createdAt: nil,
+                updatedAt: nil
+            )
+            Task {
+                do {
+                    _ = try await adminVM.createAssessment(for: subject.id, from: draft)
+                    isSaving = false
+                    resetForm()
+                    await loadAssessments()
+                } catch {
+                    isSaving = false
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func deleteAssessment(_ assessment: Assessment) {
+        pendingDeletion = nil
+        Task {
+            do {
+                try await adminVM.deleteAssessment(assessment)
+                if expandedMaterialsId == assessment.id {
+                    expandedMaterialsId = nil
+                    materials = []
+                }
+                await loadAssessments()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func toggleMaterials(for assessment: Assessment) {
+        if expandedMaterialsId == assessment.id {
+            expandedMaterialsId = nil
+            materials = []
+            return
+        }
+        expandedMaterialsId = assessment.id
+        materials = []
+        Task { await reloadMaterials(assessmentId: assessment.id) }
+    }
+
+    private func reloadMaterials(assessmentId: UUID) async {
         isLoadingMaterials = true
         materialError = nil
-        materials = await adminVM.fetchMaterials(
-            for: subject.id,
-            assessmentId: selectedAssessmentId
-        )
+        materials = await adminVM.fetchMaterials(for: subject.id, assessmentId: assessmentId)
         isLoadingMaterials = false
     }
 
-    private func newAssessmentDraft() -> Assessment {
-        Assessment(
-            id: UUID(),
-            subjectId: subject.id,
-            name: "",
-            description: nil,
-            isDefault: subject.assessments.isEmpty,
-            code: nil,
-            status: .draft,
-            availableFrom: nil,
-            availableUntil: nil,
-            durationMinutes: subject.timeLimitMinutes,
-            questionsCount: max(1, subject.totalQuestions),
-            timezone: subject.timezone,
-            passingScore: subject.passingScore,
-            maxAttempts: subject.maxAttempts,
-            shuffleQuestions: subject.shuffleQuestions,
-            showResultsImmediately: subject.showResultsImmediately,
-            questionsTotal: 0,
-            materialsTotal: 0,
-            createdBy: nil,
-            publishedAt: nil,
-            createdAt: nil,
-            updatedAt: nil
-        )
+    private func beginMaterialUpload(for assessment: Assessment) {
+        materialError = nil
+        pendingAssessmentId = assessment.id
     }
 
-    private func handleSavedAssessment(_ saved: Assessment) async {
-        assessmentError = nil
-        if let updated = adminVM.subjects
-            .first(where: { $0.id == subject.id })?
-            .assessments {
-            subject.assessments = updated
-        }
-        selectedAssessmentId = saved.id
-        editingAssessment = nil
-        await reloadMaterials()
-    }
-
-    private func makeDefault(_ assessment: Assessment) async {
-        assessmentActionInProgress = true
-        assessmentError = nil
-        defer { assessmentActionInProgress = false }
-        var updated = assessment
-        updated.isDefault = true
-        do {
-            _ = try await adminVM.updateAssessment(updated)
-            await loadAssessments()
-        } catch {
-            assessmentError = error.localizedDescription
-        }
-    }
-
-    private func deleteAssessment(_ assessment: Assessment) async {
-        assessmentActionInProgress = true
-        assessmentError = nil
-        defer { assessmentActionInProgress = false }
-        do {
-            try await adminVM.deleteAssessment(assessment)
-            if selectedAssessmentId == assessment.id {
-                selectedAssessmentId = nil
+    private func handlePickedFile(_ url: URL) {
+        guard let assessmentId = pendingAssessmentId else { return }
+        let needsAccess = url.startAccessingSecurityScopedResource()
+        defer { if needsAccess { url.stopAccessingSecurityScopedResource() } }
+        Task {
+            materialError = nil
+            do {
+                _ = try await adminVM.uploadMaterialFile(
+                    subjectId: subject.id,
+                    fileURL: url,
+                    assessmentId: assessmentId
+                )
+                uploadingAssessmentId = nil
+                await reloadMaterials(assessmentId: assessmentId)
+            } catch {
+                uploadingAssessmentId = nil
+                materialError = error.localizedDescription
             }
-            await loadAssessments()
-            await reloadMaterials()
-        } catch {
-            assessmentError = error.localizedDescription
         }
     }
-    
+
+    /// Загрузка файлов, перетащенных на окно (работает и в симуляторе: файл из Finder).
+    private func handleDroppedFiles(_ urls: [URL]) -> Bool {
+        let target = expandedMaterialsId
+            ?? (assessments.count == 1 ? assessments.first?.id : nil)
+
+        guard let target else {
+            materialError = "Раскройте «Материалы» нужного теста и перетащите файл ещё раз."
+            return false
+        }
+        guard let url = urls.first else { return false }
+
+        materialError = nil
+        pendingAssessmentId = target
+        uploadingAssessmentId = target
+        Task { await uploadDroppedFile(url, assessmentId: target) }
+        return true
+    }
+
+    private func uploadDroppedFile(_ url: URL, assessmentId: UUID) async {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        do {
+            _ = try await adminVM.uploadMaterialFile(
+                subjectId: subject.id,
+                fileURL: url,
+                assessmentId: assessmentId
+            )
+            uploadingAssessmentId = nil
+            await reloadMaterials(assessmentId: assessmentId)
+        } catch {
+            uploadingAssessmentId = nil
+            materialError = error.localizedDescription
+        }
+    }
+
+    private func uploadPastedMaterial() {
+        guard let assessmentId = pendingAssessmentId else { return }
+        let text = pastedMaterialText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+
+        let title = pastedMaterialTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = (title.isEmpty ? "Материал" : title)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(baseName)-\(UUID().uuidString.prefix(8)).txt")
+
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            materialError = "Не удалось подготовить текст: \(error.localizedDescription)"
+            return
+        }
+
+        showPasteMaterial = false
+        uploadingAssessmentId = assessmentId
+        materialError = nil
+        Task {
+            do {
+                _ = try await adminVM.uploadMaterialFile(
+                    subjectId: subject.id,
+                    fileURL: url,
+                    assessmentId: assessmentId
+                )
+                uploadingAssessmentId = nil
+                await reloadMaterials(assessmentId: assessmentId)
+            } catch {
+                uploadingAssessmentId = nil
+                materialError = error.localizedDescription
+            }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func deleteMaterial(_ material: StudyMaterial, assessmentId: UUID) {
+        Task {
+            do {
+                try await adminVM.deleteMaterial(materialId: material.id, assessmentId: assessmentId)
+                await reloadMaterials(assessmentId: assessmentId)
+            } catch {
+                materialError = error.localizedDescription
+            }
+        }
+    }
+
     private func downloadMaterial(_ material: StudyMaterial) async {
         downloadingMaterialId = material.id
         materialError = nil
@@ -1080,328 +2085,26 @@ struct SubjectSettingsEditorView: View {
         }
         downloadingMaterialId = nil
     }
-    
-    private func uploadSelectedFile(_ url: URL) async {
-        isUploadingMaterial = true
-        materialError = nil
-        do {
-            let uploaded = try await adminVM.uploadMaterialFile(
-                subjectId: subject.id,
-                fileURL: url,
-                assessmentId: selectedAssessmentId
-            )
-            materials.append(uploaded)
-        } catch {
-            materialError = error.localizedDescription
-        }
-        isUploadingMaterial = false
-    }
-    
-    private func deleteMaterials(at offsets: IndexSet) async {
-        for idx in offsets {
-            let item = materials[idx]
-            do {
-                try await adminVM.deleteMaterial(
-                    materialId: item.id,
-                    assessmentId: selectedAssessmentId
-                )
-                materials.remove(at: idx)
-            } catch {
-                materialError = error.localizedDescription
-            }
+}
+
+/// Файл, перетащенный на окно приложения (Finder через симулятор, «Файлы» на устройстве).
+private struct ImportedMaterialFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .item) { file in
+            SentTransferredFile(file.url)
+        } importing: { received in
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(UUID().uuidString)-\(received.file.lastPathComponent)")
+            try? FileManager.default.removeItem(at: copy)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return ImportedMaterialFile(url: copy)
         }
     }
 }
 
-// Редактор теста внутри дисциплины (создание и изменение параметров).
-private struct AssessmentEditorView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: Assessment
-    @ObservedObject var adminVM: AdminViewModel
-    private let isNew: Bool
-    private let onSaved: (Assessment) -> Void
-
-    @State private var isSaving = false
-    @State private var errorMessage: String?
-
-    init(
-        draft: Assessment,
-        isNew: Bool,
-        adminVM: AdminViewModel,
-        onSaved: @escaping (Assessment) -> Void
-    ) {
-        self._draft = State(initialValue: draft)
-        self.isNew = isNew
-        self.adminVM = adminVM
-        self.onSaved = onSaved
-    }
-
-    var body: some View {
-        Form {
-            if let errorMessage {
-                Section {
-                    Text(errorMessage)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                }
-            }
-
-            Section("Основное") {
-                TextField("Название теста", text: $draft.name)
-                TextField(
-                    "Описание",
-                    text: Binding(
-                        get: { draft.description ?? "" },
-                        set: { newValue in
-                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                            draft.description = trimmed.isEmpty ? nil : newValue
-                        }
-                    ),
-                    axis: .vertical
-                )
-                TextField(
-                    "Код (необязательно)",
-                    text: Binding(
-                        get: { draft.code ?? "" },
-                        set: { newValue in
-                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                            draft.code = trimmed.isEmpty ? nil : trimmed
-                        }
-                    )
-                )
-                Picker("Статус", selection: $draft.status) {
-                    Text("Черновик").tag(AssessmentStatus.draft)
-                    Text("Опубликован").tag(AssessmentStatus.published)
-                    Text("В архиве").tag(AssessmentStatus.archived)
-                }
-                Toggle("Тест по умолчанию", isOn: $draft.isDefault)
-            }
-
-            Section("Параметры прохождения") {
-                Stepper(
-                    "Длительность: \(draft.durationMinutes) мин",
-                    value: $draft.durationMinutes,
-                    in: 1...1440,
-                    step: 5
-                )
-                Stepper(
-                    "Вопросов в тесте: \(draft.questionsCount)",
-                    value: $draft.questionsCount,
-                    in: 1...500
-                )
-                Stepper(
-                    "Проходной балл: \(passingScoreValue.wrappedValue)",
-                    value: passingScoreValue,
-                    in: 0...100
-                )
-                Toggle(
-                    "Ограничить число попыток",
-                    isOn: Binding(
-                        get: { draft.maxAttempts != nil },
-                        set: { draft.maxAttempts = $0 ? (draft.maxAttempts ?? 1) : nil }
-                    )
-                )
-                if draft.maxAttempts != nil {
-                    Stepper(
-                        "Попыток: \(draft.maxAttempts ?? 1)",
-                        value: Binding(
-                            get: { draft.maxAttempts ?? 1 },
-                            set: { draft.maxAttempts = $0 }
-                        ),
-                        in: 1...100
-                    )
-                }
-                Toggle("Перемешивать вопросы", isOn: $draft.shuffleQuestions)
-                Toggle("Показывать результат сразу", isOn: $draft.showResultsImmediately)
-                TextField("Часовой пояс", text: $draft.timezone)
-            }
-
-            Section("Доступность") {
-                Toggle(
-                    "Ограничить дату начала",
-                    isOn: Binding(
-                        get: { draft.availableFrom != nil },
-                        set: { draft.availableFrom = $0 ? Date() : nil }
-                    )
-                )
-                if draft.availableFrom != nil {
-                    DatePicker(
-                        "Начало",
-                        selection: Binding(
-                            get: { draft.availableFrom ?? Date() },
-                            set: { draft.availableFrom = $0 }
-                        ),
-                        displayedComponents: [.date, .hourAndMinute]
-                    )
-                }
-                Toggle(
-                    "Ограничить дату окончания",
-                    isOn: Binding(
-                        get: { draft.availableUntil != nil },
-                        set: { draft.availableUntil = $0 ? Date() : nil }
-                    )
-                )
-                if draft.availableUntil != nil {
-                    DatePicker(
-                        "Окончание",
-                        selection: Binding(
-                            get: { draft.availableUntil ?? Date() },
-                            set: { draft.availableUntil = $0 }
-                        ),
-                        displayedComponents: [.date, .hourAndMinute]
-                    )
-                }
-            }
-        }
-        .navigationTitle(isNew ? "Новый тест" : "Параметры теста")
-        .navigationBarTitleDisplayMode(.inline)
-        .disabled(isSaving)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("Отмена") {
-                    dismiss()
-                }
-                .disabled(isSaving)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await save() }
-                } label: {
-                    if isSaving {
-                        ProgressView()
-                    } else {
-                        Text("Сохранить")
-                    }
-                }
-                .fontWeight(.semibold)
-                .disabled(isSaving)
-            }
-        }
-    }
-
-    private var passingScoreValue: Binding<Int> {
-        Binding(
-            get: { NSDecimalNumber(decimal: draft.passingScore).intValue },
-            set: { draft.passingScore = Decimal($0) }
-        )
-    }
-
-    private func save() async {
-        isSaving = true
-        errorMessage = nil
-        do {
-            let saved: Assessment
-            if isNew {
-                saved = try await adminVM.createAssessment(for: draft.subjectId, from: draft)
-            } else {
-                saved = try await adminVM.updateAssessment(draft)
-            }
-            onSaved(saved)
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        isSaving = false
-    }
-}
-
-// Модалка добавления предмета (Админ)
-private struct AddSubjectSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject var adminVM: AdminViewModel
-    @State private var title = ""
-    @State private var description = ""
-    
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("Название предмета", text: $title)
-                TextField("Краткое описание", text: $description)
-            }
-            .navigationTitle("Новый предмет")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Создать") {
-                        Task {
-                            await adminVM.createSubject(title: title, description: description)
-                            dismiss()
-                        }
-                    }
-                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
-        }
-    }
-}
-
-// Модалка добавления пользователя (Админ)
-private struct AddUserSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject var adminVM: AdminViewModel
-    @State private var fullName = ""
-    @State private var email = ""
-    @State private var password = ""
-    @State private var directions: [Direction] = []
-    @State private var selectedDirectionId: UUID?
-    @State private var role: UserRole = .student
-    
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("ФИО", text: $fullName)
-                TextField("Электронная почта", text: $email)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("Временный пароль (минимум 8 символов)", text: $password)
-                
-                Picker("Роль", selection: $role) {
-                    ForEach(UserRole.allCases) { r in
-                        Text(r.displayName).tag(r)
-                    }
-                }
-                
-                if !directions.isEmpty {
-                    Picker("Направление", selection: $selectedDirectionId) {
-                        ForEach(directions) { dir in
-                            Text(dir.title).tag(Optional(dir.id))
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Новый пользователь")
-            .navigationBarTitleDisplayMode(.inline)
-            .task {
-                let descriptor = FetchDescriptor<CachedDirectionEntity>(sortBy: [SortDescriptor(\.sortOrder)])
-                if let cached = try? LocalDatabaseManager.shared.context.fetch(descriptor) {
-                    directions = cached.map { $0.toDomain() }
-                    selectedDirectionId = directions.first?.id
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Добавить") {
-                        Task {
-                            await adminVM.addUser(
-                                fullName: fullName,
-                                email: email,
-                                password: password,
-                                directionId: selectedDirectionId,
-                                role: role
-                            )
-                            dismiss()
-                        }
-                    }
-                    .disabled(fullName.isEmpty || email.isEmpty || password.count < 8)
-                }
-            }
-        }
-    }
+private struct DownloadedFile: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
 }

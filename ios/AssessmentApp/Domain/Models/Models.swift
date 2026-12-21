@@ -291,6 +291,8 @@ struct TestQuestion: Identifiable, Codable {
     var maxScore: Decimal
     var explanation: String?
     var points: [QuestionPoint]
+    /// Признак вопроса, сгенерированного ИИ (для бейджа «ИИ» в банке вопросов).
+    var isGenerated: Bool? = nil
     
     var userAnswer: String
     var answerFormat: AnswerFormat

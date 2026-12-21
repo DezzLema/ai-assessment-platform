@@ -5,6 +5,10 @@ struct ContentView: View {
     @EnvironmentObject var authViewModel: AuthViewModel
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dashboardVM = DashboardViewModel(subjectService: RemoteSubjectService.shared)
+    /// Стек навигации хранится вне `@State` вьюхи, поэтому переживает
+    /// пересоздание представлений при смене ориентации.
+    @StateObject private var router = DashboardRouter()
+    @SceneStorage("student.selectedTab") private var selectedTab = 0
     
     var canAccessManagement: Bool {
         let role = authViewModel.currentUser?.role
@@ -12,8 +16,19 @@ struct ContentView: View {
     }
     
     var body: some View {
-        TabView {
-            NavigationStack {
+        Group {
+            if canAccessManagement {
+                // Как в Android: преподаватель и админ попадают сразу в панель.
+                AdminPanelView(authViewModel: authViewModel)
+            } else {
+                studentTabs
+            }
+        }
+    }
+
+    private var studentTabs: some View {
+        TabView(selection: $selectedTab) {
+            NavigationStack(path: $router.path) {
                 Group {
                     if dashboardVM.isLoading && dashboardVM.subjects.isEmpty {
                         ProgressView("Загрузка...")
@@ -44,7 +59,7 @@ struct ContentView: View {
                                 }
                                 
                                 ForEach(Array(dashboardVM.subjects.enumerated()), id: \.element.id) { index, subject in
-                                    NavigationLink(destination: SubjectDetailView(subject: subject)) {
+                                    NavigationLink(value: DashboardRoute.tests(subjectID: subject.id)) {
                                         if themeManager.currentBrand == .vtDepartment {
                                             UlstuModuleCardView(index: index + 1, subject: subject)
                                         } else {
@@ -64,6 +79,9 @@ struct ContentView: View {
                 .refreshable {
                     await dashboardVM.loadSubjects()
                 }
+                .navigationDestination(for: DashboardRoute.self) { route in
+                    destination(for: route)
+                }
                 .task {
                     await dashboardVM.loadSubjects()
                     await RemoteTestSessionService.shared.uploadPendingAttempts()
@@ -75,26 +93,36 @@ struct ContentView: View {
                     }
                 }
             }
+            .tag(0)
             .tabItem {
                 Label(themeManager.currentBrand == .vtDepartment ? "Дисциплины" : "Модули", systemImage: "checklist")
             }
-            
-            AttemptsHistoryView()
-                .tabItem {
-                    Label("Результаты", systemImage: "chart.bar.xaxis")
-                }
-            
-            if canAccessManagement {
-                AdminPanelView(authViewModel: authViewModel)
-                    .tabItem {
-                        Label("Управление", systemImage: "slider.horizontal.3")
-                    }
-            }
-            
+
             ProfileView(authViewModel: authViewModel)
+                .tag(1)
                 .tabItem {
                     Label("Профиль", systemImage: "person.crop.circle")
                 }
+        }
+    }
+
+    @ViewBuilder
+    private func destination(for route: DashboardRoute) -> some View {
+        switch route {
+        case .tests(let subjectID):
+            if let subject = dashboardVM.subjects.first(where: { $0.id == subjectID }) {
+                SubjectTestsView(subject: subject)
+            } else {
+                ProgressView()
+                    .task { await dashboardVM.loadSubjects() }
+            }
+        case .test(let subjectID, let assessmentID):
+            if let subject = dashboardVM.subjects.first(where: { $0.id == subjectID }) {
+                SubjectDetailView(subject: subject, assessmentID: assessmentID)
+            } else {
+                ProgressView()
+                    .task { await dashboardVM.loadSubjects() }
+            }
         }
     }
 }

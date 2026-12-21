@@ -1,46 +1,47 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct AdminQuestionsEditorView: View {
+/// Вкладка «Вопросы» в админке: три шага (предмет → тест → банк вопросов).
+struct AdminQuestionsTabView: View {
     @EnvironmentObject var themeManager: ThemeManager
-    let subject: Subject
     @ObservedObject var adminVM: AdminViewModel
-    
+
+    @State private var selectedSubjectId: UUID?
+    @State private var selectedAssessmentId: UUID?
+    @State private var assessments: [Assessment] = []
     @State private var questions: [TestQuestion] = []
-    @State private var isLoading = false
-    @State private var errorMessage: String?
+    @State private var isLoadingQuestions = false
+    @State private var questionsError: String?
+    @State private var isLoadingAssessments = false
+
+    @State private var showQuestionForm = false
+    @State private var questionDraft = ""
     @State private var editingQuestion: TestQuestion?
-    @State private var showCreateSheet = false
+    @State private var isSavingQuestion = false
     @State private var showGenerationSheet = false
     @State private var lastHandledTerminalJobId: String?
-    @State private var selectedAssessmentId: UUID?
-    
-    private let adminService = RemoteAdminService.shared
-    
-    init(subject: Subject, adminVM: AdminViewModel) {
-        self.subject = subject
-        _adminVM = ObservedObject(wrappedValue: adminVM)
-        let liveAssessments = adminVM.subjects
-            .first(where: { $0.id == subject.id })?
-            .assessments ?? []
-        let assessments = liveAssessments.isEmpty ? subject.assessments : liveAssessments
-        let initial = assessments.first(where: { $0.isDefault }) ?? assessments.first
-        _selectedAssessmentId = State(initialValue: initial?.id)
-    }
 
-    private var assessments: [Assessment] {
-        let live = adminVM.subjects
-            .first(where: { $0.id == subject.id })?
-            .assessments ?? []
-        return live.isEmpty ? subject.assessments : live
+    private let adminService = RemoteAdminService.shared
+
+    private var subjects: [Subject] { adminVM.subjects }
+
+    private var selectedSubject: Subject? {
+        subjects.first(where: { $0.id == selectedSubjectId })
     }
 
     private var selectedAssessment: Assessment? {
         assessments.first(where: { $0.id == selectedAssessmentId })
     }
 
+    private var step: Int {
+        if selectedSubjectId == nil { return 1 }
+        if selectedAssessmentId == nil { return 2 }
+        return 3
+    }
+
     private var scopedJob: QuestionGenerationJob? {
-        guard let job = adminVM.generationJobs[subject.id],
+        guard let subject = selectedSubject,
+              let job = adminVM.generationJobs[subject.id],
               jobMatchesSelection(job) else { return nil }
         return job
     }
@@ -49,160 +50,26 @@ struct AdminQuestionsEditorView: View {
         if let jobAssessmentId = job.assessmentId {
             return jobAssessmentId == selectedAssessmentId
         }
-        // Старые задачи без области относятся к тесту по умолчанию.
         return selectedAssessment == nil || selectedAssessment?.isDefault == true
     }
 
     var body: some View {
-        List {
-            if let errorMessage {
-                Section {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                switch step {
+                case 1:
+                    subjectStep
+                case 2:
+                    testStep
+                default:
+                    questionsStep
                 }
             }
-            
-            if !assessments.isEmpty {
-                Section("Тест") {
-                    Picker("Выбранный тест", selection: $selectedAssessmentId) {
-                        ForEach(assessments) { assessment in
-                            Text(assessment.name).tag(Optional(assessment.id))
-                        }
-                    }
-                    if let selectedAssessment {
-                        LabeledContent("Статус", value: selectedAssessment.statusTitle)
-                        LabeledContent(
-                            "Вопросов в тесте",
-                            value: "\(selectedAssessment.questionsCount)"
-                        )
-                    }
-                }
-            }
-
-            if let job = adminVM.generationJobs[subject.id], !jobMatchesSelection(job) {
-                Section("Генерация вопросов с ИИ") {
-                    Text("Задача генерации относится к другому тесту. Переключитесь на него, чтобы следить за ходом и результатом.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            } else if let job = scopedJob {
-                Section {
-                    QuestionGenerationStatusSummary(
-                        job: job,
-                        clientError: adminVM.generationErrors[subject.id]
-                    )
-                    Button {
-                        showGenerationSheet = true
-                    } label: {
-                        Label("Открыть управление генерацией", systemImage: "sparkles")
-                    }
-                    if job.isTerminal {
-                        Button(role: .destructive) {
-                            adminVM.dismissGeneration(for: subject.id)
-                        } label: {
-                            Label("Закрыть результат", systemImage: "xmark.circle")
-                        }
-                    }
-                } header: {
-                    Text("Генерация вопросов с ИИ")
-                }
-            } else {
-                Section {
-                    if let generationError = adminVM.generationErrors[subject.id] {
-                        Text(generationError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                    Text("Вопросы генерируются на сервере по материалам дисциплины. Генерацию можно свернуть, а приложение — закрыть.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        showGenerationSheet = true
-                    } label: {
-                        Label("Сгенерировать с ИИ", systemImage: "sparkles")
-                    }
-                } header: {
-                    Text("Генерация вопросов с ИИ")
-                }
-            }
-
-            if isLoading && questions.isEmpty {
-                Section {
-                    HStack {
-                        Spacer()
-                        ProgressView("Загрузка вопросов...")
-                        Spacer()
-                    }
-                }
-            } else if questions.isEmpty {
-                Section {
-                    Text("В банке вопросов пока пусто. Сгенерируйте вопросы с помощью ИИ или нажмите «+», чтобы добавить их вручную.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Section("Вопросы теста (\(questions.count))") {
-                    ForEach(questions) { q in
-                        Button {
-                            editingQuestion = q
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text("Вопрос №\(q.number)")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(themeManager.accentColor)
-                                    Spacer()
-                                    Text("Макс. балл: \(NSDecimalNumber(decimal: q.maxScore).doubleValue, specifier: "%.1f")")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                
-                                Text(q.text)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(3)
-                                
-                                if !q.points.isEmpty {
-                                    Text("Ключевых пунктов оценки: \(q.points.count)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .onDelete { offsets in
-                        Task { await deleteQuestions(at: offsets) }
-                    }
-                }
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .navigationTitle("Банк вопросов")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showCreateSheet = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-            }
-        }
-        .task {
-            await loadQuestions()
-        }
-        .onChange(of: assessments) { _, _ in
-            syncSelection()
-        }
-        .onChange(of: selectedAssessmentId) { _, _ in
-            Task { await loadQuestions() }
-        }
-        .refreshable {
-            await loadQuestions()
-        }
-        .onChange(of: adminVM.generationJobs[subject.id]) { _, job in
+        .background(Color(.systemGroupedBackground))
+        .onChange(of: adminVM.generationJobs[selectedSubjectId ?? UUID()]) { _, job in
             guard let job,
                   jobMatchesSelection(job),
                   job.isTerminal,
@@ -211,76 +78,426 @@ struct AdminQuestionsEditorView: View {
             lastHandledTerminalJobId = job.jobId
             Task { await loadQuestions() }
         }
-        .sheet(isPresented: $showCreateSheet) {
-            QuestionFormSheet(
-                subjectId: subject.id,
-                assessmentId: selectedAssessmentId,
-                assessmentName: selectedAssessment?.name,
-                existingQuestion: nil
-            ) {
-                Task { await loadQuestions() }
-            }
-        }
-        .sheet(item: $editingQuestion) { question in
-            QuestionFormSheet(
-                subjectId: subject.id,
-                assessmentId: selectedAssessmentId,
-                assessmentName: selectedAssessment?.name,
-                existingQuestion: question
-            ) {
-                Task { await loadQuestions() }
-            }
-        }
         .sheet(isPresented: $showGenerationSheet) {
-            QuestionGenerationSheet(
-                subject: subject,
-                assessment: selectedAssessment,
-                assessmentId: selectedAssessmentId,
-                adminVM: adminVM
-            )
+            if let subject = selectedSubject {
+                QuestionGenerationSheet(
+                    subject: subject,
+                    assessment: selectedAssessment,
+                    assessmentId: selectedAssessmentId,
+                    adminVM: adminVM
+                )
+            }
         }
     }
-    
+
+    // MARK: - Шаг 1: предмет
+
+    private var subjectStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Выберите предмет, затем тест внутри него:")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            if subjects.isEmpty {
+                Text("Предметов пока нет. Создайте предмет на вкладке «Предметы».")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                ForEach(subjects) { subject in
+                    Button {
+                        selectSubject(subject)
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(subject.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("Тестов: \(subject.assessments.count)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemGroupedBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("questions-subject-\(subject.id.uuidString)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Шаг 2: тест
+
+    private var testStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                selectedSubjectId = nil
+                selectedAssessmentId = nil
+                assessments = []
+                questions = []
+            } label: {
+                Label("Назад", systemImage: "chevron.left")
+                    .font(.subheadline)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(themeManager.accentColor)
+            .accessibilityIdentifier("questions-back-button")
+
+            if let subject = selectedSubject {
+                Text("Предмет: \(subject.title)")
+                    .font(.headline)
+            }
+
+            Text("Выберите тест:")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            if isLoadingAssessments {
+                ProgressView()
+                    .padding(.vertical, 8)
+            } else if assessments.isEmpty {
+                Text("В этом предмете пока нет тестов. Создайте тест на вкладке «Предметы».")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                ForEach(assessments) { assessment in
+                    Button {
+                        selectedAssessmentId = assessment.id
+                        Task { await loadQuestions() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(assessment.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("\(assessment.questionsCount) вопросов · \(assessment.durationMinutes) мин")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.secondarySystemGroupedBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("questions-test-\(assessment.id.uuidString)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Шаг 3: банк вопросов
+
+    private var questionsStep: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                selectedAssessmentId = nil
+                questions = []
+                resetQuestionForm()
+            } label: {
+                Label("Назад", systemImage: "chevron.left")
+                    .font(.subheadline)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(themeManager.accentColor)
+            .accessibilityIdentifier("questions-back-button")
+
+            if let subject = selectedSubject, let assessment = selectedAssessment {
+                Text("\(subject.title) / Тест: \(assessment.name)")
+                    .font(.headline)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    toggleQuestionForm()
+                } label: {
+                    Text(showQuestionForm ? "Скрыть форму" : "Добавить вопрос")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("questions-add-question-button")
+
+                Button {
+                    showGenerationSheet = true
+                } label: {
+                    Label("Сгенерировать ИИ", systemImage: "sparkles")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("questions-generate-button")
+            }
+
+            if showQuestionForm {
+                questionForm
+            }
+
+            if let questionsError {
+                Text(questionsError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            if let job = scopedJob {
+                QuestionGenerationStatusSummary(
+                    job: job,
+                    clientError: adminVM.generationErrors[selectedSubject?.id ?? UUID()]
+                )
+            }
+
+            if isLoadingQuestions && questions.isEmpty {
+                HStack {
+                    Spacer()
+                    ProgressView("Загрузка вопросов...")
+                    Spacer()
+                }
+                .padding(.vertical, 12)
+            } else if questions.isEmpty {
+                Text("Вопросов пока нет. Добавьте вопрос вручную или сгенерируйте их с помощью ИИ.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                Text("Вопросы теста (\(questions.count)):")
+                    .font(.headline)
+                    .padding(.top, 4)
+
+                let inTest = min(selectedAssessment?.questionsCount ?? questions.count, questions.count)
+                Text("В тест попадёт \(inTest) случайных вопросов")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                ForEach(questions) { question in
+                    questionCard(question)
+                }
+            }
+        }
+    }
+
+    private var questionForm: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(editingQuestion == nil ? "Новый вопрос" : "Редактирование вопроса")
+                .font(.headline)
+
+            TextEditor(text: $questionDraft)
+                .frame(minHeight: 90)
+                .padding(6)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .topLeading) {
+                    if questionDraft.isEmpty {
+                        Text("Текст вопроса")
+                            .font(.body)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 14)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityIdentifier("question-text-field")
+
+            HStack(spacing: 10) {
+                Button {
+                    saveQuestion()
+                } label: {
+                    HStack {
+                        if isSavingQuestion { ProgressView() }
+                        Text(editingQuestion == nil ? "Добавить" : "Сохранить")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(
+                    questionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || isSavingQuestion
+                )
+                .accessibilityIdentifier("question-form-save-button")
+
+                Button("Отмена") {
+                    resetQuestionForm()
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("question-form-cancel-button")
+            }
+        }
+        .padding(12)
+        .background(Color(.tertiarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func questionCard(_ question: TestQuestion) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                Text(question.text)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if question.isGenerated == true {
+                    Text("ИИ")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(themeManager.accentColor.opacity(0.15))
+                        .foregroundStyle(themeManager.accentColor)
+                        .clipShape(Capsule())
+                        .accessibilityIdentifier("question-ai-badge-\(question.id.uuidString)")
+                }
+            }
+
+            HStack(spacing: 12) {
+                Button("Изменить") {
+                    startEditing(question)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .foregroundStyle(themeManager.accentColor)
+                .accessibilityIdentifier("question-edit-\(question.id.uuidString)")
+
+                Button(role: .destructive) {
+                    deleteQuestion(question)
+                } label: {
+                    Text("Удалить")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("question-delete-\(question.id.uuidString)")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: - Действия
+
+    private func selectSubject(_ subject: Subject) {
+        selectedSubjectId = subject.id
+        selectedAssessmentId = nil
+        questions = []
+        questionsError = nil
+        assessments = []
+        isLoadingAssessments = true
+        Task {
+            do {
+                assessments = try await adminVM.loadAssessments(for: subject.id)
+            } catch {
+                assessments = adminVM.subjects
+                    .first(where: { $0.id == subject.id })?
+                    .assessments ?? []
+                questionsError = error.localizedDescription
+            }
+            isLoadingAssessments = false
+        }
+    }
+
     private func loadQuestions() async {
-        isLoading = true
-        errorMessage = nil
+        guard let subjectId = selectedSubjectId else { return }
+        isLoadingQuestions = true
+        questionsError = nil
         do {
             questions = try await adminService.fetchQuestions(
-                for: subject.id,
+                for: subjectId,
                 assessmentId: selectedAssessmentId
             )
         } catch {
-            errorMessage = error.localizedDescription
+            questionsError = error.localizedDescription
         }
-        isLoading = false
+        isLoadingQuestions = false
     }
 
-    /// Если список тестов пришёл после открытия экрана или выбранный тест
-    /// исчез, возвращаем выбор к тесту по умолчанию (или первому доступному).
-    private func syncSelection() {
-        guard !assessments.isEmpty else {
-            selectedAssessmentId = nil
-            return
+    private func toggleQuestionForm() {
+        if showQuestionForm {
+            resetQuestionForm()
+        } else {
+            editingQuestion = nil
+            questionDraft = ""
+            withAnimation(.easeInOut(duration: 0.15)) {
+                showQuestionForm = true
+            }
         }
-        if let selectedAssessmentId,
-           assessments.contains(where: { $0.id == selectedAssessmentId }) {
-            return
-        }
-        selectedAssessmentId = assessments.first(where: \.isDefault)?.id
-            ?? assessments.first?.id
     }
-    
-    private func deleteQuestions(at offsets: IndexSet) async {
-        let targetIDs = offsets.compactMap { index -> UUID? in
-            guard questions.indices.contains(index) else { return nil }
-            return questions[index].id
+
+    private func resetQuestionForm() {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            showQuestionForm = false
         }
-        for id in targetIDs {
+        editingQuestion = nil
+        questionDraft = ""
+    }
+
+    private func startEditing(_ question: TestQuestion) {
+        editingQuestion = question
+        questionDraft = question.text
+        withAnimation(.easeInOut(duration: 0.15)) {
+            showQuestionForm = true
+        }
+    }
+
+    private func saveQuestion() {
+        guard let subjectId = selectedSubjectId else { return }
+        let text = questionDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        isSavingQuestion = true
+        questionsError = nil
+
+        Task {
             do {
-                try await adminService.deleteQuestion(subjectId: subject.id, questionId: id)
-                questions.removeAll { $0.id == id }
+                if let existing = editingQuestion {
+                    _ = try await adminService.updateQuestion(
+                        subjectId: subjectId,
+                        questionId: existing.id,
+                        text: text,
+                        type: existing.type,
+                        maxScore: NSDecimalNumber(decimal: existing.maxScore).doubleValue,
+                        explanation: existing.explanation,
+                        points: existing.points,
+                        assessmentId: selectedAssessmentId
+                    )
+                } else {
+                    _ = try await adminService.createQuestion(
+                        subjectId: subjectId,
+                        text: text,
+                        type: .open,
+                        maxScore: 1.0,
+                        explanation: nil,
+                        points: [],
+                        assessmentId: selectedAssessmentId
+                    )
+                }
+                isSavingQuestion = false
+                resetQuestionForm()
+                await loadQuestions()
             } catch {
-                errorMessage = error.localizedDescription
+                isSavingQuestion = false
+                questionsError = error.localizedDescription
+            }
+        }
+    }
+
+    private func deleteQuestion(_ question: TestQuestion) {
+        guard let subjectId = selectedSubjectId else { return }
+        Task {
+            do {
+                try await adminService.deleteQuestion(subjectId: subjectId, questionId: question.id)
+                questions.removeAll { $0.id == question.id }
+            } catch {
+                questionsError = error.localizedDescription
             }
         }
     }
@@ -487,7 +704,7 @@ private struct QuestionGenerationSheet: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } header: {
-                    Text("Генерация вопросов с ИИ")
+                    Text("Генерация вопросов")
                 }
 
                 Section {
@@ -549,7 +766,7 @@ private struct QuestionGenerationSheet: View {
                 }
 
                 Section {
-                    TextField("Количество вопросов", text: $countText)
+                    TextField("Сколько вопросов создать", text: $countText)
                         .keyboardType(.numberPad)
                         .disabled(isCountLocked)
                         .onChange(of: countText) { _, newValue in
@@ -657,7 +874,7 @@ private struct QuestionGenerationSheet: View {
                     }
                 }
             }
-            .navigationTitle("Генерация вопросов с ИИ")
+            .navigationTitle("Генерация вопросов")
             .navigationBarTitleDisplayMode(.inline)
             .task { await loadMaterials() }
             .fileImporter(

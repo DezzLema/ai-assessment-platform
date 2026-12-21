@@ -358,6 +358,7 @@ struct QuestionDto: Decodable {
             maxScore: Decimal(maxScore ?? 1.0),
             explanation: explanation,
             points: mappedPoints,
+            isGenerated: isGenerated ?? false,
             userAnswer: "",
             answerFormat: .text,
             status: .notAnswered
@@ -622,6 +623,13 @@ struct AiPayloadDto: Decodable {
     let models: [AiModelDto]?
     let settings: [AiSettingDto]?
     let prompts: [PromptDto]?
+    let hasApiKey: Bool?
+    let apiKeyHint: String?
+}
+
+struct ApiKeyStatusDto: Decodable {
+    let hasApiKey: Bool?
+    let apiKeyHint: String?
 }
 
 struct BootstrapDto: Decodable {
@@ -1043,6 +1051,14 @@ struct UpdateAiSettingRequestDto: Encodable {
 
 struct SavePromptRequestDto: Encodable {
     let body: String
+}
+
+struct UpdateApiKeyRequestDto: Encodable {
+    let apiKey: String?
+
+    enum CodingKeys: String, CodingKey {
+        case apiKey = "api_key"
+    }
 }
 
 // MARK: - Серверная генерация вопросов

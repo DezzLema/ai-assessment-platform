@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct AuthView: View {
     @EnvironmentObject var themeManager: ThemeManager
@@ -14,6 +15,13 @@ struct AuthView: View {
     @State private var showLoginHint = false
     @State private var consent = false
 
+    @FocusState private var focusedField: AuthField?
+
+    private enum AuthField: Hashable {
+        case email
+        case password
+    }
+
     /// Для ВТ согласие на обработку ПДн обязательно, для РИТГ — нет.
     private var consentRequired: Bool {
         themeManager.currentBrand == .vtDepartment
@@ -25,6 +33,38 @@ struct AuthView: View {
         password.count >= 8 &&
         (!consentRequired || consent) &&
         selectedDirectionId != nil
+    }
+
+    // MARK: - Нормализация ввода
+
+    /// Оставляет только ASCII-символы: при русской раскладке (в симуляторе она переключается
+    /// вместе с macOS) в email и пароль попадает кириллица, и вход молча не проходит.
+    private func asciiOnly(_ value: String) -> String {
+        String(value.unicodeScalars.filter(\.isASCII).map(Character.init))
+    }
+
+    /// Email дополнительно очищается от пробелов/переводов строк, которые часто приезжают при вставке.
+    private func sanitizedEmail(_ value: String) -> String {
+        asciiOnly(value).filter { !" \n\r\t\u{00A0}".contains($0) }
+    }
+
+    private func submitCredentials() {
+        guard !authViewModel.isLoading else { return }
+        if isRegisterMode && !canSubmitRegistration { return }
+        Task {
+            if isRegisterMode {
+                await authViewModel.register(
+                    fullName: fullName,
+                    email: email,
+                    password: password,
+                    directionId: selectedDirectionId,
+                    consent: consent,
+                    consentRequired: consentRequired
+                )
+            } else {
+                await authViewModel.login(email: email, password: password)
+            }
+        }
     }
 
     var body: some View {
@@ -140,6 +180,13 @@ struct AuthView: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($focusedField, equals: .email)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .password }
+                        .onChange(of: email) { _, newValue in
+                            let cleaned = sanitizedEmail(newValue)
+                            if cleaned != newValue { email = cleaned }
+                        }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 13)
                     
@@ -158,6 +205,22 @@ struct AuthView: View {
                     RoundedRectangle(cornerRadius: 4)
                         .stroke(Color(.systemGray3), lineWidth: 1)
                 )
+
+#if DEBUG
+                // Симулятор и Device Hub не всегда пробрасывают ⌘V в устройство,
+                // поэтому для проверки входа даём явную кнопку вставки из буфера обмена.
+                Button {
+                    guard let pasted = UIPasteboard.general.string, !pasted.isEmpty else { return }
+                    email = sanitizedEmail(pasted)
+                    focusedField = .password
+                } label: {
+                    Label("Вставить из буфера обмена", systemImage: "doc.on.clipboard")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(themeManager.accentColor)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+#endif
                 
                 if showLoginHint {
                     Text("Используйте корпоративную почту УлГТУ или email, указанный при регистрации.")
@@ -168,6 +231,15 @@ struct AuthView: View {
                 
                 SecureField("Пароль", text: $password)
                     .textContentType(isRegisterMode ? .newPassword : .password)
+                    .keyboardType(.asciiCapable)
+                    .textInputAutocapitalization(.never)
+                    .focused($focusedField, equals: .password)
+                    .submitLabel(.go)
+                    .onSubmit { submitCredentials() }
+                    .onChange(of: password) { _, newValue in
+                        let cleaned = asciiOnly(newValue)
+                        if cleaned != newValue { password = cleaned }
+                    }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 13)
                     .background(Color(.systemBackground))
@@ -201,20 +273,7 @@ struct AuthView: View {
             }
             
             Button {
-                Task {
-                    if isRegisterMode {
-                        await authViewModel.register(
-                            fullName: fullName,
-                            email: email,
-                            password: password,
-                            directionId: selectedDirectionId,
-                            consent: consent,
-                            consentRequired: consentRequired
-                        )
-                    } else {
-                        await authViewModel.login(email: email, password: password)
-                    }
-                }
+                submitCredentials()
             } label: {
                 HStack {
                     if authViewModel.isLoading {
@@ -312,6 +371,13 @@ struct AuthView: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($focusedField, equals: .email)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .password }
+                        .onChange(of: email) { _, newValue in
+                            let cleaned = sanitizedEmail(newValue)
+                            if cleaned != newValue { email = cleaned }
+                        }
                         .padding(14)
                         .brandCardStyle()
                 }
@@ -322,6 +388,15 @@ struct AuthView: View {
                         .foregroundStyle(.secondary)
                     SecureField("Введите пароль (минимум 8 символов)", text: $password)
                         .textContentType(isRegisterMode ? .newPassword : .password)
+                        .keyboardType(.asciiCapable)
+                        .textInputAutocapitalization(.never)
+                        .focused($focusedField, equals: .password)
+                        .submitLabel(.go)
+                        .onSubmit { submitCredentials() }
+                        .onChange(of: password) { _, newValue in
+                            let cleaned = asciiOnly(newValue)
+                            if cleaned != newValue { password = cleaned }
+                        }
                         .padding(14)
                         .brandCardStyle()
                 }
@@ -346,20 +421,7 @@ struct AuthView: View {
             }
             
             Button {
-                Task {
-                    if isRegisterMode {
-                        await authViewModel.register(
-                            fullName: fullName,
-                            email: email,
-                            password: password,
-                            directionId: selectedDirectionId,
-                            consent: consent,
-                            consentRequired: consentRequired
-                        )
-                    } else {
-                        await authViewModel.login(email: email, password: password)
-                    }
-                }
+                submitCredentials()
             } label: {
                 HStack {
                     if authViewModel.isLoading {
