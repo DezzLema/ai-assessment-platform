@@ -218,7 +218,7 @@ object ResultsAggregator {
     }
 
     return when {
-        subject == null && assessment == null -> "Тест #${rows.first().disciplineId}"
+        subject == null && assessment == null -> "Аттестация #${rows.first().disciplineId}"
         assessment == null -> subject.orEmpty()
         subject == null -> assessment
         subject.equals(assessment, ignoreCase = true) -> subject

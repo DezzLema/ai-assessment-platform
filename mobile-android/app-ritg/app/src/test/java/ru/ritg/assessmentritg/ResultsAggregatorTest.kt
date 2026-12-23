@@ -113,7 +113,7 @@ class ResultsAggregatorTest {
         val student = ResultsAggregator.byStudents(rows).single()
         assertEquals("Пользователь #00000000-0000-0000-0000-000000000063", student.name)
         assertEquals(ResultsAggregator.UNKNOWN_DIRECTION, student.direction)
-        assertEquals("Дисциплина #7", student.disciplines.single().subjectTitle)
+        assertEquals("Аттестация #7", student.disciplines.single().subjectTitle)
         assertEquals(Grade.FAILED, student.disciplines.single().grade)
     }
 
