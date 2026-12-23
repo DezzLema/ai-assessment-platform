@@ -229,6 +229,11 @@ class AdminStatsController extends Controller
             return $attempt->grade_code;
         }
 
+        // Попытка ждёт ручной проверки: оценка ещё не выставлена, не считаем её двойкой.
+        if ($attempt->needs_review && $attempt->percent === null) {
+            return '';
+        }
+
         return $this->scoring->gradeCode(
             $attempt->percent === null ? 0.0 : (float) $attempt->percent,
             $attempt->subject === null ? 60.0 : (float) $attempt->subject->passing_score

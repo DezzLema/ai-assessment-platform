@@ -211,6 +211,8 @@ data class AttemptDto(
     val userEmail: String? = null,
     val subjectId: String? = null,
     val subjectTitle: String? = null,
+    val assessmentId: String? = null,
+    val assessmentTitle: String? = null,
     val attemptNumber: Int = 1,
     val status: String = "graded",
     val startedAt: String? = null,
@@ -295,6 +297,9 @@ data class MessagesResponse(val data: List<AttemptMessageDto> = emptyList())
 
 @Serializable
 data class AttemptResponse(val data: AttemptDto)
+
+@Serializable
+data class AttemptsResponse(val data: List<AttemptDto> = emptyList())
 
 @Serializable
 data class AiResponse(val data: AiPayloadDto)

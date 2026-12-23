@@ -66,9 +66,9 @@ class AttemptPresenter
             'skippedCount' => $counters['skippedCount'],
             'unansweredCount' => $counters['unansweredCount'],
             'currentPosition' => $counters['currentPosition'],
-            'earnedPoints' => (float) ($attempt->earned_points ?? 0),
-            'maxPoints' => (float) ($attempt->max_points ?? 0),
-            'percent' => (float) ($attempt->percent ?? 0),
+            'earnedPoints' => $attempt->earned_points === null ? null : (float) $attempt->earned_points,
+            'maxPoints' => $attempt->max_points === null ? null : (float) $attempt->max_points,
+            'percent' => $attempt->percent === null ? null : (float) $attempt->percent,
             'gradeCode' => $attempt->grade_code,
             'needsReview' => (bool) $attempt->needs_review,
             'result' => self::result($attempt),
@@ -130,9 +130,9 @@ class AttemptPresenter
             'unansweredCount' => $counters['unansweredCount'],
             'questionsCount' => $counters['questionsCount'],
             'currentPosition' => $counters['currentPosition'],
-            'earnedPoints' => (float) ($attempt->earned_points ?? 0),
-            'maxPoints' => (float) ($attempt->max_points ?? 0),
-            'percent' => (float) ($attempt->percent ?? 0),
+            'earnedPoints' => $attempt->earned_points === null ? null : (float) $attempt->earned_points,
+            'maxPoints' => $attempt->max_points === null ? null : (float) $attempt->max_points,
+            'percent' => $attempt->percent === null ? null : (float) $attempt->percent,
             'gradeCode' => $attempt->grade_code,
             'needsReview' => (bool) $attempt->needs_review,
         ];
@@ -170,9 +170,9 @@ class AttemptPresenter
 
         $result = $attempt->result;
         $result['questions'] = $questions;
-        $result['earnedPoints'] = (float) ($attempt->earned_points ?? 0);
-        $result['maxPoints'] = (float) ($attempt->max_points ?? 0);
-        $result['percent'] = (float) ($attempt->percent ?? 0);
+        $result['earnedPoints'] = $attempt->earned_points === null ? null : (float) $attempt->earned_points;
+        $result['maxPoints'] = $attempt->max_points === null ? null : (float) $attempt->max_points;
+        $result['percent'] = $attempt->percent === null ? null : (float) $attempt->percent;
         $result['gradeCode'] = $attempt->grade_code;
         $result['needsReview'] = (bool) $attempt->needs_review;
 

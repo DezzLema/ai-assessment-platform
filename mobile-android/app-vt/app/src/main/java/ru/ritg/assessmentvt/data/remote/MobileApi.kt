@@ -82,6 +82,13 @@ interface MobileApi {
     @GET("api/mobile/attempts/{id}")
     suspend fun attempt(@Path("id") attemptId: String): AttemptResponse
 
+    /**
+     * Попытки с сервера: менеджеру — все, студенту — свои. Список нужен админке,
+     * чтобы показывать попытки, пройденные на другом устройстве или в вебе.
+     */
+    @GET("api/mobile/attempts")
+    suspend fun attempts(@Query("limit") limit: Int = 500): AttemptsResponse
+
     @GET("api/mobile/admin/users")
     suspend fun adminUsers(): UsersResponse
 

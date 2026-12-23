@@ -464,13 +464,14 @@ private fun SubjectResultCard(
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(
-                        text = "${student.bestScore}%",
+                        text = student.bestScore?.let { "$it%" } ?: "—",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = gradeColor(student.grade)
+                        color = student.grade?.let { gradeColor(it) }
+                            ?: MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    GradeBadge(student.grade)
+                    student.grade?.let { GradeBadge(it) }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "Показать ответы",
@@ -663,13 +664,14 @@ private fun StudentResultCard(
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(
-                        text = "${discipline.bestScore}%",
+                        text = discipline.bestScore?.let { "$it%" } ?: "—",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = gradeColor(discipline.grade)
+                        color = discipline.grade?.let { gradeColor(it) }
+                            ?: MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    GradeBadge(discipline.grade)
+                    discipline.grade?.let { GradeBadge(it) }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "Показать ответы",

@@ -113,8 +113,40 @@ class ResultsAggregatorTest {
         val student = ResultsAggregator.byStudents(rows).single()
         assertEquals("Пользователь #00000000-0000-0000-0000-000000000063", student.name)
         assertEquals(ResultsAggregator.UNKNOWN_DIRECTION, student.direction)
-        assertEquals("Дисциплина #7", student.disciplines.single().subjectTitle)
+        assertEquals("Тест #7", student.disciplines.single().subjectTitle)
         assertEquals(Grade.FAILED, student.disciplines.single().grade)
+    }
+
+    @Test
+    fun `attempts waiting for review are not counted as zero`() {
+        val rows = listOf(
+            attempt(id = "1", userId = "1", disciplineId = "1", score = 80, finishedAt = 10),
+            attempt(
+                id = "2", userId = "1", disciplineId = "1", score = null,
+                finishedAt = 11, needsReview = true
+            ),
+            attempt(
+                id = "3", userId = "2", disciplineId = "2", score = null,
+                finishedAt = 12, needsReview = true
+            )
+        )
+
+        val summary = ResultsAggregator.summarize(rows)
+        assertEquals(3, summary.attemptsCount)
+        assertEquals(80, summary.averageScore)
+        assertEquals(1, summary.passedCount)
+
+        val reviewed = ResultsAggregator.bySubjects(rows).first { it.subjectId == "1" }
+        assertEquals(80, reviewed.students.single().bestScore)
+        assertEquals(80, reviewed.averageScore)
+        assertEquals(true, reviewed.students.single().needsReview)
+
+        val pendingOnly = ResultsAggregator.bySubjects(rows).first { it.subjectId == "2" }
+        val student = pendingOnly.students.single()
+        assertEquals(null, student.bestScore)
+        assertEquals(null, student.grade)
+        assertEquals(0, pendingOnly.passedCount)
+        assertEquals(0, pendingOnly.averageScore)
     }
 
     private fun attempts(): List<AttemptResult> = listOf(
@@ -128,11 +160,12 @@ class ResultsAggregatorTest {
         id: String,
         userId: String,
         disciplineId: String,
-        score: Int,
+        score: Int?,
         finishedAt: Long = id.toLong(),
         name: String? = "Студент $userId",
         direction: String? = "Направление A",
-        subject: String? = "Дисциплина $disciplineId"
+        subject: String? = "Дисциплина $disciplineId",
+        needsReview: Boolean = false
     ) = AttemptResult(
         id = id,
         userId = userId,
@@ -145,6 +178,7 @@ class ResultsAggregatorTest {
         userName = name,
         userEmail = "user$userId@test.ru",
         userDirection = direction,
-        subjectTitle = subject
+        subjectTitle = subject,
+        needsReview = needsReview
     )
 }

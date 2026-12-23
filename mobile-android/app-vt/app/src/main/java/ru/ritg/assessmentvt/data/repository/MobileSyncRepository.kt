@@ -28,6 +28,8 @@ import ru.ritg.assessmentvt.data.local.AssessmentEntity
 import ru.ritg.assessmentvt.data.local.AssessmentStatus
 import ru.ritg.assessmentvt.data.local.AssessmentType
 import ru.ritg.assessmentvt.data.local.AttemptDao
+import ru.ritg.assessmentvt.data.local.AttemptEntity
+import ru.ritg.assessmentvt.data.local.AttemptStatus
 import ru.ritg.assessmentvt.data.local.DirectionDao
 import ru.ritg.assessmentvt.data.local.DirectionEntity
 import ru.ritg.assessmentvt.data.local.DialogDao
@@ -60,6 +62,7 @@ import ru.ritg.assessmentvt.data.model.GenerationJob
 import ru.ritg.assessmentvt.data.remote.AiPayloadDto
 import ru.ritg.assessmentvt.data.remote.ApiErrorDto
 import ru.ritg.assessmentvt.data.remote.AttemptQuestionDto
+import ru.ritg.assessmentvt.data.remote.AttemptDto
 import ru.ritg.assessmentvt.data.remote.AuthResponse
 import ru.ritg.assessmentvt.data.remote.BootstrapDto
 import ru.ritg.assessmentvt.data.remote.DirectionDto
@@ -290,6 +293,7 @@ class MobileSyncRepository(
             val user = userDao.getById(userId)
             if (user != null && user.role != UserRole.STUDENT) {
                 runCatching { pullAdminUsersInternal() }
+                runCatching { pullAdminAttemptsInternal() }
             }
 
             runCatching { pushPendingAttemptsInternal() }
@@ -308,15 +312,113 @@ class MobileSyncRepository(
     }
 
     suspend fun pullAdminUsers(): RemoteResult<List<UserDto>> = authorizedCall {
-        val users = api.adminUsers().data
-        users.forEach { applyUser(it) }
-        users
+        pullAdminUsersInternal()
     }
 
     private suspend fun pullAdminUsersInternal(): List<UserDto> {
         val users = api.adminUsers().data
         users.forEach { applyUser(it) }
+
+        // Удалённый на сервере пользователь перестаёт приходить в списке. Без этого
+        // локальная копия оставалась живой: строка висела в админке, а повторное
+        // удаление падало, потому что на сервере учётной записи уже нет.
+        val serverIds = users.map { it.id }.toSet()
+        if (serverIds.isNotEmpty()) {
+            val currentUserId = sessionManager.userId.first()
+            val now = nowMillis()
+            userDao.activeUserIds()
+                .filter { it !in serverIds && it != currentUserId }
+                .forEach { staleId ->
+                    val stale = userDao.getById(staleId)
+                    if (stale != null && !stale.isProtected) {
+                        userDao.softDelete(staleId, UserStatus.BLOCKED, now)
+                    }
+                }
+        }
+
         return users
+    }
+
+    /** Попытки с сервера: админка показывает и то, что студент прошёл в вебе. */
+    suspend fun pullAdminAttempts(): RemoteResult<Int> = authorizedCall {
+        pullAdminAttemptsInternal()
+    }
+
+    /**
+     * Импорт завершённых серверных попыток в локальную базу.
+     *
+     * Попытка без известного локально теста или пользователя пропускается: внешние
+     * ключи `attempts` ссылаются на них, а без строки Room отклонит вставку. Вопросы
+     * и ответы здесь не создаются — разбор подтягивает `refreshAttemptFromServer`.
+     */
+    private suspend fun pullAdminAttemptsInternal(): Int {
+        val remote = api.attempts().data
+        val now = nowMillis()
+        var imported = 0
+
+        remote.forEach { dto ->
+            val status = AttemptStatus.fromWire(dto.status)
+            // Незавершённые попытки локально не нужны: они ещё могут измениться.
+            if (status != AttemptStatus.SUBMITTED &&
+                status != AttemptStatus.GRADED &&
+                status != AttemptStatus.EXPIRED
+            ) {
+                return@forEach
+            }
+
+            val assessmentId = dto.assessmentId ?: return@forEach
+            val userId = dto.userId ?: return@forEach
+            if (subjectDao.assessmentById(assessmentId) == null) return@forEach
+            if (userDao.getById(userId) == null) return@forEach
+
+            val startedAt = RemoteTime.toMillis(dto.startedAt) ?: now
+            val existing = attemptDao.attemptById(dto.id)
+
+            val entity = existing?.copy(
+                status = status,
+                submittedAt = RemoteTime.toMillis(dto.submittedAt),
+                finishedAt = RemoteTime.toMillis(dto.finishedAt),
+                durationSeconds = dto.durationSeconds,
+                earnedPoints = dto.earnedPoints,
+                maxPoints = dto.maxPoints,
+                percent = dto.percent,
+                gradeCode = dto.gradeCode,
+                needsReview = dto.needsReview,
+                syncedAt = now,
+                updatedAt = now
+            ) ?: AttemptEntity(
+                id = dto.id,
+                assessmentId = assessmentId,
+                userId = userId,
+                attemptNumber = dto.attemptNumber,
+                status = status,
+                startedAt = startedAt,
+                expiresAt = RemoteTime.toMillis(dto.expiresAt) ?: startedAt,
+                submittedAt = RemoteTime.toMillis(dto.submittedAt),
+                finishedAt = RemoteTime.toMillis(dto.finishedAt),
+                durationSeconds = dto.durationSeconds,
+                earnedPoints = dto.earnedPoints,
+                maxPoints = dto.maxPoints,
+                percent = dto.percent,
+                gradeCode = dto.gradeCode,
+                needsReview = dto.needsReview,
+                syncedAt = now,
+                createdAt = startedAt,
+                updatedAt = now
+            )
+
+            // Номер попытки уникален в рамках «студент + тест»: чужую локальную
+            // попытку с тем же номером не перезаписываем, просто пропускаем.
+            runCatching {
+                if (existing == null) {
+                    attemptDao.insertAttempt(entity)
+                } else {
+                    attemptDao.updateAttempt(entity)
+                }
+            }.onSuccess { imported++ }
+        }
+
+        return imported
     }
 
     private suspend fun applyBootstrap(bootstrap: BootstrapDto) {
@@ -984,10 +1086,13 @@ class MobileSyncRepository(
             // Сервер пересчитал баллы сам (docs/exam-flow.md §5.2): сохраняем его цифры,
             // а локальные оставляем только если сервер их не прислал.
             val now = nowMillis()
+            // Часть ответов не проверена: сервер не выставил ни процента, ни оценки.
+            // Тогда локальные цифры стираем, иначе в списке остаётся ложный «0».
+            val pendingReview = grading.needsReview && grading.percent == null
             attemptDao.updateAttempt(
                 attempt.copy(
-                    percent = grading.percent ?: attempt.percent,
-                    gradeCode = grading.gradeCode ?: attempt.gradeCode,
+                    percent = if (pendingReview) null else grading.percent ?: attempt.percent,
+                    gradeCode = if (pendingReview) null else grading.gradeCode ?: attempt.gradeCode,
                     earnedPoints = grading.earnedPoints ?: attempt.earnedPoints,
                     maxPoints = grading.maxPoints ?: attempt.maxPoints,
                     // Сервер авторитетно говорит, нужна ли ручная проверка. Если он
@@ -1018,11 +1123,13 @@ class MobileSyncRepository(
         return authorizedCall {
             val response = api.attempt(attemptId).data
             val now = nowMillis()
+            // Непроверенная часть ответов: сервер вернул null — не подставляем старое.
+            val pendingReview = response.needsReview && response.percent == null
 
             attemptDao.updateAttempt(
                 attempt.copy(
-                    percent = response.percent ?: attempt.percent,
-                    gradeCode = response.gradeCode ?: attempt.gradeCode,
+                    percent = if (pendingReview) null else response.percent ?: attempt.percent,
+                    gradeCode = if (pendingReview) null else response.gradeCode ?: attempt.gradeCode,
                     earnedPoints = response.earnedPoints ?: attempt.earnedPoints,
                     maxPoints = response.maxPoints ?: attempt.maxPoints,
                     // Сервер авторитетно говорит, нужна ли ручная проверка.

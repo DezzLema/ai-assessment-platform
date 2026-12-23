@@ -191,7 +191,7 @@ private fun AttemptAnswersCard(
     attempt: AttemptAnswers,
     dialog: List<DialogMessageEntity> = emptyList()
 ) {
-    val grade = Grading.gradeFor(attempt.score)
+    val grade = attempt.score?.let { Grading.gradeFor(it) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -225,13 +225,19 @@ private fun AttemptAnswersCard(
                     )
                 }
                 Text(
-                    text = "${attempt.score}%",
+                    text = attempt.score?.let { "$it%" } ?: "Ожидает проверки",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = gradeColor(grade)
+                    color = if (grade != null) {
+                        gradeColor(grade)
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    }
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                GradeBadge(grade)
+                if (grade != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    GradeBadge(grade)
+                }
             }
 
             if (attempt.hasSavedAnswers) {

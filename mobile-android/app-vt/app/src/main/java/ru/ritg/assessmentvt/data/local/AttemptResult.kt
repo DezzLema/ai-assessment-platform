@@ -9,7 +9,8 @@ data class AttemptResult(
     val userId: String,
     /** ID теста (assessments.id) — именно он называется «дисциплиной» в интерфейсе. */
     val disciplineId: String,
-    val score: Int,
+    /** null — сервер ещё не выставил балл (попытка ожидает ручной проверки). */
+    val score: Int? = null,
     val questionsTotal: Int,
     val questionsAnswered: Int,
     val startedAt: Long,

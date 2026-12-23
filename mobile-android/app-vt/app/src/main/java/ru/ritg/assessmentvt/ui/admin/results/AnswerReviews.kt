@@ -54,7 +54,8 @@ data class ReviewedAnswer(
 data class AttemptAnswers(
     val attemptId: String,
     val finishedAt: Long,
-    val score: Int,
+    /** null — сервер ещё не выставил балл: попытка ожидает ручной проверки. */
+    val score: Int?,
     val questionsTotal: Int,
     val answers: List<ReviewedAnswer>
 ) {
@@ -88,12 +89,15 @@ object AnswerReviewsAggregator {
                     // вернула проверку (иначе «Вопрос 1» мог оказаться пятым).
                     .sortedWith(compareBy({ it.position }, { it.createdAt }, { it.evaluationId }))
 
+                // Если попытка есть в БД, её балл — источник истины: null означает
+                // «ожидает проверки», и подставлять 0 процентов нельзя.
+                val fallbackScore = if (attempt == null && rows.isNotEmpty()) percentOf(rows) else null
                 AttemptAnswers(
                     attemptId = attemptId,
                     finishedAt = attempt?.finishedAt
                         ?: rows.maxOfOrNull { it.createdAt }
                         ?: 0L,
-                    score = attempt?.score ?: percentOf(rows),
+                    score = attempt?.score ?: fallbackScore,
                     questionsTotal = attempt?.questionsTotal ?: rows.size,
                     answers = rows.map { row ->
                         ReviewedAnswer(

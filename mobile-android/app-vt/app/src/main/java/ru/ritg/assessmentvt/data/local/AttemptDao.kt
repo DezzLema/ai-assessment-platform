@@ -168,7 +168,7 @@ interface AttemptDao {
         SELECT a.id AS id,
                a.userId AS userId,
                a.assessmentId AS disciplineId,
-               COALESCE(CAST(ROUND(a.percent) AS INTEGER), 0) AS score,
+               CAST(ROUND(a.percent) AS INTEGER) AS score,
                (SELECT COUNT(*) FROM attempt_questions q WHERE q.attemptId = a.id) AS questionsTotal,
                (
                    SELECT COUNT(*) FROM attempt_answers an
@@ -200,7 +200,7 @@ interface AttemptDao {
         SELECT a.id AS id,
                a.userId AS userId,
                a.assessmentId AS disciplineId,
-               COALESCE(CAST(ROUND(a.percent) AS INTEGER), 0) AS score,
+               CAST(ROUND(a.percent) AS INTEGER) AS score,
                (SELECT COUNT(*) FROM attempt_questions q WHERE q.attemptId = a.id) AS questionsTotal,
                (
                    SELECT COUNT(*) FROM attempt_answers an

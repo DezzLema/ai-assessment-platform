@@ -308,17 +308,25 @@ class AttemptScoringService
      * Итоги по набору вопросов без записи в БД.
      *
      * @param  Collection<int, AttemptQuestion>  $questions
-     * @return array{earnedPoints: float, maxPoints: float, percent: float,
-     *               gradeCode: string, needsReview: bool, questionsCount: int}
+     * @return array{earnedPoints: float, maxPoints: float, percent: ?float,
+     *               gradeCode: ?string, needsReview: bool, questionsCount: int}
      */
     public function summarize(Collection $questions, float $passingScore): array
     {
         $maxPoints = 0.0;
         $earnedPoints = 0.0;
+        $unscored = 0;
 
         foreach ($questions as $question) {
             $maxPoints += max(0.0, (float) $question->max_score);
-            $earnedPoints += max(0.0, (float) ($question->score ?? 0));
+
+            if ($question->score === null) {
+                $unscored++;
+
+                continue;
+            }
+
+            $earnedPoints += max(0.0, (float) $question->score);
         }
 
         $maxPoints = round($maxPoints, 2);
@@ -327,14 +335,32 @@ class AttemptScoringService
             ? round($earnedPoints / $maxPoints * 100, 2)
             : 0.0;
 
+        $needsReview = $questions->contains(
+            fn (AttemptQuestion $question): bool => $question->needsReview()
+        );
+
+        /*
+         * Пока часть ответов не проверена, итоговый процент и оценка были бы
+         * ложными (за непроверенный ответ начислялся ноль). Отдаём null:
+         * клиенты показывают «Ожидает проверки» вместо 0% и двойки.
+         */
+        if ($needsReview && $unscored > 0) {
+            return [
+                'earnedPoints' => $earnedPoints,
+                'maxPoints' => $maxPoints,
+                'percent' => null,
+                'gradeCode' => null,
+                'needsReview' => true,
+                'questionsCount' => $questions->count(),
+            ];
+        }
+
         return [
             'earnedPoints' => $earnedPoints,
             'maxPoints' => $maxPoints,
             'percent' => $percent,
             'gradeCode' => $this->gradeCode($percent, $passingScore),
-            'needsReview' => $questions->contains(
-                fn (AttemptQuestion $question): bool => $question->needsReview()
-            ),
+            'needsReview' => $needsReview,
             'questionsCount' => $questions->count(),
         ];
     }

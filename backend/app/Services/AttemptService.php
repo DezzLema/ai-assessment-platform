@@ -282,13 +282,19 @@ class AttemptService
         $this->logMessage(
             $attempt,
             'assistant',
-            sprintf(
-                'Попытка завершена. Набрано %s из %s баллов (%s%%), оценка %s.',
-                $this->formatScore($attempt->earned_points),
-                $this->formatScore($attempt->max_points),
-                $this->formatScore($attempt->percent),
-                (string) ($attempt->grade_code ?? '2')
-            ),
+            $attempt->needs_review && $attempt->percent === null
+                ? sprintf(
+                    'Попытка завершена. Набрано %s из %s баллов. Часть ответов ожидает проверки — итоговая оценка будет выставлена после неё.',
+                    $this->formatScore($attempt->earned_points),
+                    $this->formatScore($attempt->max_points)
+                )
+                : sprintf(
+                    'Попытка завершена. Набрано %s из %s баллов (%s%%), оценка %s.',
+                    $this->formatScore($attempt->earned_points),
+                    $this->formatScore($attempt->max_points),
+                    $this->formatScore($attempt->percent),
+                    (string) ($attempt->grade_code ?? '2')
+                ),
             [
                 'result' => [
                     'earned_points' => $attempt->earned_points,

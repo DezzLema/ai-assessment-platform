@@ -70,7 +70,20 @@ class AdminResultsViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
             emitState()
+            pullFromServer()
             refreshAttemptsNeedingReview()
+        }
+    }
+
+    /**
+     * Забирает попытки с сервера: студент мог пройти тест в вебе или на другом
+     * устройстве, и в локальной базе таких строк ещё нет. Ошибки сети молчаливые.
+     */
+    private suspend fun pullFromServer() {
+        if (!mobileSync.hasSession()) return
+
+        if (mobileSync.pullAdminAttempts() is RemoteResult.Success) {
+            emitState()
         }
     }
 

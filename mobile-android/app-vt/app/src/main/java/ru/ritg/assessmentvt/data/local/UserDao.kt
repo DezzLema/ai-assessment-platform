@@ -91,6 +91,10 @@ interface UserDao {
     @Query("UPDATE users SET lockedUntil = :until, updatedAt = :now WHERE id = :id")
     suspend fun lockUntil(id: String, until: Long, now: Long)
 
+    /** Идентификаторы живых пользователей: по ним ищутся удалённые на сервере. */
+    @Query("SELECT id FROM users WHERE deletedAt IS NULL")
+    suspend fun activeUserIds(): List<String>
+
     @Query(
         "UPDATE users SET status = :status, deletedAt = :at, updatedAt = :at WHERE id = :id"
     )

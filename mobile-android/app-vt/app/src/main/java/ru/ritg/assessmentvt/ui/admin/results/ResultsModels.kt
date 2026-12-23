@@ -23,13 +23,14 @@ data class StudentBestResult(
     val userId: String,
     val name: String,
     val direction: String,
-    val bestScore: Int,
+    /** null — по дисциплине ещё нет ни одной оценки (все попытки на проверке). */
+    val bestScore: Int?,
     val attemptsCount: Int,
     val lastAttemptAt: Long,
     /** Хотя бы одна попытка ещё не подтверждена сервером. */
     val needsReview: Boolean = false
 ) {
-    val grade: Grade get() = Grading.gradeFor(bestScore)
+    val grade: Grade? get() = bestScore?.let { Grading.gradeFor(it) }
 }
 
 data class SubjectResults(
@@ -62,12 +63,13 @@ data class DirectionResults(
 data class StudentDisciplineResults(
     val subjectId: String,
     val subjectTitle: String,
-    val bestScore: Int,
+    /** null — по дисциплине ещё нет ни одной оценки (все попытки на проверке). */
+    val bestScore: Int?,
     val attemptsCount: Int,
     val lastAttemptAt: Long,
     val needsReview: Boolean = false
 ) {
-    val grade: Grade get() = Grading.gradeFor(bestScore)
+    val grade: Grade? get() = bestScore?.let { Grading.gradeFor(it) }
 }
 
 data class StudentResults(
@@ -95,11 +97,11 @@ object ResultsAggregator {
             studentsCount = attempts.map { it.userId }.distinct().size,
             // «Сдали» — студенты, у которых есть хотя бы одна сданная дисциплина
             passedCount = attempts
-                .filter { it.score >= Grading.PASS_SCORE }
+                .filter { (it.score ?: -1) >= Grading.PASS_SCORE }
                 .map { it.userId }
                 .distinct()
                 .size,
-            averageScore = average(bestByPair.values)
+            averageScore = average(bestByPair.values.filterNotNull())
         )
     }
 
@@ -109,7 +111,7 @@ object ResultsAggregator {
                 val students = rows.groupBy { it.userId }
                     .map { (userId, userRows) -> bestStudent(userId, userRows) }
                     .sortedWith(
-                        compareByDescending<StudentBestResult> { it.bestScore }
+                        compareByDescending<StudentBestResult> { it.bestScore ?: -1 }
                             .thenBy { it.name.lowercase() }
                     )
 
@@ -118,8 +120,8 @@ object ResultsAggregator {
                     subjectTitle = subjectTitle(rows),
                     students = students,
                     attemptsCount = rows.size,
-                    passedCount = students.count { it.bestScore >= Grading.PASS_SCORE },
-                    averageScore = average(students.map { it.bestScore })
+                    passedCount = students.count { (it.bestScore ?: -1) >= Grading.PASS_SCORE },
+                    averageScore = average(students.mapNotNull { it.bestScore })
                 )
             }
             .sortedBy { it.subjectTitle.lowercase() }
@@ -129,7 +131,7 @@ object ResultsAggregator {
             .map { (direction, rows) ->
                 val students = rows.groupBy { it.userId }
                 val passedStudents = students.count { (_, userRows) ->
-                    bestByPair(userRows).values.any { it >= Grading.PASS_SCORE }
+                    bestByPair(userRows).values.any { (it ?: -1) >= Grading.PASS_SCORE }
                 }
 
                 DirectionResults(
@@ -137,7 +139,7 @@ object ResultsAggregator {
                     studentsCount = students.size,
                     passedStudentsCount = passedStudents,
                     attemptsCount = rows.size,
-                    averageScore = average(bestByPair(rows).values),
+                    averageScore = average(bestByPair(rows).values.filterNotNull()),
                     disciplines = rows.groupBy { it.disciplineId }
                         .map { (subjectId, subjectRows) ->
                             val subjectBest = bestByPair(subjectRows)
@@ -145,9 +147,9 @@ object ResultsAggregator {
                                 subjectId = subjectId,
                                 subjectTitle = subjectTitle(subjectRows),
                                 studentsCount = subjectRows.map { it.userId }.distinct().size,
-                                passedCount = subjectBest.values.count { it >= Grading.PASS_SCORE },
+                                passedCount = subjectBest.values.count { (it ?: -1) >= Grading.PASS_SCORE },
                                 attemptsCount = subjectRows.size,
-                                averageScore = average(subjectBest.values)
+                                averageScore = average(subjectBest.values.filterNotNull())
                             )
                         }
                         .sortedBy { it.subjectTitle.lowercase() }
@@ -163,7 +165,7 @@ object ResultsAggregator {
                         StudentDisciplineResults(
                             subjectId = subjectId,
                             subjectTitle = subjectTitle(subjectRows),
-                            bestScore = subjectRows.maxOf { it.score },
+                            bestScore = subjectRows.mapNotNull { it.score }.maxOrNull(),
                             attemptsCount = subjectRows.size,
                             lastAttemptAt = subjectRows.maxOf { it.finishedAt },
                             needsReview = subjectRows.any { it.needsReview }
@@ -176,24 +178,24 @@ object ResultsAggregator {
                     name = studentName(userId, rows),
                     direction = rows.first().directionOrUnknown(),
                     attemptsCount = rows.size,
-                    passedSubjectsCount = disciplines.count { it.bestScore >= Grading.PASS_SCORE },
-                    averageScore = average(disciplines.map { it.bestScore }),
+                    passedSubjectsCount = disciplines.count { (it.bestScore ?: -1) >= Grading.PASS_SCORE },
+                    averageScore = average(disciplines.mapNotNull { it.bestScore }),
                     disciplines = disciplines
                 )
             }
             .sortedBy { it.name.lowercase() }
 
     /** Лучший балл по каждой паре «студент — дисциплина». */
-    private fun bestByPair(rows: List<AttemptResult>): Map<Pair<String, String>, Int> =
+    private fun bestByPair(rows: List<AttemptResult>): Map<Pair<String, String>, Int?> =
         rows.groupBy { it.userId to it.disciplineId }
-            .mapValues { (_, pairRows) -> pairRows.maxOf { it.score } }
+            .mapValues { (_, pairRows) -> pairRows.mapNotNull { it.score }.maxOrNull() }
 
     private fun bestStudent(userId: String, rows: List<AttemptResult>): StudentBestResult =
         StudentBestResult(
             userId = userId,
             name = studentName(userId, rows),
             direction = rows.first().directionOrUnknown(),
-            bestScore = rows.maxOf { it.score },
+            bestScore = rows.mapNotNull { it.score }.maxOrNull(),
             attemptsCount = rows.size,
             lastAttemptAt = rows.maxOf { it.finishedAt },
             needsReview = rows.any { it.needsReview }
