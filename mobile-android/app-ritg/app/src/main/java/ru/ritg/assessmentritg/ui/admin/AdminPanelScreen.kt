@@ -133,22 +133,18 @@ fun AdminPanelScreen(
                 }
             }
 
-            when (selectedTab) {
-                0 -> if (isAdmin) {
-                    UsersTab(users, directions, viewModel, canManageUsers = true)
-                } else {
-                    SubjectsTab(subjects, viewModel, canCreateOrDelete = false)
-                }
-
-                1 -> SubjectsTab(
+            // Вкладки у администратора и преподавателя разные по составу,
+            // поэтому содержимое выбираем по названию вкладки, а не по индексу.
+            when (tabs.getOrNull(selectedTab)) {
+                "Пользователи" -> UsersTab(users, directions, viewModel, canManageUsers = true)
+                "Предметы" -> SubjectsTab(
                     subjects = subjects,
                     viewModel = viewModel,
                     canCreateOrDelete = isAdmin
                 )
-
-                2 -> QuestionsTab(subjects, viewModel)
-                3 -> AdminResultsTab()
-                4 -> if (isAdmin) AiSettingsTab()
+                "Вопросы" -> QuestionsTab(subjects, viewModel)
+                "Результаты" -> AdminResultsTab()
+                "ИИ" -> if (isAdmin) AiSettingsTab()
             }
         }
     }
