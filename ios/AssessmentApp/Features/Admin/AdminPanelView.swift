@@ -69,7 +69,9 @@ struct AdminPanelView: View {
     }
 
     private var visibleSections: [AdminSection] {
-        AdminSection.allCases.filter { isAdmin || $0 != .users }
+        // Раздел ИИ доступен только администратору: сервер отдаёт его
+        // настройки и принимает изменения только для роли admin.
+        AdminSection.allCases.filter { isAdmin || ($0 != .users && $0 != .ai) }
     }
 
     var body: some View {
@@ -694,6 +696,8 @@ struct AdminPanelView: View {
 
                 aiApiKeyStatus
 
+                aiHowItWorks
+
                 Button {
                     Task { await adminVM.saveAiConfiguration() }
                 } label: {
@@ -801,6 +805,27 @@ struct AdminPanelView: View {
 
             Text("Ключ задаётся в файле .env на сервере (LLM_API_KEY) и вводится не здесь.")
                 .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// Пояснение, как устроен ИИ: ключ и промпты живут на сервере.
+    private var aiHowItWorks: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Как это работает")
+                .font(.headline)
+            Text("""
+            Модель работает в облаке за сервером: генерацию вопросов и проверку \
+            ответов выполняет ai-agent. API-ключ задаётся в .env на сервере \
+            (LLM_API_KEY) и в приложение не передаётся. Здесь показаны модели, \
+            которые применяет сервер. Промпты и схема проверки задаются в \
+            ai-agent и здесь не настраиваются.
+            """)
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .padding(14)

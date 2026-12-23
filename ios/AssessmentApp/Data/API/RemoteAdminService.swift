@@ -35,16 +35,6 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
     
-    func updatePromptBody(code: String, bodyText: String) async throws {
-        let body = SavePromptRequestDto(body: bodyText)
-        try await api.requestVoid(
-            endpoint: "/api/mobile/ai/prompts/\(code)",
-            method: .put,
-            body: body,
-            requiresAuth: true
-        )
-    }
-
     // MARK: - Серверная генерация вопросов
 
     func startQuestionGeneration(

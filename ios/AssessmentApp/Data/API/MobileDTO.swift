@@ -608,21 +608,9 @@ struct AiSettingDto: Decodable {
     let parameters: AnyCodable?
 }
 
-struct PromptDto: Decodable {
-    let code: String
-    let purpose: String?
-    let title: String
-    let description: String?
-    let isActive: Bool?
-    let version: Int?
-    let body: String?
-    let variables: AnyCodable?
-}
-
 struct AiPayloadDto: Decodable {
     let models: [AiModelDto]?
     let settings: [AiSettingDto]?
-    let prompts: [PromptDto]?
     let hasApiKey: Bool?
     let apiKeyHint: String?
 }
@@ -1042,10 +1030,6 @@ struct UpdateAiSettingRequestDto: Encodable {
         case purpose
         case modelCode = "model_code"
     }
-}
-
-struct SavePromptRequestDto: Encodable {
-    let body: String
 }
 
 // MARK: - Серверная генерация вопросов

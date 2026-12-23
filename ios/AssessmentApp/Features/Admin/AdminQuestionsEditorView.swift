@@ -680,21 +680,15 @@ private struct QuestionGenerationSheet: View {
         return code.isEmpty ? "Не выбрана" : code
     }
 
-    private var promptText: String {
-        let code = adminVM.activeGenerationPromptCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        return code.isEmpty ? "question_generation" : code
-    }
-
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     LabeledContent("Модель", value: modelText)
-                    LabeledContent("Промпт", value: promptText)
                 } header: {
                     Text("Настройки ИИ")
                 } footer: {
-                    Text("Модель и промпт задаются глобально для всех дисциплин.")
+                    Text("Модель выбирается глобально для всех дисциплин, промпты задаёт ai-agent на сервере.")
                 }
 
                 Section {

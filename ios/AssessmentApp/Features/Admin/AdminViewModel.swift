@@ -204,13 +204,8 @@ final class AdminViewModel: ObservableObject {
     @Published var subjects: [Subject] = []
     @Published var availableModels: [String] = []
     @Published var availableModelInfos: [AiModelDto] = []
-    @Published var aiPrompts: [PromptDto] = []
     @Published var selectedGenerationModelCode: String = ""
-    @Published var activeGenerationPromptCode: String = "question_generation"
-    @Published var activeGenerationPromptBody: String = ""
     @Published var selectedGradingModelCode: String = ""
-    @Published var activeGradingPromptCode: String = "answer_evaluation"
-    @Published var activeGradingPromptBody: String = ""
     @Published var aiHasApiKey: Bool = false
     @Published var aiApiKeyHint: String?
     @Published var isLoadingAiModels = false
@@ -242,9 +237,7 @@ final class AdminViewModel: ObservableObject {
     private let generationTotalTimeout: TimeInterval = 30 * 60
 
     private var loadedGenerationModelCode = ""
-    private var loadedGenerationPromptBody = ""
     private var loadedGradingModelCode = ""
-    private var loadedGradingPromptBody = ""
     private var generationPollingHandles: [UUID: GenerationPollingHandle] = [:]
 
     private struct GenerationPollingHandle {
@@ -310,7 +303,6 @@ final class AdminViewModel: ObservableObject {
         availableModelInfos = modelInfos
         let models = modelInfos.map { $0.code }
         availableModels = models
-        aiPrompts = aiConfig.prompts ?? []
         aiHasApiKey = aiConfig.hasApiKey ?? false
         aiApiKeyHint = aiConfig.apiKeyHint
 
@@ -330,33 +322,8 @@ final class AdminViewModel: ObservableObject {
             selectedGradingModelCode = ""
         }
 
-        if let generationPrompt = prompt(code: "question_generation", purpose: "generation") {
-            activeGenerationPromptCode = generationPrompt.code
-            activeGenerationPromptBody = generationPrompt.body ?? ""
-        } else {
-            activeGenerationPromptCode = "question_generation"
-            activeGenerationPromptBody = ""
-        }
-
-        if let gradingPrompt = prompt(code: "answer_evaluation", purpose: "evaluation") {
-            activeGradingPromptCode = gradingPrompt.code
-            activeGradingPromptBody = gradingPrompt.body ?? ""
-        } else {
-            activeGradingPromptCode = "answer_evaluation"
-            activeGradingPromptBody = ""
-        }
-
         loadedGenerationModelCode = selectedGenerationModelCode
-        loadedGenerationPromptBody = activeGenerationPromptBody
         loadedGradingModelCode = selectedGradingModelCode
-        loadedGradingPromptBody = activeGradingPromptBody
-    }
-
-    private func prompt(code: String, purpose: String) -> PromptDto? {
-        if let exact = aiPrompts.first(where: { $0.code == code }) {
-            return exact
-        }
-        return aiPrompts.first(where: { $0.purpose == purpose })
     }
 
     // MARK: - Результаты и статистика
@@ -614,31 +581,13 @@ final class AdminViewModel: ObservableObject {
         }
 
         let generationModelChanged = selectedGenerationModelCode != loadedGenerationModelCode
-        let generationPromptChanged = activeGenerationPromptBody != loadedGenerationPromptBody
         let gradingModelChanged = selectedGradingModelCode != loadedGradingModelCode
-        let gradingPromptChanged = activeGradingPromptBody != loadedGradingPromptBody
 
         if generationModelChanged && selectedGenerationModelCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return recordSaveError("Выберите модель для генерации вопросов.")
         }
-        if generationPromptChanged {
-            if activeGenerationPromptCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return recordSaveError("Не выбран системный промпт генерации вопросов.")
-            }
-            if activeGenerationPromptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return recordSaveError("Системный промпт генерации вопросов не может быть пустым.")
-            }
-        }
         if gradingModelChanged && selectedGradingModelCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return recordSaveError("Выберите модель для проверки ответов.")
-        }
-        if gradingPromptChanged {
-            if activeGradingPromptCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return recordSaveError("Не выбран системный промпт проверки ответов.")
-            }
-            if activeGradingPromptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return recordSaveError("Системный промпт проверки ответов не может быть пустым.")
-            }
         }
 
         errorMessage = nil
@@ -657,18 +606,6 @@ final class AdminViewModel: ObservableObject {
             }
         }
 
-        if generationPromptChanged {
-            do {
-                try await adminService.updatePromptBody(
-                    code: activeGenerationPromptCode,
-                    bodyText: activeGenerationPromptBody
-                )
-                loadedGenerationPromptBody = activeGenerationPromptBody
-            } catch {
-                return recordSaveError("Не удалось сохранить промпт генерации вопросов: \(error.localizedDescription)")
-            }
-        }
-
         if gradingModelChanged {
             do {
                 try await adminService.updateAiModelSetting(
@@ -678,18 +615,6 @@ final class AdminViewModel: ObservableObject {
                 loadedGradingModelCode = selectedGradingModelCode
             } catch {
                 return recordSaveError("Не удалось сохранить модель проверки ответов: \(error.localizedDescription)")
-            }
-        }
-
-        if gradingPromptChanged {
-            do {
-                try await adminService.updatePromptBody(
-                    code: activeGradingPromptCode,
-                    bodyText: activeGradingPromptBody
-                )
-                loadedGradingPromptBody = activeGradingPromptBody
-            } catch {
-                return recordSaveError("Не удалось сохранить промпт проверки ответов: \(error.localizedDescription)")
             }
         }
 

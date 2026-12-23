@@ -52,7 +52,8 @@ final class RemoteSubjectService: SubjectServiceProtocol {
             let defaultModel = bootstrap.ai?.settings?.first(where: { $0.purpose == "evaluation" })?.modelCode
                 ?? bootstrap.ai?.models?.first?.code
                 ?? ""
-            let defaultPrompt = bootstrap.ai?.prompts?.first(where: { $0.purpose == "evaluation" })?.body ?? ""
+            // Промпты живут в ai-agent и клиенту больше не передаются.
+            let defaultPrompt = ""
             
             var domainSubjects: [Subject] = []
             for dto in bootstrap.subjects ?? [] {
