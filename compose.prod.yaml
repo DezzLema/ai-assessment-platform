@@ -51,12 +51,16 @@ services:
     environment:
       NUXT_PUBLIC_API_BASE: https://${VT_DOMAIN}
 
-  # ИИ работает в облаке: ai-agent ходит в OpenAI-совместимый API.
-  # Ключ модели задаётся в админке на вкладке «ИИ» и приходит заголовком.
+  # ИИ работает в облаке: ai-agent ходит в OpenAI-совместимый API (DeepSeek).
+  # Ключ берётся из LLM_API_KEY в .env; ключ, сохранённый в админке, его
+  # перекрывает и передаётся заголовком.
   ai-agent:
     environment:
-      LLM_API_URL: ${LLM_API_URL:-https://openai.bothub.chat/v1}
-      LLM_MODEL: ${LLM_MODEL:-qwen3.7-plus}
+      LLM_API_URL: ${LLM_API_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_JSON_MODE: ${LLM_JSON_MODE:-object}
+      LLM_THINKING: ${LLM_THINKING:-}
 
 volumes:
   caddy_data:

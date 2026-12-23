@@ -12,8 +12,8 @@
 
 - Windows 10/11 (или macOS/Linux), 8 ГБ RAM минимум, лучше 16 ГБ, 10+ ГБ диска;
 - интернет: скачиваются Docker-образы, зависимости и идут запросы к облачной модели;
-- ключ облачной модели `LLM_API_KEY` (взять из `.env` на старом ноутбуке или
-  перевыпустить у провайдера);
+- ключ DeepSeek `LLM_API_KEY` (platform.deepseek.com → API keys, строка `sk-...`;
+  ключ из `.env` на старом ноутбуке подойдёт, если он ещё действует);
 - свободные порты `3000`, `3001`, `8000`, `5433`, `8026`.
 
 ### 1.2. Установить Docker Desktop
@@ -65,7 +65,7 @@ notepad .env
 |---|---|
 | `POSTGRES_PASSWORD` | длинный случайный пароль |
 | `AI_AGENT_TOKEN` | длинный случайный токен (внутренний, backend ↔ ai-agent) |
-| `LLM_API_KEY` | ключ облачной модели |
+| `LLM_API_KEY` | ключ DeepSeek (`sk-...`); без него ИИ не работает |
 | `APP_KEY` | можно оставить пустым — backend создаст ключ один раз и сохранит в томе |
 | `MOBILE_FIRST_ADMIN_PASSWORD` | можно оставить пустым — пароль будет напечатан в логах |
 | `MOBILE_DEBUG_CODES` | `true` для локальной разработки (код подтверждения виден в ответе API) |
@@ -158,8 +158,8 @@ docker compose up -d --build   # пересобрать и поднять
 | `WSL 2 installation is incomplete` | `wsl --install`, перезагрузка, обновить WSL: `wsl --update` |
 | `port is already allocated` | занят 3000/3001/8000/5433/8026 — закройте старое приложение или поменяйте порты в `.env` |
 | Сборка падает на скачивании пакетов | прокси/VPN, повторить: `docker compose build --no-cache backend` |
-| `LLM_API_KEY ... is required` | не заполнен ключ в `.env` |
-| Вопросы не генерируются (503) | `docker compose logs ai-agent`: неверный/просроченный ключ, лимит провайдера, неверное имя модели |
+| «не задан ключ облачной модели» | пуст `LLM_API_KEY` в `.env` (или неверный ключ DeepSeek) |
+| Вопросы не генерируются (503) | `docker compose logs ai-agent`: неверный/просроченный ключ, лимит провайдера, неверное имя модели (`LLM_MODEL`) |
 | Письмо с кодом не пришло | смотрите Mailpit: <http://localhost:8026> |
 | Веб: «Сессия истекла»/419 | откройте бренд по его адресу (`http://localhost:3000` или `:3001`), а API должен быть `http://localhost:8000` (как в `.env`) |
 | Всё сломалось после экспериментов | `docker compose down -v` и снова `up -d --build` (данные удалятся) |
@@ -172,7 +172,7 @@ docker compose up -d --build   # пересобрать и поднять
 ```bash
 cp .env.example .env      # RITG_DOMAIN=ritg.example.ru, VT_DOMAIN=vt.example.ru,
                           # ACME_EMAIL, POSTGRES_PASSWORD, AI_AGENT_TOKEN,
-                          # LLM_API_KEY, реальный SMTP
+                          # LLM_API_KEY (DeepSeek), реальный SMTP
 docker compose -f compose.yaml -f compose.prod.yaml up -d --build
 ```
 

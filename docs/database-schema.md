@@ -554,8 +554,8 @@ AI: ai_models, ai_model_settings, prompt_templates, prompt_versions, ai_runs
 | Поле | Тип | Null | По умолчанию | Правило |
 |---|---|---|---|---|
 | `id` | uuid | нет | — | PK |
-| `code` | string(100) | нет | — | `UNIQUE`, например `cloud_qwen37` |
-| `provider` | string(50) | нет | — | `openai`-совместимый шлюз (например `openai.bothub.chat`) |
+| `code` | string(100) | нет | — | `UNIQUE`, например `cloud-generator` |
+| `provider` | string(50) | нет | — | `openai`-совместимый API (например `api.deepseek.com`) |
 | `model_key` | string(150) | нет | — | Имя модели у провайдера |
 | `display_name` | string(150) | нет | — | |
 | `capabilities` | json | нет | `{}` | Например `{"generation": true, "evaluation": true}` |

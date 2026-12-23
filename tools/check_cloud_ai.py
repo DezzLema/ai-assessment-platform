@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ai-agent" / "engine"))
 
 import config  # noqa: E402
+from llm import LLMError  # noqa: E402
 from pipeline import grade_answer, generate_question  # noqa: E402
 
 CHUNK = """Нормализация — это процесс устранения избыточности в базе данных.
@@ -28,7 +29,11 @@ def main() -> int:
         print("FAIL: не задан LLM_API_KEY")
         return 1
 
-    question = generate_question(CHUNK)
+    try:
+        question = generate_question(CHUNK)
+    except LLMError as error:
+        print(f"FAIL: модель недоступна: {error}")
+        return 1
 
     if not question:
         print("FAIL: модель не сгенерировала вопрос (см. причину выше)")
@@ -45,8 +50,12 @@ def main() -> int:
     )
     bad = "Не знаю, мы это не проходили."
 
-    graded_good = grade_answer(question, good)
-    graded_bad = grade_answer(question, bad)
+    try:
+        graded_good = grade_answer(question, good)
+        graded_bad = grade_answer(question, bad)
+    except LLMError as error:
+        print(f"FAIL: проверка ответа недоступна: {error}")
+        return 1
 
     print(f"good answer: score={graded_good['score']} needs_review={graded_good['needs_review']}")
     print(f"  comment: {graded_good['comment']}")

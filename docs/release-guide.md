@@ -134,7 +134,8 @@ docker compose -f compose.yaml -f compose.prod.yaml up -d --build
 ```
 
 - домены брендов и HTTPS — через Caddy (`RITG_DOMAIN`, `VT_DOMAIN`, `ACME_EMAIL`);
-- `POSTGRES_PASSWORD`, `AI_AGENT_TOKEN`, `LLM_API_KEY` заданы и не дефолтные;
+- `POSTGRES_PASSWORD`, `AI_AGENT_TOKEN` заданы и не дефолтные;
+- `LLM_API_KEY` (ключ DeepSeek) задан, `LLM_API_URL` и `LLM_MODEL` — рабочие;
 - `MOBILE_DEBUG_CODES=false` (иначе код подтверждения возвращается в API);
 - `MOBILE_FIRST_ADMIN_PASSWORD` задан или пароль взят из логов первого старта;
 - почта проверена реальным письмом с кодом;

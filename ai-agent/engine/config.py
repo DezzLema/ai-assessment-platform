@@ -5,7 +5,9 @@
 воркеров и язык. Отличаются только пути к БД — в основном проекте данные
 живут в PostgreSQL за backend, а не в локальном SQLite.
 
-Секретов в коде нет: ключ приходит из админки заголовком на время запроса.
+Секретов в коде нет. Ключ модели берётся из окружения (`LLM_API_KEY`), а если
+администратор задал ключ в админке — он приходит заголовком на время запроса
+и перекрывает значение из окружения.
 """
 
 import os
@@ -27,11 +29,14 @@ def _float(name: str, default: float) -> float:
 
 
 # --- Провайдер модели -------------------------------------------------------
-API_URL = os.getenv("LLM_API_URL", "https://openai.bothub.chat/v1")
-MODEL = os.getenv("LLM_MODEL", "qwen3.7-plus")
-# Переменная окружения намеренно не читается: единственный источник — админка.
-API_KEY = ""
-# Ключ из админки приходит заголовком на время одного HTTP-запроса.
+# DeepSeek по умолчанию: официальный OpenAI-совместимый API. Любой другой
+# OpenAI-совместимый шлюз подключается заменой LLM_API_URL и LLM_MODEL в .env.
+API_URL = os.getenv("LLM_API_URL", "https://api.deepseek.com")
+MODEL = os.getenv("LLM_MODEL", "deepseek-flash")
+# Ключ из окружения — основной способ настройки при развёртывании.
+API_KEY = (os.getenv("LLM_API_KEY") or "").strip()
+# Ключ из админки приходит заголовком на время одного HTTP-запроса и
+# перекрывает ключ из окружения (нужен, чтобы менять ключ без рестарта).
 _request_api_key: ContextVar[str | None] = ContextVar("request_api_key", default=None)
 
 
@@ -44,24 +49,43 @@ def reset_request_api_key(token) -> None:
 
 
 def current_api_key() -> str:
-    return (_request_api_key.get() or "").strip()
-# "schema" — JSON по схеме (response_format=json_schema), "object" — только
-# json_object. При отказе сервера от схемы клиент сам переходит на "object".
-API_JSON_MODE = os.getenv("LLM_JSON_MODE", "schema")
+    """Ключ запроса (админка), иначе ключ из окружения."""
+    return (_request_api_key.get() or API_KEY or "").strip()
+# "object" — json_object: так работают все OpenAI-совместимые провайдеры,
+# включая DeepSeek. "schema" — json_schema для тех, кто её поддерживает
+# (при отказе сервера клиент сам переходит на "object").
+API_JSON_MODE = os.getenv("LLM_JSON_MODE", "object")
 TIMEOUT = _int("LLM_TIMEOUT", 600)
 REQUEST_ATTEMPTS = _int("LLM_REQUEST_ATTEMPTS", 4)
+
+
+def _thinking_extra() -> dict:
+    """Режим рассуждений для провайдеров, которые его понимают (DeepSeek).
+
+    Пустое значение ничего не отправляет: для прочих шлюзов лишнее поле
+    в теле запроса может привести к ошибке 400.
+    """
+    mode = (os.getenv("LLM_THINKING") or "").strip().lower()
+
+    if mode in {"enabled", "disabled"}:
+        return {"thinking": {"type": mode}}
+
+    return {}
+
+
+THINKING = _thinking_extra()
 
 # Параметры вызовов. max_tokens считается вместе с рассуждениями модели.
 GENERATION = {
     "max_tokens": _int("LLM_MAX_TOKENS_GENERATION", 8000),
     "temperature": _float("LLM_TEMPERATURE_GENERATION", 0.6),
-    "extra": {},
+    "extra": dict(THINKING),
 }
 
 GRADING = {
     "max_tokens": _int("LLM_MAX_TOKENS_GRADING", 4000),
     "temperature": _float("LLM_TEMPERATURE_GRADING", 0.2),
-    "extra": {},
+    "extra": dict(THINKING),
 }
 
 # --- Обработка материалов ---------------------------------------------------
@@ -94,7 +118,7 @@ SCHEME = os.getenv("AI_SCHEME", "checked").strip().lower()
 SELFCHECK = {
     "max_tokens": _int("LLM_MAX_TOKENS_VERIFY", 3000),
     "temperature": _float("LLM_TEMPERATURE_VERIFY", 0.2),
-    "extra": {},
+    "extra": dict(THINKING),
 }
 SELFCHECK_MIN_COVERAGE = _float("AI_SELFCHECK_MIN_COVERAGE", 0.5)
 SELFCHECK_ATTEMPTS = _int("AI_SELFCHECK_ATTEMPTS", 3)
@@ -111,7 +135,7 @@ def resolve_model(model: str | None = None) -> str:
 
 
 def is_configured() -> bool:
-    """Задан ли ключ доступа к облачной модели."""
+    """Задан ли ключ доступа к облачной модели (окружение или админка)."""
     return bool(current_api_key())
 
 

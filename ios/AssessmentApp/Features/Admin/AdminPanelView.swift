@@ -705,11 +705,13 @@ struct AdminPanelView: View {
                 .disabled(adminVM.isSavingSubjectSettings)
                 .accessibilityIdentifier("ai-save-button")
 
-                Text("openai.bothub.chat - qwen3.7-plus")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, 4)
+                if let model = adminVM.availableModelInfos.first {
+                    Text("\(model.provider ?? "—") · \(model.modelKey ?? model.code)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
+                }
             }
             .padding(16)
         }

@@ -28,6 +28,11 @@ x-backend-env: &backend-env
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI Assessment Platform}
       AI_AGENT_URL: http://ai-agent:8100
       AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:?Задайте AI_AGENT_TOKEN в .env (openssl rand -hex 24)}
+      # Ключ облачной модели: нужен backend для подсказки в админке и для
+      # передачи ai-agent заголовком; основной способ — LLM_API_KEY в .env.
+      LLM_API_URL: ${LLM_API_URL:-https://api.deepseek.com}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
       MOBILE_DEBUG_CODES: ${MOBILE_DEBUG_CODES:-false}
       MOBILE_PREPARE_MATERIALS: ${MOBILE_PREPARE_MATERIALS:-true}
       MOBILE_FIRST_ADMIN_EMAIL: ${MOBILE_FIRST_ADMIN_EMAIL:-admin@ulstu.ru}
@@ -138,9 +143,13 @@ services:
       context: ./ai-agent
       dockerfile: Dockerfile
     environment:
-      LLM_API_URL: ${LLM_API_URL:-https://openai.bothub.chat/v1}
-      LLM_MODEL: ${LLM_MODEL:-qwen3.7-plus}
-      LLM_JSON_MODE: ${LLM_JSON_MODE:-schema}
+      LLM_API_URL: ${LLM_API_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_JSON_MODE: ${LLM_JSON_MODE:-object}
+      # enabled/disabled — только для DeepSeek; пусто — поле не отправляется.
+      LLM_THINKING: ${LLM_THINKING:-}
+      LLM_MAX_TOKENS_GENERATION: ${LLM_MAX_TOKENS_GENERATION:-8000}
       AI_LANGUAGE: ${AI_LANGUAGE:-Russian}
       AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:?Задайте AI_AGENT_TOKEN в .env (openssl rand -hex 24)}
     expose:

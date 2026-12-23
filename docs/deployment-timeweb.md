@@ -163,13 +163,17 @@ MAIL_PASSWORD=<пароль приложения>
 MAIL_ENCRYPTION=ssl
 MAIL_FROM_ADDRESS=<почта>
 
-LLM_API_URL=https://openai.bothub.chat/v1
-LLM_API_KEY=<ключ облачной модели>
-LLM_MODEL=qwen3.7-plus
+LLM_API_URL=https://api.deepseek.com
+LLM_API_KEY=<ключ DeepSeek: platform.deepseek.com → API keys → sk-...>
+LLM_MODEL=deepseek-flash
+LLM_JSON_MODE=object
+LLM_THINKING=disabled
 ```
 
-`POSTGRES_PASSWORD`, `AI_AGENT_TOKEN` и `LLM_API_KEY` обязательны: `docker compose`
-не стартует с пустыми значениями (это защита от деплоя с дефолтными секретами).
+`POSTGRES_PASSWORD` и `AI_AGENT_TOKEN` при пустом значении не дадут стартовать
+(`docker compose` сообщит, что переменная не задана). `LLM_API_KEY` нужен для
+работы ИИ: без него платформа запустится, но генерация вопросов и проверка
+ответов будут возвращать ошибку «не задан ключ облачной модели».
 
 `APP_KEY` можно не задавать: при `APP_ENV=production` контейнер сгенерирует ключ
 один раз и сохранит его в томе `backend_storage` (`storage/app/.app_key`), поэтому

@@ -47,4 +47,16 @@ return [
         'job_budget_seconds' => (int) env('AI_JOB_BUDGET_SECONDS', 900),
     ],
 
+    /*
+     * Облачная модель (OpenAI-совместимый API). Ключ задаётся в .env, чтобы
+     * развёртывание на чужом сервере не требовало ручных действий в админке;
+     * ключ, сохранённый в админке, имеет приоритет и перекрывает значение
+     * из окружения.
+     */
+    'llm' => [
+        'api_url' => env('LLM_API_URL', 'https://api.deepseek.com'),
+        'api_key' => env('LLM_API_KEY'),
+        'model' => env('LLM_MODEL', 'deepseek-flash'),
+    ],
+
 ];

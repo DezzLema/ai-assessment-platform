@@ -104,9 +104,10 @@ class DatabaseSeeder extends Seeder
          * ИИ работает в облаке (OpenAI-совместимый API), локальной Ollama нет.
          * model_key — имя модели у провайдера; его же backend передаёт в
          * ai-agent при генерации вопросов и проверке ответов.
+         * По умолчанию — официальный DeepSeek API (LLM_API_URL/LLM_MODEL в .env).
          */
-        $modelKey = (string) env('LLM_MODEL', 'qwen3.7-plus');
-        $provider = parse_url((string) env('LLM_API_URL', 'https://openai.bothub.chat/v1'), PHP_URL_HOST) ?: 'cloud';
+        $modelKey = (string) env('LLM_MODEL', 'deepseek-flash');
+        $provider = parse_url((string) env('LLM_API_URL', 'https://api.deepseek.com'), PHP_URL_HOST) ?: 'cloud';
 
         $models = [
             [

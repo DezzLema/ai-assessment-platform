@@ -40,10 +40,12 @@ class AiConfigService
     }
 
     /**
-     * Ключ облачной модели для ai-agent. Единственный источник — ключ,
-     * сохранённый в админке (экран «ИИ»). Переменная окружения LLM_API_KEY
-     * намеренно не используется, чтобы старый ключ с сервера не подменял
-     * актуальный ключ из интерфейса.
+     * Ключ облачной модели для ai-agent.
+     *
+     * Приоритет: ключ, сохранённый в админке (экран «ИИ»); если его нет —
+     * ключ из окружения (`LLM_API_KEY`). Так проект разворачивается на чужом
+     * сервере без ручных действий: ключ задаётся в .env, а админка остаётся
+     * способом заменить его без перезапуска контейнеров.
      */
     public function apiKey(): ?string
     {
@@ -51,11 +53,17 @@ class AiConfigService
             $credential = AiCredential::query()->where('provider', 'llm')->first();
             $stored = $credential?->api_key;
         } catch (\Throwable) {
-            return null;
+            $stored = null;
         }
 
         if (is_string($stored) && trim($stored) !== '') {
             return trim($stored);
+        }
+
+        $fromEnv = config('services.llm.api_key');
+
+        if (is_string($fromEnv) && trim($fromEnv) !== '') {
+            return trim($fromEnv);
         }
 
         return null;
