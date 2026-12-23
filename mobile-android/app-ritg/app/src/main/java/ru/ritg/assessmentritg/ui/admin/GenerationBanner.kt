@@ -1,6 +1,5 @@
 package ru.ritg.assessmentritg.ui.admin
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
@@ -26,24 +25,29 @@ import ru.ritg.assessmentritg.data.model.GenerationJob
 fun GenerationBanner(
     job: GenerationJob,
     onOpen: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onCancel: () -> Unit = {}
 ) {
-    val accent = when {
-        job.isFailed -> MaterialTheme.colorScheme.error
-        job.isActive -> MaterialTheme.colorScheme.primary
+    val container = when {
+        job.isFailed -> MaterialTheme.colorScheme.errorContainer
+        job.isActive -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = when {
+        job.isFailed -> MaterialTheme.colorScheme.onErrorContainer
+        job.isActive -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(
-        color = accent.copy(alpha = 0.08f),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        color = container,
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -51,15 +55,16 @@ fun GenerationBanner(
                     text = when {
                         job.isFailed -> "Генерация не удалась"
                         job.isActive -> "Генерация: ${job.created} из ${job.requested}"
+                        job.isCancelled -> "Генерация отменена · создано ${job.created}"
                         else -> job.doneMessage()
                     },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = accent
+                    color = content
                 )
                 if (job.isActive) {
                     val progress = job.progress
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     if (progress == null) {
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -80,15 +85,20 @@ fun GenerationBanner(
                         Text(
                             text = hint,
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = content
                         )
                     }
                 } else if (job.isFailed) {
                     Text(
                         text = job.error ?: "Ошибка сервера",
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = content
                     )
+                }
+            }
+            if (job.isActive) {
+                TextButton(onClick = onCancel) {
+                    Text("Отменить", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                 }
             }
             TextButton(onClick = onOpen) {
@@ -99,37 +109,6 @@ fun GenerationBanner(
                 TextButton(onClick = onDismiss) {
                     Text("Скрыть", fontSize = 11.sp)
                 }
-            }
-        }
-    }
-}
-
-/**
- * Нейтральная плашка с итогом генерации: показывается на любой вкладке, чтобы
- * сообщение «Готово: добавлено …» не терялось, если диалог уже закрыт.
- */
-@Composable
-fun GenerationNotice(message: String, onDismiss: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = onDismiss) {
-                Text("OK", color = MaterialTheme.colorScheme.primary)
             }
         }
     }

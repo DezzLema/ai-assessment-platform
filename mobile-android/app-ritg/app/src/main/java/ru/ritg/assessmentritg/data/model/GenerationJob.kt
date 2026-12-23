@@ -35,6 +35,9 @@ data class GenerationJob(
 
     val isFailed: Boolean get() = status == STATUS_FAILED
 
+    /** Задание отменено; created остаются в банке. */
+    val isCancelled: Boolean get() = status == STATUS_CANCELLED
+
     /** `done` с пояснением сервера: часть вопросов не создана, но сохранённые есть. */
     val isPartial: Boolean get() = isDone && !error.isNullOrBlank()
 
@@ -74,6 +77,7 @@ data class GenerationJob(
         const val STATUS_RUNNING = "running"
         const val STATUS_DONE = "done"
         const val STATUS_FAILED = "failed"
+    const val STATUS_CANCELLED = "cancelled"
 
         /** Не пугаем пользователя: генерация идёт на сервере, опрос просто повторяется. */
         const val UNSTABLE_HINT = "Связь нестабильна — продолжаем ждать ответ сервера…"
@@ -85,6 +89,7 @@ data class GenerationJob(
         fun normalizeStatus(raw: String?): String = when (raw?.trim()?.lowercase()) {
             STATUS_DONE -> STATUS_DONE
             STATUS_FAILED -> STATUS_FAILED
+            STATUS_CANCELLED -> STATUS_CANCELLED
             STATUS_RUNNING -> STATUS_RUNNING
             STATUS_QUEUED -> STATUS_QUEUED
             else -> STATUS_QUEUED

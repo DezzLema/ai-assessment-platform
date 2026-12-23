@@ -18,8 +18,9 @@ data class ResultsSummary(
     val averageScore: Int
 )
 
+/** Лучший результат студента по дисциплине (одна строка в срезе по дисциплине). */
 data class StudentBestResult(
-    val userId: Int,
+    val userId: String,
     val name: String,
     val direction: String,
     val bestScore: Int,
@@ -32,7 +33,7 @@ data class StudentBestResult(
 }
 
 data class SubjectResults(
-    val subjectId: Int,
+    val subjectId: String,
     val subjectTitle: String,
     val students: List<StudentBestResult>,
     val attemptsCount: Int,
@@ -41,7 +42,7 @@ data class SubjectResults(
 )
 
 data class DirectionDisciplineResults(
-    val subjectId: Int,
+    val subjectId: String,
     val subjectTitle: String,
     val studentsCount: Int,
     val passedCount: Int,
@@ -59,7 +60,7 @@ data class DirectionResults(
 )
 
 data class StudentDisciplineResults(
-    val subjectId: Int,
+    val subjectId: String,
     val subjectTitle: String,
     val bestScore: Int,
     val attemptsCount: Int,
@@ -70,7 +71,7 @@ data class StudentDisciplineResults(
 }
 
 data class StudentResults(
-    val userId: Int,
+    val userId: String,
     val name: String,
     val direction: String,
     val attemptsCount: Int,
@@ -79,6 +80,10 @@ data class StudentResults(
     val disciplines: List<StudentDisciplineResults>
 )
 
+/**
+ * Чистая логика агрегации попыток для админской статистики.
+ * Вынесена отдельно, чтобы её можно было покрыть unit-тестами.
+ */
 object ResultsAggregator {
 
     const val UNKNOWN_DIRECTION = "Направление не указано"
@@ -88,7 +93,7 @@ object ResultsAggregator {
         return ResultsSummary(
             attemptsCount = attempts.size,
             studentsCount = attempts.map { it.userId }.distinct().size,
-
+            // «Сдали» — студенты, у которых есть хотя бы одна сданная дисциплина
             passedCount = attempts
                 .filter { it.score >= Grading.PASS_SCORE }
                 .map { it.userId }
@@ -140,9 +145,7 @@ object ResultsAggregator {
                                 subjectId = subjectId,
                                 subjectTitle = subjectTitle(subjectRows),
                                 studentsCount = subjectRows.map { it.userId }.distinct().size,
-                                passedCount = subjectBest.values.count {
-                                    it >= Grading.PASS_SCORE
-                                },
+                                passedCount = subjectBest.values.count { it >= Grading.PASS_SCORE },
                                 attemptsCount = subjectRows.size,
                                 averageScore = average(subjectBest.values)
                             )
@@ -173,20 +176,19 @@ object ResultsAggregator {
                     name = studentName(userId, rows),
                     direction = rows.first().directionOrUnknown(),
                     attemptsCount = rows.size,
-                    passedSubjectsCount = disciplines.count {
-                        it.bestScore >= Grading.PASS_SCORE
-                    },
+                    passedSubjectsCount = disciplines.count { it.bestScore >= Grading.PASS_SCORE },
                     averageScore = average(disciplines.map { it.bestScore }),
                     disciplines = disciplines
                 )
             }
             .sortedBy { it.name.lowercase() }
 
-    private fun bestByPair(rows: List<AttemptResult>): Map<Pair<Int, Int>, Int> =
+    /** Лучший балл по каждой паре «студент — дисциплина». */
+    private fun bestByPair(rows: List<AttemptResult>): Map<Pair<String, String>, Int> =
         rows.groupBy { it.userId to it.disciplineId }
             .mapValues { (_, pairRows) -> pairRows.maxOf { it.score } }
 
-    private fun bestStudent(userId: Int, rows: List<AttemptResult>): StudentBestResult =
+    private fun bestStudent(userId: String, rows: List<AttemptResult>): StudentBestResult =
         StudentBestResult(
             userId = userId,
             name = studentName(userId, rows),
@@ -203,11 +205,23 @@ object ResultsAggregator {
     private fun AttemptResult.directionOrUnknown(): String =
         userDirection?.takeIf { it.isNotBlank() } ?: UNKNOWN_DIRECTION
 
-    private fun studentName(userId: Int, rows: List<AttemptResult>): String =
+    private fun studentName(userId: String, rows: List<AttemptResult>): String =
         rows.firstNotNullOfOrNull { it.userName?.takeIf { name -> name.isNotBlank() } }
-            ?: "Сотрудник #$userId"
+            ?: "Пользователь #$userId"
 
-    private fun subjectTitle(rows: List<AttemptResult>): String =
-        rows.firstNotNullOfOrNull { it.subjectTitle?.takeIf { title -> title.isNotBlank() } }
-            ?: "Аттестация #${rows.first().disciplineId}"
-}
+    private fun subjectTitle(rows: List<AttemptResult>): String {
+    val subject = rows.firstNotNullOfOrNull {
+        it.subjectTitle?.takeIf { title -> title.isNotBlank() }
+    }
+    val assessment = rows.firstNotNullOfOrNull {
+        it.assessmentTitle?.takeIf { title -> title.isNotBlank() }
+    }
+
+    return when {
+        subject == null && assessment == null -> "Тест #${rows.first().disciplineId}"
+        assessment == null -> subject.orEmpty()
+        subject == null -> assessment
+        subject.equals(assessment, ignoreCase = true) -> subject
+        else -> "$subject — $assessment"
+    }
+}}

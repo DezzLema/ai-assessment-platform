@@ -2,7 +2,6 @@ package ru.ritg.assessmentritg.ui.admin
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -17,29 +16,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.ritg.assessmentritg.data.local.SubjectEntity
-import ru.ritg.assessmentritg.ui.components.brandFieldColors
+import ru.ritg.assessmentritg.data.local.SubjectCard
+import ru.ritg.assessmentritg.utils.deadlineInput
 
 @Composable
 fun EditSubjectDialog(
-    subject: SubjectEntity,
-    onSave: (SubjectEntity) -> Unit,
+    subject: SubjectCard,
+    onSave: (SubjectCard, String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var title by remember(subject.id) { mutableStateOf(subject.title) }
-    var description by remember(subject.id) { mutableStateOf(subject.description) }
-    var deadline by remember(subject.id) { mutableStateOf(subject.deadline) }
-    var availableFrom by remember(subject.id) { mutableStateOf(subject.availableFrom) }
-    var timeLimit by remember(subject.id) { mutableStateOf(subject.timeLimitMinutes.toString()) }
-    var questionsCount by remember(subject.id) { mutableStateOf(subject.questionsCount.toString()) }
-
+    var title by remember(subject.subjectId) { mutableStateOf(subject.title) }
+    var description by remember(subject.subjectId) { mutableStateOf(subject.description.orEmpty()) }
     val canSave = title.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        title = { Text("Редактировать аттестацию", style = MaterialTheme.typography.titleLarge) },
+        title = { Text("Редактировать предмет") },
         text = {
             Column(
                 modifier = Modifier
@@ -49,11 +41,9 @@ fun EditSubjectDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Название аттестации") },
+                    label = { Text("Название предмета") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = brandFieldColors()
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
@@ -62,66 +52,7 @@ fun EditSubjectDialog(
                     label = { Text("Описание") },
                     minLines = 3,
                     maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = brandFieldColors()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = deadline,
-                    onValueChange = { deadline = it },
-                    label = { Text("Срок прохождения (ДД.ММ.ГГГГ)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = brandFieldColors()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = availableFrom,
-                    onValueChange = { availableFrom = it },
-                    label = { Text("Доступ с (ДД.ММ.ГГГГ)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = brandFieldColors()
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Дата «доступ с» уходит на сервер: до неё сотрудник не сможет начать аттестацию. " +
-                        "Пустое поле — доступ без ограничения.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = timeLimit,
-                        onValueChange = { timeLimit = it.filter { char -> char.isDigit() } },
-                        label = { Text("Время (мин)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = brandFieldColors()
-                    )
-                    OutlinedTextField(
-                        value = questionsCount,
-                        onValueChange = { questionsCount = it.filter { char -> char.isDigit() } },
-                        label = { Text("Вопросов") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = brandFieldColors()
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "0 вопросов — использовать все добавленные вопросы",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         },
@@ -129,26 +60,15 @@ fun EditSubjectDialog(
             TextButton(
                 enabled = canSave,
                 onClick = {
-                    onSave(
-                        subject.copy(
-                            title = title.trim(),
-                            description = description.trim(),
-                            deadline = deadline.trim(),
-                            availableFrom = availableFrom.trim(),
-                            timeLimitMinutes = timeLimit.toIntOrNull()?.coerceAtLeast(1)
-                                ?: subject.timeLimitMinutes,
-                            questionsCount = questionsCount.toIntOrNull()?.coerceAtLeast(0)
-                                ?: subject.questionsCount
-                        )
-                    )
+                    onSave(subject, title.trim(), description.trim())
                 }
             ) {
-                Text("Сохранить", color = MaterialTheme.colorScheme.primary)
+                Text("Сохранить")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Отмена", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Отмена")
             }
         }
     )

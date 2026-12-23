@@ -2,26 +2,33 @@ package ru.ritg.assessmentritg.data.local
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Update
 
 @Dao
 interface DirectionDao {
-    @Insert
-    suspend fun insert(direction: DirectionEntity): Long
 
-    @Update
-    suspend fun update(direction: DirectionEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(direction: DirectionEntity)
 
-    @Query("SELECT * FROM directions ORDER BY sortOrder ASC, title ASC")
-    suspend fun getAll(): List<DirectionEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(direction: DirectionEntity)
 
-    @Query("SELECT * FROM directions WHERE externalId = :externalId AND externalId != '' LIMIT 1")
-    suspend fun getByExternalId(externalId: String): DirectionEntity?
+    @Query("SELECT * FROM directions WHERE isActive = 1 ORDER BY sortOrder, title")
+    suspend fun listActive(): List<DirectionEntity>
 
-    @Query("SELECT * FROM directions WHERE code = :code AND code != '' LIMIT 1")
+    @Query("SELECT * FROM directions ORDER BY sortOrder, title")
+    suspend fun listAll(): List<DirectionEntity>
+
+    @Query("SELECT * FROM directions WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): DirectionEntity?
+
+    @Query("SELECT * FROM directions WHERE code = :code LIMIT 1")
     suspend fun getByCode(code: String): DirectionEntity?
 
     @Query("SELECT * FROM directions WHERE title = :title LIMIT 1")
     suspend fun getByTitle(title: String): DirectionEntity?
+
+    @Query("SELECT COUNT(*) FROM directions")
+    suspend fun count(): Int
 }

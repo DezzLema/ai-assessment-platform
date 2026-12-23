@@ -13,6 +13,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
+import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 /**
@@ -33,33 +34,42 @@ interface MobileApi {
     @GET("api/mobile/me")
     suspend fun me(): UserResponse
 
-    @PATCH("api/mobile/me")
-    suspend fun updateProfile(@Body body: JsonObject): UserResponse
-
     @POST("api/mobile/auth/logout")
     suspend fun logout(): MessageResponse
 
-    /** Удаление своего аккаунта: сервер скрывает учётную запись, клиент чистит кэш. */
+    /**
+     * Удаление своего аккаунта (требование Google Play). Сервер скрывает учётную запись
+     * и запускает удаление данных; клиент очищает локальный кэш только после успеха.
+     */
     @POST("api/mobile/auth/delete-account")
     suspend fun deleteAccount(@Body body: JsonObject): MessageResponse
 
     @GET("api/mobile/bootstrap")
     suspend fun bootstrap(): BootstrapResponse
 
-    /** Вопросы предмета для прохождения аттестации (без правильных ответов). */
+    /**
+     * Банк вопросов предмета для прохождения теста (`GET /api/mobile/subjects/{id}/questions`).
+     * Вопросы приходят с сервера: локальная генерация в приложении не выполняется.
+     */
     @GET("api/mobile/subjects/{id}/questions")
-    suspend fun subjectQuestionsForExam(@Path("id") subjectId: String): QuestionsResponse
+    suspend fun subjectQuestions(
+        @Path("id") subjectId: String,
+        @Query("assessment_id") assessmentId: String? = null
+    ): QuestionsResponse
 
-    /** Материалы предмета, доступные сотруднику. */
+    /** Материалы предмета, доступные студенту (только опубликованный активный предмет). */
     @GET("api/mobile/subjects/{id}/materials")
-    suspend fun subjectMaterials(@Path("id") subjectId: String): MaterialsResponse
+    suspend fun subjectMaterials(
+        @Path("id") subjectId: String,
+        @Query("assessment_id") assessmentId: String? = null
+    ): MaterialsResponse
 
-    /** Скачивание файла материала (только материалы доступных предметов). */
+    /** Скачивание файла материала: студенту — только материалы доступных предметов. */
     @Streaming
     @GET("api/mobile/materials/{id}/download")
     suspend fun downloadMaterial(@Path("id") materialId: String): ResponseBody
 
-    /** Лог диалога попытки с сервера. */
+    /** Лог диалога попытки с сервера (вопрос → ответ → комментарий модели). */
     @GET("api/mobile/attempts/{id}/messages")
     suspend fun attemptMessages(@Path("id") attemptId: String): MessagesResponse
 
@@ -96,8 +106,23 @@ interface MobileApi {
     @DELETE("api/mobile/admin/subjects/{id}")
     suspend fun deleteSubject(@Path("id") id: String): MessageResponse
 
-    @GET("api/mobile/admin/subjects/{id}/questions")
-    suspend fun subjectQuestions(@Path("id") subjectId: String): QuestionsResponse
+    @GET("api/mobile/admin/subjects/{id}/assessments")
+    suspend fun assessments(@Path("id") subjectId: String): AssessmentsResponse
+
+    @POST("api/mobile/admin/subjects/{id}/assessments")
+    suspend fun createAssessment(
+        @Path("id") subjectId: String,
+        @Body body: JsonObject
+    ): AssessmentResponse
+
+    @PATCH("api/mobile/admin/assessments/{id}")
+    suspend fun updateAssessment(
+        @Path("id") assessmentId: String,
+        @Body body: JsonObject
+    ): AssessmentResponse
+
+    @DELETE("api/mobile/admin/assessments/{id}")
+    suspend fun deleteAssessment(@Path("id") assessmentId: String): MessageResponse
 
     @POST("api/mobile/admin/subjects/{id}/questions")
     suspend fun createQuestion(
@@ -106,7 +131,7 @@ interface MobileApi {
     ): QuestionResponse
 
     /**
-     * Запуск генерации вопросов по материалам предмета на сервере (ai-agent).
+     * Запуск генерации вопросов по материалам предмета в облаке на сервере (ai-agent).
      * Сервер отвечает 202 и `jobId`: вопросы создаются в фоне, запрос не ждёт модель.
      * Доступно администратору и преподавателю.
      */
@@ -119,6 +144,9 @@ interface MobileApi {
     /** Прогресс фоновой генерации; опрашивается каждые ~2 с до `done`/`failed`. */
     @GET("api/mobile/admin/questions/generate/{jobId}")
     suspend fun generationStatus(@Path("jobId") jobId: String): GenerationJobResponse
+
+    @POST("api/mobile/admin/questions/generate/{jobId}/cancel")
+    suspend fun cancelGeneration(@Path("jobId") jobId: String): GenerationJobResponse
 
     @PATCH("api/mobile/admin/subjects/{id}/questions/{questionId}")
     suspend fun updateQuestion(
@@ -139,11 +167,8 @@ interface MobileApi {
         @Path("id") subjectId: String,
         @Part file: MultipartBody.Part,
         @Part("id") materialId: RequestBody,
-        /**
-         * Контрольная сумма необязательна (сервер принимает `null`), поэтому не считаем
-         * SHA-256 локально и не отправляем пустую строку — она не проходит валидацию `size:64`.
-         */
-        @Part("checksum_sha256") checksum: RequestBody? = null
+        @Part("checksum_sha256") checksum: RequestBody,
+        @Part("assessment_id") assessmentId: RequestBody? = null
     ): MaterialResponse
 
     @DELETE("api/mobile/admin/materials/{id}")
@@ -157,6 +182,9 @@ interface MobileApi {
 
     @PATCH("api/mobile/ai/settings")
     suspend fun updateAiSetting(@Body body: JsonObject): AiSettingResponse
+
+    @PUT("api/mobile/ai/api-key")
+    suspend fun updateAiApiKey(@Body body: JsonObject): AiKeyResponse
 
     @PUT("api/mobile/ai/prompts/{code}")
     suspend fun savePrompt(

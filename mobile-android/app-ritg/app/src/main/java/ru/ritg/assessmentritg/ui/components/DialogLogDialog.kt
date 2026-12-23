@@ -1,6 +1,5 @@
 package ru.ritg.assessmentritg.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,19 +31,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ru.ritg.assessmentritg.data.local.DialogLog
+import ru.ritg.assessmentritg.data.local.DialogMessageEntity
+import ru.ritg.assessmentritg.data.local.MessageRole
+import ru.ritg.assessmentritg.data.local.MessageType
 import ru.ritg.assessmentritg.utils.formatDateTime
 
 /**
- * Журнал диалога попытки (только чтение): вопрос, ответ сотрудника, комментарий модели,
- * отметка «пропущен» и время каждой реплики. Данные берутся из Room и совпадают с тем,
- * что уходит в `attempt_messages` на сервере.
+ * Журнал диалога попытки (только чтение): вопрос ассистента, ответ пользователя
+ * и комментарий модели с временем. Повторяет серверный `attempt_messages`.
  */
 @Composable
 fun DialogLogDialog(
     title: String,
     subtitle: String,
-    logs: List<DialogLog>,
+    messages: List<DialogMessageEntity>,
+    isLoading: Boolean = false,
     onDismiss: () -> Unit
 ) {
     Dialog(
@@ -57,29 +59,30 @@ fun DialogLogDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 18.dp)
+                    .padding(horizontal = 16.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 16.dp),
+                        .padding(top = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.titleLarge,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
                             text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = "Журнал диалога · только чтение",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -92,41 +95,52 @@ fun DialogLogDialog(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(Modifier.height(10.dp))
 
-                if (logs.isEmpty()) {
-                    Column(
+                when {
+                    isLoading -> Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+
+                    messages.isEmpty() -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 12.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = "Журнал пуст",
-                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Записи появляются после завершения аттестации: вопрос, ответ " +
+                            text = "Записи появляются, когда попытка проверена: вопрос, ваш ответ " +
                                 "и комментарий модели.",
-                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
                     }
-                } else {
-                    LazyColumn(
+
+                    else -> LazyColumn(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 20.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
-                        items(logs, key = { it.id }) { log ->
-                            DialogLogCard(log)
+                        items(messages, key = { it.id }) { message ->
+                            DialogMessageCard(message)
                         }
                     }
                 }
@@ -135,123 +149,48 @@ fun DialogLogDialog(
     }
 }
 
-/** Короткая версия журнала для карточки попытки в админке. */
 @Composable
-fun DialogLogSummary(logs: List<DialogLog>) {
-    if (logs.isEmpty()) return
-
-    Spacer(Modifier.height(12.dp))
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Spacer(Modifier.height(8.dp))
-    Text(
-        text = "Журнал диалога",
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary
-    )
-    Spacer(Modifier.height(6.dp))
-    logs.forEach { log ->
-        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (log.skipped) "Вопрос пропущен" else "Вопрос",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = formatDateTime(log.timestamp),
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                text = log.questionText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Ответ: ${log.userAnswer}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (log.modelFeedback.isNotBlank()) {
-                Text(
-                    text = "Модель: ${log.modelFeedback}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
-                )
-            }
-        }
+private fun DialogMessageCard(message: DialogMessageEntity) {
+    val accent = when (message.role) {
+        MessageRole.USER -> MaterialTheme.colorScheme.tertiary
+        MessageRole.ASSISTANT -> MaterialTheme.colorScheme.primary
+        MessageRole.SYSTEM -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-}
+    val label = when {
+        message.messageType == MessageType.QUESTION -> "Вопрос"
+        message.messageType == MessageType.ANSWER -> "Ответ пользователя"
+        message.messageType == MessageType.FEEDBACK -> "Комментарий модели"
+        else -> "Система"
+    }
 
-@Composable
-private fun DialogLogCard(log: DialogLog) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant
+        )
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = when {
-                        log.skipped -> "Вопрос пропущен"
-                        else -> "Вопрос"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
+                    text = label,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (log.skipped) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
+                    color = accent,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.weight(1f))
                 Text(
-                    text = formatDateTime(log.timestamp),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = formatDateTime(message.createdAt),
+                    fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = log.questionText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(8.dp))
-            LabeledBlock("Ответ сотрудника", log.userAnswer)
-            Spacer(Modifier.height(6.dp))
-            LabeledBlock(
-                "Комментарий модели",
-                log.modelFeedback.ifBlank { "Проверка ещё не завершена" }
-            )
-        }
-    }
-}
-
-@Composable
-private fun LabeledBlock(label: String, text: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
+                text = message.content.ifBlank { "—" },
+                fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }

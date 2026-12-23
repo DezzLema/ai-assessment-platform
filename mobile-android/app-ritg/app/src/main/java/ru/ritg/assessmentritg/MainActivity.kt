@@ -4,7 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -14,17 +14,19 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.hilt.navigation.compose.hiltViewModel
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import ru.ritg.assessmentritg.data.local.SessionManager
-import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
+import ru.ritg.assessmentritg.data.bootstrap.DatabaseBootstrap
 import ru.ritg.assessmentritg.ui.MainScreen
 import ru.ritg.assessmentritg.ui.admin.AdminPanelScreen
 import ru.ritg.assessmentritg.ui.auth.LoginScreen
 import ru.ritg.assessmentritg.ui.auth.RegisterScreen
+import ru.ritg.assessmentritg.ui.auth.VerifyEmailScreen
 import ru.ritg.assessmentritg.ui.disciplines.DisciplineDetailScreen
+import ru.ritg.assessmentritg.ui.disciplines.SubjectTestsScreen
 import ru.ritg.assessmentritg.ui.exam.ExamScreen
 import ru.ritg.assessmentritg.ui.theme.AssessmentAppRitgTheme
 import ru.ritg.assessmentritg.ui.viewmodels.MainViewModel
@@ -35,37 +37,52 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
 
     @Inject
-    lateinit var sessionManager: SessionManager
+    lateinit var databaseBootstrap: DatabaseBootstrap
 
-    @Inject
-    lateinit var mobileSync: MobileSyncRepository
+    private val mainViewModel: MainViewModel by viewModels()
 
-    private var lastForegroundRefresh = 0L
+    /** Периодическое обновление, пока экран виден пользователю. */
+    private var syncJob: Job? = null
+
+    override fun onStart() {
+        super.onStart()
+        syncJob?.cancel()
+        syncJob = lifecycleScope.launch {
+            while (isActive) {
+                mainViewModel.syncIfSignedIn()
+                delay(FOREGROUND_SYNC_INTERVAL_MS)
+            }
+        }
+    }
+
+    override fun onStop() {
+        syncJob?.cancel()
+        syncJob = null
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         setContent {
             AssessmentAppRitgTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val navController = rememberNavController()
                     val coroutineScope = rememberCoroutineScope()
-                    val mainViewModel: MainViewModel = hiltViewModel()
 
                     var startDestination by remember { mutableStateOf<String?>(null) }
 
                     LaunchedEffect(Unit) {
-                        val isLoggedIn = sessionManager.isLoggedIn.first()
-
-                        val user = if (isLoggedIn) mainViewModel.restoreSession() else null
+                        // Ждём наполнения БД: направления, шкала, первый администратор, модели.
+                        databaseBootstrap.ready.await()
+                        val user = mainViewModel.restoreSession()
                         startDestination = when {
                             user == null -> "login"
-                            user.role == "ADMIN" || user.role == "TEACHER" -> "admin_panel"
+                            user.role.wire == "admin" || user.role.wire == "teacher" -> "admin_panel"
                             else -> "main"
                         }
-
-                        // Сессия есть — подтягиваем серверное состояние (изменения из веба).
-                        if (user != null) mainViewModel.refresh()
+                        if (user != null) {
+                            mainViewModel.syncFromServer()
+                        }
                     }
 
                     if (startDestination == null) return@Surface
@@ -81,19 +98,27 @@ class MainActivity : ComponentActivity() {
 
                         composable("login") {
                             val loginState by mainViewModel.loginState.collectAsState()
+                            val needsVerification by mainViewModel.loginNeedsVerification.collectAsState()
 
                             LoginScreen(
-                                onNavigateToRegister = { navController.navigate("register") },
+                                onNavigateToRegister = {
+                                    mainViewModel.loadDirections()
+                                    navController.navigate("register")
+                                },
                                 onLoginClick = { email, pass ->
                                     mainViewModel.login(email, pass)
                                 },
-                                errorMessage = (loginState as? UiState.Error)?.message
+                                errorMessage = (loginState as? UiState.Error)?.message,
+                                needsVerification = needsVerification,
+                                onNavigateToVerify = { navController.navigate("verify") }
                             )
 
                             LaunchedEffect(loginState) {
                                 if (loginState is UiState.Success) {
                                     val user = mainViewModel.currentUser.value
-                                    val destination = if (user?.role == "ADMIN" || user?.role == "TEACHER") {
+                                    val destination = if (
+                                        user?.role?.wire == "admin" || user?.role?.wire == "teacher"
+                                    ) {
                                         "admin_panel"
                                     } else {
                                         "main"
@@ -106,33 +131,49 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("register") {
-                            val regState by mainViewModel.registerState.collectAsState()
-                            val codeRequested by mainViewModel.codeRequested.collectAsState()
-                            val debugCode by mainViewModel.debugCode.collectAsState()
-                            val directionTitles by mainViewModel.directionTitles.collectAsState()
+                            val directionsState by mainViewModel.directionsState.collectAsState()
+                            val directions = (directionsState as? UiState.Success)?.data.orEmpty()
 
                             RegisterScreen(
-                                onNavigateToLogin = {
-                                    mainViewModel.cancelRegistration()
-                                    navController.popBackStack()
-                                },
-                                onRegisterClick = { name, dir, email, pass ->
-                                    mainViewModel.register(name, dir, email, pass)
-                                },
-                                onVerifyCode = { code ->
-                                    mainViewModel.verifyRegistrationCode(code)
-                                },
-                                onCancelCode = { mainViewModel.cancelRegistration() },
-                                codeRequested = codeRequested,
-                                debugCode = debugCode,
-                                errorMessage = (regState as? UiState.Error)?.message,
-                                directionOptions = directionTitles
+                                directions = directions,
+                                onNavigateToLogin = { navController.popBackStack() },
+                                onRegisterClick = { name, directionId, email, pass, consent ->
+                                    mainViewModel.register(name, directionId, email, pass, consent)
+                                }
                             )
-
+                            val regState by mainViewModel.registerState.collectAsState()
                             LaunchedEffect(regState) {
                                 if (regState is UiState.Success) {
-                                    mainViewModel.cancelRegistration()
-                                    navController.navigate("main") {
+                                    navController.navigate("verify") {
+                                        popUpTo("register") { inclusive = true }
+                                    }
+                                }
+                            }
+                        }
+
+                        composable("verify") {
+                            val verificationState by mainViewModel.verificationState.collectAsState()
+                            val email by mainViewModel.pendingEmail.collectAsState()
+                            val demoCode by mainViewModel.demoCode.collectAsState()
+
+                            VerifyEmailScreen(
+                                email = email,
+                                demoCode = demoCode,
+                                state = verificationState,
+                                onVerify = mainViewModel::verifyEmail,
+                                onResend = mainViewModel::resendCode,
+                                onBackToLogin = {
+                                    mainViewModel.clearVerificationState()
+                                    navController.navigate("login") {
+                                        popUpTo("login") { inclusive = true }
+                                    }
+                                }
+                            )
+
+                            LaunchedEffect(verificationState) {
+                                if (verificationState is UiState.Success) {
+                                    mainViewModel.clearVerificationState()
+                                    navController.navigate("login") {
                                         popUpTo("login") { inclusive = true }
                                     }
                                 }
@@ -141,7 +182,7 @@ class MainActivity : ComponentActivity() {
 
                         composable("main") {
                             MainScreen(
-                                onDisciplineClick = { id -> navController.navigate("discipline_detail/$id") },
+                                onSubjectClick = { id -> navController.navigate("subject_detail/$id") },
                                 onLogout = logoutAndRestart
                             )
                         }
@@ -149,6 +190,17 @@ class MainActivity : ComponentActivity() {
                         composable("admin_panel") {
                             AdminPanelScreen(
                                 onLogout = logoutAndRestart
+                            )
+                        }
+
+                        composable("subject_detail/{id}") { backStackEntry ->
+                            val id = backStackEntry.arguments?.getString("id") ?: ""
+                            SubjectTestsScreen(
+                                subjectId = id,
+                                onTestClick = { assessmentId ->
+                                    navController.navigate("discipline_detail/$assessmentId")
+                                },
+                                onBackClick = { navController.popBackStack() }
                             )
                         }
 
@@ -174,23 +226,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Возврат в приложение: подтягиваем данные с сервера, чтобы изменения, сделанные
-     * в веб-админке или на другом клиенте, появились без перезапуска. Частые onStart
-     * (диалоги, переключение задач) не должны спамить API — троттлинг ниже.
-     */
-    override fun onStart() {
-        super.onStart()
-
-        if (!mobileSync.hasSession()) return
-
-        val now = System.currentTimeMillis()
-        if (now - lastForegroundRefresh < FOREGROUND_REFRESH_INTERVAL_MS) return
-        lastForegroundRefresh = now
-
-        lifecycleScope.launch { mobileSync.refresh() }
-    }
-
     private fun restartApp() {
         val intent = packageManager.getLaunchIntentForPackage(packageName)
         if (intent != null) {
@@ -205,6 +240,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val FOREGROUND_REFRESH_INTERVAL_MS = 20_000L
+        /** Как часто подтягивать серверные изменения, пока приложение на экране. */
+        const val FOREGROUND_SYNC_INTERVAL_MS = 60_000L
     }
 }

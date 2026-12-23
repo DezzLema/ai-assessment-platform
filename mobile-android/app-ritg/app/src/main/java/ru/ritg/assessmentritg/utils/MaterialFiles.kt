@@ -9,6 +9,7 @@ import ru.ritg.assessmentritg.data.local.MaterialEntity
 import java.io.File
 import java.util.Locale
 
+/** Читаемый размер файла: 512 Б, 1.2 КБ, 3.4 МБ. */
 fun formatFileSize(bytes: Long): String = when {
     bytes <= 0L -> "—"
     bytes < 1024L -> "$bytes Б"
@@ -16,6 +17,7 @@ fun formatFileSize(bytes: Long): String = when {
     else -> String.format(Locale.getDefault(), "%.1f МБ", bytes / (1024.0 * 1024.0))
 }
 
+/** Короткий тип файла для списка: PDF, DOCX, PPTX и т.п. */
 fun materialTypeLabel(mimeType: String, fileName: String): String {
     val extension = fileName.substringAfterLast('.', "").uppercase(Locale.getDefault())
     return when {
@@ -30,11 +32,9 @@ fun materialTypeLabel(mimeType: String, fileName: String): String {
     }
 }
 
+/** Открывает прикреплённый файл во внешнем приложении через FileProvider. */
 fun openMaterial(context: Context, material: MaterialEntity) {
-    val file = File(
-        context.filesDir,
-        "materials/${material.subjectId}/${material.storedFileName}"
-    )
+    val file = File(context.filesDir, material.storageKey)
     if (!file.exists()) {
         Toast.makeText(context, "Файл не найден на устройстве", Toast.LENGTH_SHORT).show()
         return

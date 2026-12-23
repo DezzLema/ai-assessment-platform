@@ -1,9 +1,9 @@
 package ru.ritg.assessmentritg.ui.admin
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -18,9 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.ritg.assessmentritg.data.local.SubjectEntity
+import ru.ritg.assessmentritg.data.local.AssessmentEntity
+import ru.ritg.assessmentritg.data.local.SubjectCard
 import ru.ritg.assessmentritg.data.model.GenerationJob
-import ru.ritg.assessmentritg.ui.components.brandFieldColors
 import ru.ritg.assessmentritg.ui.viewmodels.AdminViewModel
 
 /**
@@ -32,34 +32,26 @@ import ru.ritg.assessmentritg.ui.viewmodels.AdminViewModel
  */
 @Composable
 fun GenerateQuestionsDialog(
-    subject: SubjectEntity,
+    subject: SubjectCard,
+    assessment: AssessmentEntity,
     viewModel: AdminViewModel,
     onClose: () -> Unit
 ) {
     val states by viewModel.generationStates.collectAsState()
-    val job = states[subject.id]
-    val modelTitle by viewModel.generationModelTitle.collectAsState()
-    var count by remember(subject.id) {
-        mutableStateOf((subject.questionsCount.takeIf { it > 0 } ?: 10).toString())
+    val job = states[assessment.id]
+    var count by remember(assessment.id) {
+        mutableStateOf((assessment.questionsCount.takeIf { it > 0 } ?: 10).toString())
     }
     val isActive = job?.isActive == true
 
     AlertDialog(
         onDismissRequest = onClose,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        title = { Text("Генерация вопросов", style = MaterialTheme.typography.titleLarge) },
+        title = { Text("Генерация вопросов") },
         text = {
             Column {
                 Text(
-                    text = "Модель: $modelTitle",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Вопросы создаёт сервер (ai-agent) по прикреплённым материалам " +
-                        "и сохраняет их в общий банк с ключевыми пунктами.",
+                    text = "Вопросы создаёт облачная модель на сервере по материалам, " +
+                        "прикреплённым к выбранному тесту «${assessment.title}».",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -70,10 +62,18 @@ fun GenerateQuestionsDialog(
                     label = { Text("Сколько вопросов создать") },
                     singleLine = true,
                     enabled = !isActive,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = brandFieldColors()
+                    modifier = Modifier.fillMaxWidth()
                 )
+
+                if (job?.isActive == true) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.cancelGeneration(subject.subjectId, assessment.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Отменить генерацию")
+                    }
+                }
 
                 when {
                     job != null && job.isActive -> GenerationProgressBlock(job)
@@ -96,6 +96,15 @@ fun GenerateQuestionsDialog(
                         )
                     }
 
+                    job != null && job.isCancelled -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Генерация отменена. Уже создано вопросов: ${job.created}.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
                     else -> Unit
                 }
             }
@@ -104,22 +113,20 @@ fun GenerateQuestionsDialog(
             TextButton(
                 onClick = {
                     viewModel.generateQuestions(
-                        subjectId = subject.id,
+                        subjectId = subject.subjectId,
+                        assessmentId = assessment.id,
                         count = count.toIntOrNull() ?: 0
                     )
                 },
                 enabled = !isActive && (count.toIntOrNull() ?: 0) > 0
             ) {
-                Text("Сгенерировать", color = MaterialTheme.colorScheme.primary)
+                Text("Сгенерировать")
             }
         },
         dismissButton = {
             // «Свернуть» — диалог скрывается, но задание на сервере продолжается.
             TextButton(onClick = onClose) {
-                Text(
-                    text = if (isActive) "Свернуть" else "Закрыть",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(if (isActive) "Свернуть" else "Закрыть")
             }
         }
     )

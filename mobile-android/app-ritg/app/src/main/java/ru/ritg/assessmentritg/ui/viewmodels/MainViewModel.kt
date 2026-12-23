@@ -5,45 +5,46 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import ru.ritg.assessmentritg.data.local.AttemptDao
+import ru.ritg.assessmentritg.data.local.AssessmentCard
 import ru.ritg.assessmentritg.data.local.DirectionDao
+import ru.ritg.assessmentritg.data.local.DirectionEntity
 import ru.ritg.assessmentritg.data.local.SessionManager
 import ru.ritg.assessmentritg.data.local.SubjectDao
-import ru.ritg.assessmentritg.data.local.UserDao
 import ru.ritg.assessmentritg.data.local.UserEntity
 import ru.ritg.assessmentritg.data.model.Discipline
+import ru.ritg.assessmentritg.data.model.SubjectFolder
+import ru.ritg.assessmentritg.data.repository.AuthRepository
+import ru.ritg.assessmentritg.data.repository.LoginOutcome
 import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
-import ru.ritg.assessmentritg.data.repository.RemoteResult
+import ru.ritg.assessmentritg.data.repository.RegisterOutcome
+import ru.ritg.assessmentritg.data.repository.VerifyOutcome
+import ru.ritg.assessmentritg.utils.formatDate
 import javax.inject.Inject
 
 sealed interface UiState<out T> {
-    data object Idle : UiState<Nothing>
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
 }
 
+data class SubjectTestsData(
+    val subjectId: String,
+    val title: String,
+    val description: String,
+    val tests: List<Discipline>
+)
+
 @HiltViewModel
 class MainViewModel @Inject constructor(
-    private val userDao: UserDao,
+    private val authRepository: AuthRepository,
     private val subjectDao: SubjectDao,
-    private val attemptDao: AttemptDao,
     private val directionDao: DirectionDao,
     private val sessionManager: SessionManager,
     private val mobileSync: MobileSyncRepository
 ) : ViewModel() {
-
-    /** Данные регистрации, ожидающие код подтверждения с сервера. */
-    private data class PendingRegistration(
-        val fullName: String,
-        val direction: String,
-        val email: String,
-        val password: String
-    )
-
-    private var pendingRegistration: PendingRegistration? = null
 
     private val _currentUser = MutableStateFlow<UserEntity?>(null)
     val currentUser: StateFlow<UserEntity?> = _currentUser
@@ -51,229 +52,124 @@ class MainViewModel @Inject constructor(
     private val _loginState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
     val loginState: StateFlow<UiState<Unit>> = _loginState
 
+    private val _loginNeedsVerification = MutableStateFlow(false)
+    val loginNeedsVerification: StateFlow<Boolean> = _loginNeedsVerification
+
     private val _registerState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
     val registerState: StateFlow<UiState<Unit>> = _registerState
 
-    /** true — код отправлен, UI показывает поле ввода кода и кнопку подтверждения. */
-    private val _codeRequested = MutableStateFlow(false)
-    val codeRequested: StateFlow<Boolean> = _codeRequested
+    private val _verificationState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
+    val verificationState: StateFlow<UiState<Unit>> = _verificationState
 
-    /** В dev-режиме сервер возвращает код в ответе — подставляем его в подсказку. */
-    private val _debugCode = MutableStateFlow<String?>(null)
-    val debugCode: StateFlow<String?> = _debugCode
+    private val _directionsState = MutableStateFlow<UiState<List<DirectionEntity>>>(UiState.Loading)
+    val directionsState: StateFlow<UiState<List<DirectionEntity>>> = _directionsState
 
-    private val _disciplinesState = MutableStateFlow<UiState<List<Discipline>>>(UiState.Loading)
-    val disciplinesState: StateFlow<UiState<List<Discipline>>> = _disciplinesState
+    private val _subjectsState = MutableStateFlow<UiState<List<SubjectFolder>>>(UiState.Loading)
+    val subjectsState: StateFlow<UiState<List<SubjectFolder>>> = _subjectsState
 
-    /** Направления из серверного справочника (экран регистрации). */
-    private val _directionTitles = MutableStateFlow<List<String>>(emptyList())
-    val directionTitles: StateFlow<List<String>> = _directionTitles
+    private val _subjectTestsState = MutableStateFlow<UiState<SubjectTestsData>>(UiState.Loading)
+    val subjectTestsState: StateFlow<UiState<SubjectTestsData>> = _subjectTestsState
 
-    init {
-        viewModelScope.launch { refreshDirectionTitles() }
-    }
-
-    private suspend fun refreshDirectionTitles() {
-        _directionTitles.value = directionDao.getAll().map { it.title }.filter { it.isNotBlank() }
-    }
+    /** Почта, для которой сейчас подтверждается код. */
+    private val _pendingEmail = MutableStateFlow("")
+    val pendingEmail: StateFlow<String> = _pendingEmail.asStateFlow()
 
     /**
-     * Вход. Сначала сервер (общая учётная запись с веб-версией), локальный кэш — только
-     * если сервер недоступен по сети. Ошибку валидации/авторизации сервера показываем как есть.
+     * Демонстрационный код: почтовый сервер не подключён, поэтому код показывается
+     * в интерфейсе. В рабочем контуре его присылает письмо, а это поле остаётся пустым.
      */
+    private val _demoCode = MutableStateFlow<String?>(null)
+    val demoCode: StateFlow<String?> = _demoCode.asStateFlow()
+
     fun login(email: String, pass: String) {
         viewModelScope.launch {
             _loginState.value = UiState.Loading
-
-            when (val remote = mobileSync.login(email, pass)) {
-                is RemoteResult.Success -> {
-                    _currentUser.value = remote.value
+            _loginNeedsVerification.value = false
+            when (val outcome = authRepository.login(email, pass)) {
+                is LoginOutcome.Success -> {
+                    _currentUser.value = outcome.user
                     _loginState.value = UiState.Success(Unit)
-                    return@launch
                 }
 
-                is RemoteResult.Failure -> {
-                    if (!remote.network) {
-                        _loginState.value = UiState.Error(remote.message)
-                        return@launch
+                is LoginOutcome.Failure -> {
+                    if (outcome.needsEmailVerification) {
+                        _loginNeedsVerification.value = true
+                        _pendingEmail.value = email.trim().lowercase()
+                        _demoCode.value = outcome.demoCode
                     }
-                    // Сервер недоступен — пробуем локальный кэш (офлайн-режим).
+                    _loginState.value = UiState.Error(outcome.message)
                 }
-
-                is RemoteResult.Skipped -> Unit
-            }
-
-            val user = userDao.login(email.trim(), pass)
-            if (user != null) {
-                sessionManager.saveSession(user.id, user.email, user.fullName)
-                _currentUser.value = user
-                _loginState.value = UiState.Success(Unit)
-            } else {
-                _loginState.value = UiState.Error(
-                    "Нет связи с сервером. Вход возможен только для учётных записей, " +
-                        "сохранённых на этом устройстве."
-                )
             }
         }
     }
 
-    /** Шаг 1 регистрации: запрос кода на почту (аккаунт создаётся сервером на шаге 2). */
     fun register(
         fullName: String,
-        direction: String,
+        directionId: String?,
         email: String,
         pass: String,
-        role: String = "STUDENT"
+        consentToPersonalData: Boolean
     ) {
         viewModelScope.launch {
             _registerState.value = UiState.Loading
-            _debugCode.value = null
-
-            val normalizedEmail = email.trim()
-
-            if (fullName.isBlank()) {
-                _registerState.value = UiState.Error("Укажите ФИО")
-                return@launch
-            }
-            if (!normalizedEmail.contains("@") || normalizedEmail.length < 5) {
-                _registerState.value = UiState.Error("Укажите корректную корпоративную почту")
-                return@launch
-            }
-            if (pass.length < 8) {
-                _registerState.value = UiState.Error("Пароль должен быть не короче 8 символов")
-                return@launch
-            }
-            if (userDao.getUserByEmail(normalizedEmail) != null) {
-                _registerState.value = UiState.Error(
-                    "Пользователь с такой почтой уже существует"
-                )
-                return@launch
-            }
-
-            pendingRegistration = PendingRegistration(
-                fullName = fullName.trim(),
-                direction = direction,
-                email = normalizedEmail,
-                password = pass
-            )
-
-            when (val remote = mobileSync.requestRegistrationCode(normalizedEmail)) {
-                is RemoteResult.Success -> {
-                    _codeRequested.value = true
-                    _debugCode.value = remote.value.debugCode
-                    // Регистрация ещё не завершена: ждём код, навигацию не запускаем.
-                    _registerState.value = UiState.Idle
-                }
-
-                is RemoteResult.Failure -> {
-                    if (!remote.network) {
-                        pendingRegistration = null
-                        _registerState.value = UiState.Error(remote.message)
-                        return@launch
-                    }
-                    // Сервер недоступен — создаём локальную учётную запись (офлайн-режим).
-                    registerLocally(fullName, direction, normalizedEmail, pass, role)
-                }
-
-                is RemoteResult.Skipped -> registerLocally(
-                    fullName,
-                    direction,
-                    normalizedEmail,
-                    pass,
-                    role
-                )
-            }
-        }
-    }
-
-    /** Шаг 2 регистрации: код + ФИО/пароль → общий аккаунт на сервере. */
-    fun verifyRegistrationCode(code: String) {
-        val pending = pendingRegistration
-        if (pending == null) {
-            _registerState.value = UiState.Error("Начните регистрацию заново")
-            return
-        }
-        if (code.isBlank()) {
-            _registerState.value = UiState.Error("Введите код из письма")
-            return
-        }
-
-        viewModelScope.launch {
-            _registerState.value = UiState.Loading
-
-            when (
-                val remote = mobileSync.verifyRegistration(
-                    fullName = pending.fullName,
-                    email = pending.email,
-                    code = code,
-                    password = pending.password,
-                    directionName = pending.direction
-                )
-            ) {
-                is RemoteResult.Success -> {
-                    pendingRegistration = null
-                    _codeRequested.value = false
-                    _currentUser.value = remote.value
+            when (val outcome = authRepository.register(fullName, directionId, email, pass, consentToPersonalData)) {
+                is RegisterOutcome.CodeSent -> {
+                    _pendingEmail.value = outcome.email
+                    _demoCode.value = outcome.demoCode
                     _registerState.value = UiState.Success(Unit)
                 }
 
-                is RemoteResult.Failure -> {
-                    _codeRequested.value = true
-                    _registerState.value = UiState.Error(remote.message)
-                }
-
-                is RemoteResult.Skipped -> {
-                    _registerState.value = UiState.Error("Сервер регистрации недоступен")
-                }
+                is RegisterOutcome.Failure -> _registerState.value = UiState.Error(outcome.message)
             }
         }
     }
 
-    fun cancelRegistration() {
-        pendingRegistration = null
-        _codeRequested.value = false
-        _debugCode.value = null
-        _registerState.value = UiState.Idle
+    fun resendCode() {
+        val email = _pendingEmail.value
+        if (email.isBlank()) return
+        viewModelScope.launch {
+            _verificationState.value = UiState.Loading
+            when (val outcome = authRepository.resendCode(email)) {
+                is RegisterOutcome.CodeSent -> {
+                    _demoCode.value = outcome.demoCode
+                    _verificationState.value = UiState.Success(Unit)
+                }
+
+                is RegisterOutcome.Failure -> _verificationState.value = UiState.Error(outcome.message)
+            }
+        }
     }
 
-    /**
-     * Резервный путь: сервер недоступен, создаём учётную запись только в Room.
-     * При первом же успешном входе/синхронизации серверная запись имеет приоритет.
-     */
-    private suspend fun registerLocally(
-        fullName: String,
-        direction: String,
-        email: String,
-        pass: String,
-        role: String
-    ) {
-        pendingRegistration = null
-        _codeRequested.value = false
+    fun verifyEmail(code: String) {
+        viewModelScope.launch {
+            _verificationState.value = UiState.Loading
+            when (val outcome = authRepository.verifyEmail(_pendingEmail.value, code)) {
+                VerifyOutcome.Success -> {
+                    _demoCode.value = null
+                    _verificationState.value = UiState.Success(Unit)
+                }
 
-        val newUser = UserEntity(
-            fullName = fullName.trim(),
-            direction = direction,
-            email = email,
-            password = pass,
-            role = role
-        )
-        val newId = userDao.insertUser(newUser)
-        val savedUser = newUser.copy(id = newId.toInt())
-        sessionManager.saveSession(savedUser.id, savedUser.email, savedUser.fullName)
-        _currentUser.value = savedUser
-        _registerState.value = UiState.Success(Unit)
+                is VerifyOutcome.Failure -> _verificationState.value = UiState.Error(outcome.message)
+            }
+        }
+    }
+
+    fun clearVerificationState() {
+        _verificationState.value = UiState.Loading
+    }
+
+    fun loadDirections() {
+        viewModelScope.launch {
+            _directionsState.value = try {
+                UiState.Success(directionDao.listActive())
+            } catch (e: Exception) {
+                UiState.Error(e.message ?: "Не удалось загрузить направления")
+            }
+        }
     }
 
     suspend fun restoreSession(): UserEntity? {
-        val savedId = sessionManager.userId.first()
-        val savedEmail = sessionManager.userEmail.first()
-
-        val user = when {
-            savedId > 0 -> userDao.getUserById(savedId)
-            savedEmail.isNotBlank() -> userDao.getUserByEmail(savedEmail)
-            else -> null
-        }
-
+        val user = authRepository.currentUser()
         _currentUser.value = user
         if (user == null) {
             sessionManager.clearSession()
@@ -281,60 +177,81 @@ class MainViewModel @Inject constructor(
         return user
     }
 
-    /** Подтягивает серверное состояние; вызывается при старте и возврате в приложение. */
-    suspend fun refresh() {
-        val result = mobileSync.refresh()
-        if (result is RemoteResult.Success) {
-            refreshDirectionTitles()
-            restoreSession()?.let { _currentUser.value = it }
+    /** Тихо подтягивает серверные изменения и досылает попытки. */
+    fun syncFromServer() {
+        viewModelScope.launch {
+            mobileSync.refresh()
+            loadSubjects()
         }
+    }
+
+    /**
+     * Обновление по возвращении приложения на передний план и по таймеру:
+     * данные, изменённые в веб-админке или на другом клиенте, появляются без
+     * перезапуска. Пока пользователь не авторизован, запросов нет.
+     */
+    fun syncIfSignedIn() {
+        if (_currentUser.value == null) return
+        syncFromServer()
     }
 
     suspend fun logout() {
-        mobileSync.logout()
-        sessionManager.clearSession()
+        authRepository.logout()
         _currentUser.value = null
     }
 
-    fun loadDisciplines() {
+    fun loadSubjects() {
         viewModelScope.launch {
-            // Не мигаем спиннером при возврате в приложение, если кэш уже показан.
-            if (_disciplinesState.value !is UiState.Success) {
-                _disciplinesState.value = UiState.Loading
-            }
-
-            // Сначала кэш (мгновенно), затем серверные изменения из веб-админки.
-            emitDisciplines()
-            mobileSync.refresh()
-            emitDisciplines()
-        }
-    }
-
-    private suspend fun emitDisciplines() {
-        try {
-            val subjectsFromDb = subjectDao.getAllSubjects()
-            val userId = sessionManager.userId.first()
-
-            val disciplines = subjectsFromDb.map { subject ->
-                Discipline(
-                    id = subject.id.toString(),
-                    title = subject.title,
-                    description = subject.description,
-                    deadline = subject.deadline,
-                    timeLimitMinutes = subject.timeLimitMinutes,
-                    questionsCount = subject.questionsCount,
-                    bestScore = if (userId > 0) {
-                        attemptDao.getBestScore(userId, subject.id)
-                    } else {
-                        null
-                    },
-                    status = "AVAILABLE",
-                    materials = emptyList()
+            _subjectsState.value = UiState.Loading
+            try {
+                val cards = subjectDao.studentSubjectCards()
+                _subjectsState.value = UiState.Success(
+                    cards.map { card ->
+                        SubjectFolder(
+                            id = card.subjectId,
+                            title = card.title,
+                            description = card.description.orEmpty(),
+                            testsCount = card.testsCount
+                        )
+                    }
                 )
+            } catch (e: Exception) {
+                _subjectsState.value = UiState.Error(e.message ?: "Ошибка загрузки предметов")
             }
-            _disciplinesState.value = UiState.Success(disciplines)
-        } catch (e: Exception) {
-            _disciplinesState.value = UiState.Error(e.message ?: "Ошибка загрузки")
         }
     }
+
+    fun loadSubjectTests(subjectId: String) {
+        viewModelScope.launch {
+            _subjectTestsState.value = UiState.Loading
+            try {
+                val subject = subjectDao.subjectById(subjectId)
+                val userId = sessionManager.userId.first()
+                val tests = subjectDao.testsForSubject(subjectId, userId).map { it.toDiscipline() }
+                _subjectTestsState.value = UiState.Success(
+                    SubjectTestsData(
+                        subjectId = subjectId,
+                        title = subject?.title ?: "Предмет",
+                        description = subject?.description.orEmpty(),
+                        tests = tests
+                    )
+                )
+            } catch (e: Exception) {
+                _subjectTestsState.value = UiState.Error(e.message ?: "Ошибка загрузки тестов")
+            }
+        }
+    }
+
+    private fun AssessmentCard.toDiscipline(): Discipline = Discipline(
+        id = assessmentId,
+        title = title,
+        description = description.orEmpty(),
+        deadline = availableUntil?.let(::formatDate).orEmpty(),
+        timeLimitMinutes = durationMinutes,
+        questionsCount = questionsCount,
+        bestScore = bestPercent,
+        status = status.wire,
+        materials = emptyList(),
+        availableUntil = availableUntil
+    )
 }

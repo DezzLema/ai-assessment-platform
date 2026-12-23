@@ -5,7 +5,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -20,7 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.ritg.assessmentritg.data.local.SubjectEntity
+import ru.ritg.assessmentritg.data.local.SubjectCard
 import ru.ritg.assessmentritg.ui.components.MaterialRow
 import ru.ritg.assessmentritg.ui.viewmodels.AdminViewModel
 import ru.ritg.assessmentritg.utils.formatFileSize
@@ -38,7 +37,7 @@ private val MATERIAL_MIME_TYPES = arrayOf(
 
 @Composable
 fun MaterialsDialog(
-    subject: SubjectEntity,
+    subject: SubjectCard,
     viewModel: AdminViewModel,
     onClose: () -> Unit
 ) {
@@ -55,15 +54,7 @@ fun MaterialsDialog(
 
     AlertDialog(
         onDismissRequest = onClose,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        title = {
-            Text(
-                "Материалы аттестации",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
+        title = { Text("Материалы теста", fontWeight = FontWeight.Bold) },
         text = {
             Column {
                 Text(
@@ -97,7 +88,7 @@ fun MaterialsDialog(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Добавьте PDF, DOC/DOCX или PPT — они будут доступны сотрудникам этой аттестации",
+                            text = "Добавьте PDF, DOC/DOCX или PPT — они будут видны только этому тесту",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -106,7 +97,7 @@ fun MaterialsDialog(
 
                     else -> LazyColumn(
                         modifier = Modifier.heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(state.materials, key = { it.id }) { material ->
                             MaterialRow(
@@ -173,12 +164,12 @@ fun MaterialsDialog(
                 onClick = { picker.launch(MATERIAL_MIME_TYPES) },
                 enabled = !state.isUploading
             ) {
-                Text("Добавить файл", color = MaterialTheme.colorScheme.primary)
+                Text("Добавить файл")
             }
         },
         dismissButton = {
             TextButton(onClick = onClose) {
-                Text("Закрыть", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Закрыть")
             }
         }
     )

@@ -2,45 +2,22 @@ package ru.ritg.assessmentritg.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Фирменная палитра РИТГ из iOS-версии (ritg.ru): небесно-голубой + графитовая шапка.
-val RitgBlue = Color(0xFF1495E0)
-val RitgBlueDeep = Color(0xFF0B6FA8)
-val RitgNavy = Color(0xFF182936)
-val RitgIce = Color(0xFFE6F4FC)
-val RitgIceSoft = Color(0xFFF3FAFE)
+// Светлая тема (как было)
+val PrimaryBlue = Color(0xFF1495E0)
+val PrimaryBlueDark = Color(0xFF0B6FA8)
+val SecondaryLight = Color(0xFFE6F4FC)
+val BackgroundGray = Color(0xFFF2F2F7)
+val SurfaceWhite = Color(0xFFFFFFFF)
+val TextPrimary = Color(0xFF212121)
+val TextSecondary = Color(0xFF757575)
+val GreenSuccess = Color(0xFF4CAF50)
+val BorderGray = Color(0xFFE0E0E0)
 
-// Светлая тема: группированный фон iOS и белые карточки.
-val GroupedBackground = Color(0xFFF2F2F7)
-val CardWhite = Color(0xFFFFFFFF)
-val Ink = Color(0xFF1C1C1E)
-val InkSoft = Color(0xFF3A3A3C)
-val Muted = Color(0xFF6C6C70)
-val SurfaceMuted = Color(0xFFF2F2F7)
-val Hairline = Color(0xFFE5E5EA)
-val HairlineSoft = Color(0xFFF0F0F5)
-
-// Системные статусы iOS.
-val Success = Color(0xFF34C759)
-val Warning = Color(0xFFFF9500)
-val Danger = Color(0xFFFF3B30)
-
-// Тёмная тема.
-val NightBg = Color(0xFF000000)
-val NightSurface = Color(0xFF1C1C1E)
-val NightSurfaceAlt = Color(0xFF2C2C2E)
-val NightText = Color(0xFFFFFFFF)
-val NightMuted = Color(0xFF8E8E93)
-val NightIce = Color(0xFF0E2F42)
-val NightAccent = Color(0xFF4FC3F7)
-val NightHairline = Color(0xFF38383A)
-val NightHairlineSoft = Color(0xFF2C2C2E)
-val NightSuccess = Color(0xFF30D158)
-val NightWarning = Color(0xFFFF9F0A)
-val NightDanger = Color(0xFFFF453A)
-
-// Совместимость с прежними именами, которые ещё встречаются в разметке.
-val Gold = RitgBlue
-val GoldDeep = RitgBlueDeep
-val GoldPale = RitgIce
-val Paper = GroupedBackground
-val CardMuted = SurfaceMuted
+// Темная тема (новые цвета)
+val DarkBackground = Color(0xFF121212)
+val DarkSurface = Color(0xFF1E1E1E)
+val DarkTextPrimary = Color(0xFFE0E0E0) // Светло-серый (хорошо виден на темном)
+val DarkTextSecondary = Color(0xFF9E9E9E) // Серый для подзаголовков
+val DarkPrimary = Color(0xFF64C8F5) // Более светлый синий для темной темы
+val DarkSecondaryLight = Color(0xFF0B6FA8) // Темно-синий для акцентов
+val DarkBorderGray = Color(0xFF424242) // Темно-серый для границ

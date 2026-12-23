@@ -4,34 +4,104 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 
 @Dao
 interface UserDao {
+
     @Insert
-    suspend fun insertUser(user: UserEntity): Long
+    suspend fun insert(user: UserEntity)
+
+    @Upsert
+    suspend fun upsert(user: UserEntity)
 
     @Update
-    suspend fun updateUser(user: UserEntity)
+    suspend fun update(user: UserEntity)
 
-    @Query("SELECT * FROM users WHERE email = :email AND password = :password LIMIT 1")
-    suspend fun login(email: String, password: String): UserEntity?
+    @Query("SELECT * FROM users WHERE id = :id AND deletedAt IS NULL LIMIT 1")
+    suspend fun getById(id: String): UserEntity?
+
+    @Query("SELECT * FROM users WHERE email = :email AND deletedAt IS NULL LIMIT 1")
+    suspend fun findByEmail(email: String): UserEntity?
 
     @Query("SELECT * FROM users WHERE email = :email LIMIT 1")
-    suspend fun getUserByEmail(email: String): UserEntity?
+    suspend fun findByEmailIncludingDeleted(email: String): UserEntity?
 
-    @Query("SELECT * FROM users WHERE id = :id LIMIT 1")
-    suspend fun getUserById(id: Int): UserEntity?
+    @Query("SELECT COUNT(*) FROM users")
+    suspend fun countAll(): Int
 
-    /** Поиск локальной записи по UUID сервера. */
-    @Query("SELECT * FROM users WHERE externalId = :externalId AND externalId != '' LIMIT 1")
-    suspend fun getUserByExternalId(externalId: String): UserEntity?
+    @Query("SELECT COUNT(*) FROM users WHERE role = 'admin' AND deletedAt IS NULL")
+    suspend fun countAdmins(): Int
 
-    @Query("SELECT * FROM users")
-    suspend fun getAllUsers(): List<UserEntity>
+    @Query("SELECT COUNT(*) FROM users WHERE email = :email")
+    suspend fun countWithEmail(email: String): Int
 
-    @Query("SELECT COUNT(*) FROM users WHERE email = :email AND id != :excludeId")
-    suspend fun countWithEmailExcept(email: String, excludeId: Int): Int
+    @Query(
+        """
+        SELECT u.id AS id,
+               u.fullName AS fullName,
+               u.email AS email,
+               u.role AS role,
+               u.status AS status,
+               u.directionId AS directionId,
+               d.title AS directionTitle,
+               u.isProtected AS isProtected,
+               u.emailVerifiedAt AS emailVerifiedAt,
+               u.lastLoginAt AS lastLoginAt
+        FROM users u
+        LEFT JOIN directions d ON d.id = u.directionId
+        WHERE u.deletedAt IS NULL
+        ORDER BY u.fullName
+        """
+    )
+    suspend fun listRows(): List<UserRow>
 
-    @Query("DELETE FROM users WHERE id = :id")
-    suspend fun deleteUser(id: Int)
+    @Query(
+        """
+        SELECT u.id AS id,
+               u.fullName AS fullName,
+               u.email AS email,
+               u.role AS role,
+               u.status AS status,
+               u.directionId AS directionId,
+               d.title AS directionTitle,
+               u.isProtected AS isProtected,
+               u.emailVerifiedAt AS emailVerifiedAt,
+               u.lastLoginAt AS lastLoginAt
+        FROM users u
+        LEFT JOIN directions d ON d.id = u.directionId
+        WHERE u.id = :id AND u.deletedAt IS NULL
+        LIMIT 1
+        """
+    )
+    suspend fun rowById(id: String): UserRow?
+
+    @Query("UPDATE users SET emailVerifiedAt = :at, updatedAt = :at WHERE id = :id")
+    suspend fun markEmailVerified(id: String, at: Long)
+
+    @Query("UPDATE users SET failedLoginAttempts = failedLoginAttempts + 1, updatedAt = :now WHERE id = :id")
+    suspend fun registerFailedLogin(id: String, now: Long)
+
+    @Query(
+        "UPDATE users SET failedLoginAttempts = 0, lockedUntil = NULL, " +
+            "lastLoginAt = :at, updatedAt = :at WHERE id = :id"
+    )
+    suspend fun registerSuccessfulLogin(id: String, at: Long)
+
+    @Query("UPDATE users SET lockedUntil = :until, updatedAt = :now WHERE id = :id")
+    suspend fun lockUntil(id: String, until: Long, now: Long)
+
+    @Query(
+        "UPDATE users SET status = :status, deletedAt = :at, updatedAt = :at WHERE id = :id"
+    )
+    suspend fun softDelete(id: String, status: UserStatus, at: Long)
+
+    @Query(
+        "UPDATE users SET deletionRequestedAt = :requestedAt, purgeAfter = :purgeAfter, updatedAt = :requestedAt " +
+            "WHERE id = :id"
+    )
+    suspend fun markDeletionRequested(id: String, requestedAt: Long, purgeAfter: Long)
+
+    @Query("UPDATE users SET updatedAt = :now WHERE id = :id")
+    suspend fun touch(id: String, now: Long)
 }

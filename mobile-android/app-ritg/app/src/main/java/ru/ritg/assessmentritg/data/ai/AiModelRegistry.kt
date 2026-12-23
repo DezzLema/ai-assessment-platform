@@ -1,12 +1,13 @@
 package ru.ritg.assessmentritg.data.ai
 
 /**
- * Список моделей ИИ для подписей на экране настроек.
+ * Список моделей ИИ для экрана настроек.
  *
- * В app-ritg генерация вопросов и проверка ответов выполняются сервером (ai-agent)
- * облачной моделью, поэтому здесь регистрируются только описания моделей, а локальных
- * реализаций нет. Рабочий список моделей приходит с сервера (bootstrap/`/api/mobile/ai`)
- * и показывается на экране; реестр задаёт подписи, пока сервер не ответил.
+ * В app-vt генерация вопросов и проверка ответов выполняются сервером (ai-agent)
+ * облачной моделью, поэтому здесь регистрируются только описания моделей, а
+ * локальных реализаций нет. Список моделей с сервера (`/api/mobile/ai`) приходит
+ * в bootstrap и показывается на экране настроек; реестр задаёт значения по умолчанию
+ * и подписи, если сервер ещё не ответил.
  */
 class AiModelRegistry(
     val generationModels: List<AiModelInfo>,
@@ -19,10 +20,4 @@ class AiModelRegistry(
         require(generationModels.isNotEmpty()) { "Нужна хотя бы одна модель генерации" }
         require(evaluationModels.isNotEmpty()) { "Нужна хотя бы одна модель проверки" }
     }
-
-    fun generationModelTitle(id: String?): String =
-        generationModels.firstOrNull { it.id == id }?.title ?: generationModels.first().title
-
-    fun evaluationModelTitle(id: String?): String =
-        evaluationModels.firstOrNull { it.id == id }?.title ?: evaluationModels.first().title
 }

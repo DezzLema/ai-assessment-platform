@@ -1,33 +1,18 @@
 package ru.ritg.assessmentritg.ui.profile
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,20 +20,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentritg.data.local.UserEntity
-import ru.ritg.assessmentritg.ui.components.BrandCard
-import ru.ritg.assessmentritg.ui.components.BrandOutlinedButton
-import ru.ritg.assessmentritg.ui.components.BrandPrimaryButton
-import ru.ritg.assessmentritg.ui.components.BrandSectionEyebrow
-import ru.ritg.assessmentritg.ui.components.MetricTile
-import ru.ritg.assessmentritg.ui.components.OnResume
-import ru.ritg.assessmentritg.ui.components.StatusPill
 import ru.ritg.assessmentritg.utils.initialsOf
-import ru.ritg.assessmentritg.utils.roleLabel
 
 @Composable
 fun ProfileScreen(
@@ -58,21 +38,19 @@ fun ProfileScreen(
     val state by viewModel.state.collectAsState()
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    // Профиль мог быть изменён в веб-админке — обновляем при каждом возврате в приложение.
-    OnResume { viewModel.loadProfile() }
+    // Обновляем профиль при каждом входе на экран (например, после новой попытки)
+    LaunchedEffect(Unit) {
+        viewModel.loadProfile()
+    }
 
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(20.dp),
             title = { Text("Удалить аккаунт?") },
             text = {
                 Text(
-                    "Аккаунт будет скрыт, а результаты перестанут быть доступны. " +
-                        "Данные удаляются в течение 30 дней. Это действие нельзя отменить.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    "Аккаунт будет скрыт, а попытки перестанут быть доступны. " +
+                        "Данные будут удалены в течение 30 дней. Это действие нельзя отменить."
                 )
             },
             confirmButton = {
@@ -86,9 +64,7 @@ fun ProfileScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Отмена", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                TextButton(onClick = { showDeleteDialog = false }) { Text("Отмена") }
             }
         )
     }
@@ -96,19 +72,21 @@ fun ProfileScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            // Используем цвет фона из темы (в темной теме он темный)
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(20.dp))
-
         Text(
             text = "Профиль",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp)
         )
-
-        Spacer(Modifier.height(16.dp))
 
         when (val currentState = state) {
             is ProfileUiState.Loading -> LoadingProfile()
@@ -122,52 +100,57 @@ fun ProfileScreen(
 
             is ProfileUiState.Success -> ProfileContent(
                 user = currentState.user,
+                directionTitle = currentState.directionTitle,
                 stats = currentState.stats
             )
         }
 
-        Spacer(Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(32.dp))
 
-        BrandOutlinedButton(
-            text = "Выйти из аккаунта",
+        // Кнопка выхода
+        OutlinedButton(
             onClick = onLogoutClick,
-            icon = Icons.AutoMirrored.Filled.ExitToApp,
-            color = MaterialTheme.colorScheme.error
-        )
-
-        if (state !is ProfileUiState.Deleted) {
-            TextButton(
-                onClick = { showDeleteDialog = true },
-                modifier = Modifier.padding(top = 6.dp)
-            ) {
-                Text(
-                    text = "Удалить аккаунт",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Выйти из аккаунта")
         }
 
-        Spacer(Modifier.height(28.dp))
+        TextButton(
+            onClick = { showDeleteDialog = true },
+            modifier = Modifier.padding(top = 8.dp)
+        ) {
+            Text("Удалить аккаунт", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        }
     }
 }
 
 @Composable
 private fun DeletedProfile() {
-    BrandCard {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = "Аккаунт удалён",
-                style = MaterialTheme.typography.titleMedium,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "Данные будут удалены в течение 30 дней.",
-                style = MaterialTheme.typography.bodySmall,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
@@ -188,146 +171,204 @@ private fun LoadingProfile() {
 }
 
 @Composable
-private fun ErrorProfile(message: String, onRetryClick: () -> Unit) {
-    BrandCard {
+private fun ErrorProfile(
+    message: String,
+    onRetryClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = message,
-                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 15.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(16.dp))
-            BrandPrimaryButton(
-                text = "Повторить",
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
                 onClick = onRetryClick,
-                modifier = Modifier.fillMaxWidth(0.6f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProfileContent(user: UserEntity, stats: ProfileStats) {
-    BrandCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-                modifier = Modifier.size(64.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                shape = RoundedCornerShape(8.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = initialsOf(user.fullName),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                Text("Повторить")
             }
-
-            Spacer(Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = user.fullName,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.height(8.dp))
-                StatusPill(
-                    text = roleLabel(user.role),
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-    }
-
-    Spacer(Modifier.height(24.dp))
-
-    BrandSectionEyebrow("Личные данные")
-    Spacer(Modifier.height(10.dp))
-
-    BrandCard {
-        LabeledRow("ФИО", user.fullName)
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.padding(vertical = 12.dp)
-        )
-        LabeledRow("Почта", user.email)
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.padding(vertical = 12.dp)
-        )
-        LabeledRow("Роль", roleLabel(user.role))
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.padding(vertical = 12.dp)
-        )
-        LabeledRow("Направление", user.direction.ifBlank { "Не указано" })
-    }
-
-    Spacer(Modifier.height(24.dp))
-
-    BrandSectionEyebrow("Статистика аттестаций")
-    Spacer(Modifier.height(10.dp))
-
-    BrandCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            MetricTile(
-                value = stats.attempts.toString(),
-                label = "Попыток",
-                modifier = Modifier.weight(1f)
-            )
-            MetricTile(
-                value = stats.passedDisciplines.toString(),
-                label = "Пройдено",
-                modifier = Modifier.weight(1f)
-            )
-            MetricTile(
-                value = stats.averageScore?.let { "$it%" } ?: "—",
-                label = "Средний балл",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        if (stats.attempts == 0) {
-            Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "Попыток пока нет. Начните аттестацию, чтобы здесь появилась статистика.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
 
 @Composable
-private fun LabeledRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top
+private fun ProfileContent(
+    user: UserEntity,
+    directionTitle: String?,
+    stats: ProfileStats
+) {
+    // Аватарка с инициалами
+    Box(
+        modifier = Modifier
+            .size(100.dp)
+            .clip(CircleShape)
+            // Используем primaryContainer (светло-синий в светлой, темно-синий в темной)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
     ) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1.4f)
+            text = initialsOf(user.fullName),
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer
         )
     }
+
+    Spacer(modifier = Modifier.height(16.dp))
+
+    // ФИО
+    Text(
+        text = user.fullName,
+        fontSize = 20.sp,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onBackground,
+        textAlign = TextAlign.Center
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    // Роль
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(50)
+    ) {
+        Text(
+            text = roleLabel(user.role.wire),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        )
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Данные из БД
+    Column(modifier = Modifier.fillMaxWidth()) {
+        InfoRow(
+            icon = Icons.Default.School,
+            title = "Направление",
+            value = directionTitle?.takeIf { it.isNotBlank() } ?: "Не указано"
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        InfoRow(
+            icon = Icons.Default.Email,
+            title = "Почта",
+            value = user.email
+        )
+    }
+
+    Spacer(modifier = Modifier.height(24.dp))
+
+    // Карточка со статистикой
+    StatsCard(stats = stats)
+}
+
+@Composable
+private fun InfoRow(
+    icon: ImageVector,
+    title: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column {
+            Text(
+                text = title,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatsCard(stats: ProfileStats) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        // Используем surface (белая в светлой, темная в темной)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Статистика",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                StatItem(title = "Попыток", value = stats.attempts.toString())
+                StatItem(title = "Сдано", value = stats.passedDisciplines.toString())
+                StatItem(
+                    title = "Средний балл",
+                    value = stats.averageScore?.let { "$it%" } ?: "—"
+                )
+            }
+            if (stats.attempts == 0) {
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Попыток пока нет. Начните аттестацию, чтобы здесь появилась статистика.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun StatItem(title: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+private fun roleLabel(role: String): String = when (role.lowercase()) {
+    "admin" -> "Администратор"
+    "teacher" -> "Преподаватель"
+    "student" -> "Сотрудник"
+    else -> role
 }

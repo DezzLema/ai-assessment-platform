@@ -35,9 +35,9 @@ val hasReleaseSigning: Boolean = releaseStoreFile != null &&
     file(releaseStoreFile).exists()
 
 /**
- * Адрес API не зашит в исходники: на сборке его можно переопределить
+ * Адрес сервера не зашит в исходники: на сборке его можно переопределить
  * через -PAPI_BASE_URL=... или переменную окружения API_BASE_URL.
- * Для эмулятора по умолчанию используется 10.0.2.2 (хост-машина разработчика).
+ * Для эмулятора по умолчанию используется 10.0.2.2 (хост-машина).
  */
 val configuredApiBaseUrl: String? = (project.findProperty("API_BASE_URL") as String?)
     ?: System.getenv("API_BASE_URL")
@@ -84,7 +84,7 @@ android {
         release {
             buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
             isMinifyEnabled = true
-            isShrinkResources = true
+            isShrinkResources = true // В новых версиях используется isMinifyEnabled
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -116,14 +116,14 @@ android {
 }
 
 ksp {
-
+    // Схема Room нужна для проверки и написания миграций
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
+    ksp(libs.androidx.room.compiler) // Используем KSP, как и для Hilt
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.compose.material.icons.extended)
@@ -140,14 +140,17 @@ dependencies {
     implementation(libs.retrofit)
     implementation(libs.retrofit.serialization)
     implementation(libs.okhttp.logging)
+    implementation(libs.okhttp.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
 
+    // Hilt с использованием KSP
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
 
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

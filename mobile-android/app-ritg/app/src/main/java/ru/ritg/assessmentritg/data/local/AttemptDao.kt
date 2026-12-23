@@ -3,106 +3,227 @@ package ru.ritg.assessmentritg.data.local
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Update
 
+/** Попытки, их вопросы, ответы и журнал действий (раздел 4.4). */
 @Dao
 interface AttemptDao {
+
+    // --- Попытки ---
+
     @Insert
-    suspend fun insertAttempt(attempt: AttemptEntity): Long
+    suspend fun insertAttempt(attempt: AttemptEntity)
+
+    @Update
+    suspend fun updateAttempt(attempt: AttemptEntity)
 
     @Query("SELECT * FROM attempts WHERE id = :id LIMIT 1")
-    suspend fun attemptById(id: Long): AttemptEntity?
+    suspend fun attemptById(id: String): AttemptEntity?
 
-    /** Поиск попытки по UUID сервера (идемпотентность повторной отправки). */
-    @Query("SELECT * FROM attempts WHERE externalId = :externalId AND externalId != '' LIMIT 1")
-    suspend fun attemptByExternalId(externalId: String): AttemptEntity?
+    @Query(
+        """
+        SELECT * FROM attempts
+        WHERE assessmentId = :assessmentId AND userId = :userId
+        ORDER BY attemptNumber DESC
+        LIMIT 1
+        """
+    )
+    suspend fun latestAttempt(assessmentId: String, userId: String): AttemptEntity?
 
-    /** Попытки, которые ещё не подтверждены сервером. */
-    @Query("SELECT * FROM attempts WHERE syncedAt IS NULL ORDER BY finishedAt ASC")
+    @Query(
+        """
+        SELECT * FROM attempts
+        WHERE assessmentId = :assessmentId AND userId = :userId
+        ORDER BY attemptNumber DESC
+        """
+    )
+    suspend fun attemptsFor(assessmentId: String, userId: String): List<AttemptEntity>
+
+    @Query("SELECT COALESCE(MAX(attemptNumber), 0) FROM attempts WHERE assessmentId = :assessmentId AND userId = :userId")
+    suspend fun maxAttemptNumber(assessmentId: String, userId: String): Int
+
+    @Query("SELECT COUNT(*) FROM attempts WHERE assessmentId = :assessmentId AND userId = :userId")
+    suspend fun countAttempts(assessmentId: String, userId: String): Int
+
+    @Query(
+        """
+        SELECT * FROM attempts
+        WHERE userId = :userId AND status = 'in_progress'
+        ORDER BY startedAt DESC
+        LIMIT 1
+        """
+    )
+    suspend fun inProgressAttempt(userId: String): AttemptEntity?
+
+    @Query("SELECT * FROM attempts WHERE userId = :userId ORDER BY startedAt DESC")
+    suspend fun attemptsForUser(userId: String): List<AttemptEntity>
+
+    @Query("SELECT * FROM attempts WHERE percent IS NOT NULL AND syncedAt IS NULL")
     suspend fun pendingSyncAttempts(): List<AttemptEntity>
 
-    /**
-     * Попытки, по которым сервер ещё не подтвердил проверку. Нужны для фонового
-     * обновления из `GET /api/mobile/attempts/{id}`: сервер мог всё оценить,
-     * пока клиент ждал ответ или был закрыт.
-     */
+    @Query("UPDATE attempts SET syncedAt = :at WHERE id = :id")
+    suspend fun markSynced(id: String, at: Long)
+
+    // --- Зафиксированные вопросы попытки ---
+
+    @Insert
+    suspend fun insertAttemptQuestions(questions: List<AttemptQuestionEntity>)
+
+    @Query("SELECT * FROM attempt_questions WHERE attemptId = :attemptId ORDER BY position")
+    suspend fun attemptQuestions(attemptId: String): List<AttemptQuestionEntity>
+
+    @Query("SELECT * FROM attempt_questions WHERE id = :id LIMIT 1")
+    suspend fun attemptQuestionById(id: String): AttemptQuestionEntity?
+
     @Query(
-        "SELECT * FROM attempts WHERE needsReview = 1 AND externalId != '' " +
-            "ORDER BY finishedAt DESC LIMIT :limit"
+        """
+        UPDATE attempt_questions
+        SET firstViewedAt = COALESCE(firstViewedAt, :at),
+            lastViewedAt = :at,
+            visitCount = visitCount + 1,
+            updatedAt = :at
+        WHERE id = :id
+        """
     )
-    suspend fun attemptsNeedingReview(limit: Int): List<AttemptEntity>
+    suspend fun markQuestionViewed(id: String, at: Long)
 
-    @Query("UPDATE attempts SET syncedAt = :syncedAt WHERE id = :id")
-    suspend fun markSynced(id: Long, syncedAt: Long)
+    @Query("SELECT COUNT(*) FROM attempt_questions WHERE attemptId = :attemptId")
+    suspend fun countAttemptQuestions(attemptId: String): Int
 
-    @Query("UPDATE attempts SET externalId = :externalId WHERE id = :id")
-    suspend fun setExternalId(id: Long, externalId: String)
+    // --- Ответы ---
 
-    /**
-     * Сохраняет авторитетный результат сервера: процент, оценку и баллы.
-     * [score] в локальной шкале — округлённый процент, чтобы статистика не расходилась.
-     */
+    @Insert
+    suspend fun insertAnswers(answers: List<AttemptAnswerEntity>)
+
+    @Query("SELECT * FROM attempt_answers WHERE attemptId = :attemptId")
+    suspend fun answers(attemptId: String): List<AttemptAnswerEntity>
+
+    @Query("SELECT * FROM attempt_answers WHERE attemptQuestionId = :attemptQuestionId LIMIT 1")
+    suspend fun answerForQuestion(attemptQuestionId: String): AttemptAnswerEntity?
+
     @Query(
-        "UPDATE attempts SET score = :score, percent = :percent, gradeCode = :gradeCode, " +
-            "earnedPoints = :earnedPoints, maxPoints = :maxPoints, needsReview = :needsReview, " +
-            "syncedAt = :syncedAt, resultJson = :resultJson WHERE id = :id"
+        """
+        UPDATE attempt_answers
+        SET answerText = :text,
+            status = :status,
+            answeredAt = :at,
+            revision = revision + 1,
+            updatedAt = :at
+        WHERE id = :id
+        """
     )
-    suspend fun applyServerGrading(
-        id: Long,
-        score: Int,
-        percent: Double?,
-        gradeCode: String?,
-        earnedPoints: Double?,
-        maxPoints: Double?,
-        needsReview: Boolean,
-        syncedAt: Long?,
-        resultJson: String
+    suspend fun saveAnswer(id: String, text: String?, status: AnswerStatus, at: Long)
+
+    @Query("UPDATE attempt_answers SET status = :status, updatedAt = :at WHERE id = :id")
+    suspend fun setAnswerStatus(id: String, status: AnswerStatus, at: Long)
+
+    @Query(
+        """
+        UPDATE attempt_answers SET status = 'submitted', updatedAt = :at
+        WHERE attemptId = :attemptId AND status = 'draft'
+        """
     )
+    suspend fun submitDrafts(attemptId: String, at: Long)
 
-    /** Попытка проверена локально, но сервер её ещё не подтвердил. */
-    @Query("UPDATE attempts SET needsReview = 1, syncedAt = NULL WHERE id = :id")
-    suspend fun markNeedsReview(id: Long)
+    @Query("SELECT COUNT(*) FROM attempt_answers WHERE attemptId = :attemptId AND status IN ('submitted', 'skipped')")
+    suspend fun countAnsweredOrSkipped(attemptId: String): Int
 
-    @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId")
-    suspend fun getAttemptsCount(userId: Int): Int
+    // --- Журнал действий ---
 
-    @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId AND disciplineId = :disciplineId")
-    suspend fun getAttemptsCountForSubject(userId: Int, disciplineId: Int): Int
+    @Insert
+    suspend fun insertEvent(event: AttemptEventEntity)
 
-    @Query("SELECT COUNT(DISTINCT disciplineId) FROM attempts WHERE userId = :userId AND score >= :passScore")
-    suspend fun getPassedDisciplinesCount(userId: Int, passScore: Int): Int
+    @Query("SELECT * FROM attempt_events WHERE attemptId = :attemptId ORDER BY createdAt")
+    suspend fun events(attemptId: String): List<AttemptEventEntity>
 
-    @Query("SELECT AVG(score) FROM attempts WHERE userId = :userId")
-    suspend fun getAverageScore(userId: Int): Double?
+    // --- Статистика профиля ---
 
-    @Query("SELECT MAX(score) FROM attempts WHERE userId = :userId AND disciplineId = :disciplineId")
-    suspend fun getBestScore(userId: Int, disciplineId: Int): Int?
+    @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId AND status != 'in_progress'")
+    suspend fun countFinishedAttempts(userId: String): Int
 
-    @Query("SELECT * FROM attempts WHERE userId = :userId ORDER BY finishedAt DESC")
-    suspend fun getAttemptsForUser(userId: Int): List<AttemptEntity>
+    @Query(
+        """
+        SELECT COUNT(*) FROM (
+            SELECT DISTINCT assessmentId FROM attempts
+            WHERE userId = :userId AND percent IS NOT NULL AND percent >= :passScore
+        )
+        """
+    )
+    suspend fun countPassedAssessments(userId: String, passScore: Int): Int
 
-    @Query("SELECT * FROM attempts ORDER BY finishedAt DESC")
-    suspend fun getAllAttempts(): List<AttemptEntity>
+    @Query("SELECT AVG(percent) FROM attempts WHERE userId = :userId AND percent IS NOT NULL")
+    suspend fun averagePercent(userId: String): Double?
+
+    @Query("SELECT MAX(percent) FROM attempts WHERE userId = :userId AND assessmentId = :assessmentId AND percent IS NOT NULL")
+    suspend fun bestPercent(userId: String, assessmentId: String): Double?
+
+    /** Проставляет шкалу по умолчанию попыткам, перенесённым без ссылки на шкалу. */
+    @Query("UPDATE attempts SET gradeScaleId = :scaleId, updatedAt = :now WHERE gradeScaleId IS NULL")
+    suspend fun backfillGradeScale(scaleId: String, now: Long)
+
+    // --- Результаты для администратора ---
 
     @Query(
         """
         SELECT a.id AS id,
                a.userId AS userId,
-               a.disciplineId AS disciplineId,
-               a.score AS score,
-               a.questionsTotal AS questionsTotal,
-               a.questionsAnswered AS questionsAnswered,
+               a.assessmentId AS disciplineId,
+               COALESCE(CAST(ROUND(a.percent) AS INTEGER), 0) AS score,
+               (SELECT COUNT(*) FROM attempt_questions q WHERE q.attemptId = a.id) AS questionsTotal,
+               (
+                   SELECT COUNT(*) FROM attempt_answers an
+                   WHERE an.attemptId = a.id
+                     AND an.answerText IS NOT NULL
+                     AND TRIM(an.answerText) <> ''
+               ) AS questionsAnswered,
                a.startedAt AS startedAt,
-               a.finishedAt AS finishedAt,
+               COALESCE(a.finishedAt, a.submittedAt, a.startedAt) AS finishedAt,
                u.fullName AS userName,
                u.email AS userEmail,
-               u.direction AS userDirection,
+               d.title AS userDirection,
                s.title AS subjectTitle,
+               asm.title AS assessmentTitle,
                a.needsReview AS needsReview
         FROM attempts a
         LEFT JOIN users u ON u.id = a.userId
-        LEFT JOIN subjects s ON s.id = a.disciplineId
-        ORDER BY a.finishedAt DESC
+        LEFT JOIN directions d ON d.id = u.directionId
+        LEFT JOIN assessments asm ON asm.id = a.assessmentId
+        LEFT JOIN subjects s ON s.id = asm.subjectId
+        WHERE a.status IN ('submitted', 'graded', 'expired')
+        ORDER BY finishedAt DESC
         """
     )
-    suspend fun getAttemptResults(): List<AttemptResult>
+    suspend fun attemptResults(): List<AttemptResult>
+
+    @Query(
+        """
+        SELECT a.id AS id,
+               a.userId AS userId,
+               a.assessmentId AS disciplineId,
+               COALESCE(CAST(ROUND(a.percent) AS INTEGER), 0) AS score,
+               (SELECT COUNT(*) FROM attempt_questions q WHERE q.attemptId = a.id) AS questionsTotal,
+               (
+                   SELECT COUNT(*) FROM attempt_answers an
+                   WHERE an.attemptId = a.id
+                     AND an.answerText IS NOT NULL
+                     AND TRIM(an.answerText) <> ''
+               ) AS questionsAnswered,
+               a.startedAt AS startedAt,
+               COALESCE(a.finishedAt, a.submittedAt, a.startedAt) AS finishedAt,
+               u.fullName AS userName,
+               u.email AS userEmail,
+               d.title AS userDirection,
+               s.title AS subjectTitle,
+               asm.title AS assessmentTitle,
+               a.needsReview AS needsReview
+        FROM attempts a
+        LEFT JOIN users u ON u.id = a.userId
+        LEFT JOIN directions d ON d.id = u.directionId
+        LEFT JOIN assessments asm ON asm.id = a.assessmentId
+        LEFT JOIN subjects s ON s.id = asm.subjectId
+        WHERE a.id = :attemptId
+        LIMIT 1
+        """
+    )
+    suspend fun attemptResult(attemptId: String): AttemptResult?
 }
