@@ -28,8 +28,8 @@ x-backend-env: &backend-env
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI Assessment Platform}
       AI_AGENT_URL: http://ai-agent:8100
       AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:?Задайте AI_AGENT_TOKEN в .env (openssl rand -hex 24)}
-      # Ключ облачной модели: нужен backend для подсказки в админке и для
-      # передачи ai-agent заголовком; основной способ — LLM_API_KEY в .env.
+      # Ключ облачной модели: backend показывает его наличие в админке.
+      # Сам ai-agent берёт ключ из своего окружения (LLM_API_KEY).
       LLM_API_URL: ${LLM_API_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-deepseek-flash}

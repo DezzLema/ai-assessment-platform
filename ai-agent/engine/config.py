@@ -5,13 +5,11 @@
 воркеров и язык. Отличаются только пути к БД — в основном проекте данные
 живут в PostgreSQL за backend, а не в локальном SQLite.
 
-Секретов в коде нет. Ключ модели берётся из окружения (`LLM_API_KEY`), а если
-администратор задал ключ в админке — он приходит заголовком на время запроса
-и перекрывает значение из окружения.
+Секретов в коде нет: ключ модели задаётся только в окружении (`LLM_API_KEY`)
+и в интерфейсе не вводится.
 """
 
 import os
-from contextvars import ContextVar
 
 
 def _int(name: str, default: int) -> int:
@@ -33,24 +31,13 @@ def _float(name: str, default: float) -> float:
 # OpenAI-совместимый шлюз подключается заменой LLM_API_URL и LLM_MODEL в .env.
 API_URL = os.getenv("LLM_API_URL", "https://api.deepseek.com")
 MODEL = os.getenv("LLM_MODEL", "deepseek-flash")
-# Ключ из окружения — основной способ настройки при развёртывании.
+# Ключ задаётся только в окружении (LLM_API_KEY): в интерфейсе он не вводится.
 API_KEY = (os.getenv("LLM_API_KEY") or "").strip()
-# Ключ из админки приходит заголовком на время одного HTTP-запроса и
-# перекрывает ключ из окружения (нужен, чтобы менять ключ без рестарта).
-_request_api_key: ContextVar[str | None] = ContextVar("request_api_key", default=None)
-
-
-def set_request_api_key(value: str | None):
-    return _request_api_key.set((value or "").strip() or None)
-
-
-def reset_request_api_key(token) -> None:
-    _request_api_key.reset(token)
 
 
 def current_api_key() -> str:
-    """Ключ запроса (админка), иначе ключ из окружения."""
-    return (_request_api_key.get() or API_KEY or "").strip()
+    """Ключ облачной модели из окружения."""
+    return API_KEY
 # "object" — json_object: так работают все OpenAI-совместимые провайдеры,
 # включая DeepSeek. "schema" — json_schema для тех, кто её поддерживает
 # (при отказе сервера клиент сам переходит на "object").

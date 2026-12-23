@@ -96,7 +96,6 @@ Route::prefix('mobile')->group(function (): void {
 
         Route::get('/ai', [MobileAiController::class, 'index']);
         Route::patch('/ai/settings', [MobileAiController::class, 'updateSetting']);
-        Route::put('/ai/api-key', [MobileAiController::class, 'updateApiKey']);
 
         // Админ/преподаватель.
         Route::prefix('admin')->group(function (): void {

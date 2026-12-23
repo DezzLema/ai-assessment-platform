@@ -43,7 +43,6 @@ struct AdminPanelView: View {
     @State private var selectedSection: AdminSection = .subjects
     @State private var showResultsFilterSheet = false
     @State private var roleErrorMessage: String?
-    @State private var aiApiKeyDraft = ""
 
     // Пользователи: добавление — форма на экране, а не sheet.
     @State private var showAddUserForm = false
@@ -693,7 +692,7 @@ struct AdminPanelView: View {
                 .disabled(adminVM.isLoadingAiModels)
                 .accessibilityIdentifier("ai-reload-models-button")
 
-                aiApiKeySection
+                aiApiKeyStatus
 
                 Button {
                     Task { await adminVM.saveAiConfiguration() }
@@ -787,8 +786,8 @@ struct AdminPanelView: View {
         return "\(provider) · \(key)"
     }
 
-    private var aiApiKeySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var aiApiKeyStatus: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text("API-ключ облачной модели")
                 .font(.headline)
 
@@ -800,56 +799,9 @@ struct AdminPanelView: View {
                     .foregroundStyle(.secondary)
             }
 
-            SecureField("Вставьте ключ", text: $aiApiKeyDraft)
-                .textFieldStyle(.roundedBorder)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("ai-api-key-field")
-
-            HStack(spacing: 10) {
-                Button {
-                    Task {
-                        let saved = await adminVM.saveAiApiKey(aiApiKeyDraft)
-                        if saved {
-                            aiApiKeyDraft = ""
-                        }
-                    }
-                } label: {
-                    HStack {
-                        if adminVM.isSavingAiApiKey {
-                            ProgressView()
-                        }
-                        Text("Сохранить ключ")
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(
-                    aiApiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || adminVM.isSavingAiApiKey
-                )
-                .accessibilityIdentifier("ai-api-key-save-button")
-
-                Button(role: .destructive) {
-                    Task { await adminVM.removeAiApiKey() }
-                } label: {
-                    Text("Удалить сохранённый ключ")
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .disabled(!adminVM.aiHasApiKey || adminVM.isSavingAiApiKey)
-                .accessibilityIdentifier("ai-api-key-delete-button")
-            }
-
-            if let aiError = adminVM.aiApiKeyError {
-                Text(aiError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-            if let aiMessage = adminVM.aiApiKeyMessage {
-                Text(aiMessage)
-                    .font(.caption)
-                    .foregroundStyle(.green)
-            }
+            Text("Ключ задаётся в файле .env на сервере (LLM_API_KEY) и вводится не здесь.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -870,11 +822,11 @@ struct AdminPanelView: View {
     private var aiApiKeyStatusText: String {
         if adminVM.aiHasApiKey {
             if let hint = adminVM.aiApiKeyHint, !hint.isEmpty {
-                return "Ключ задан на сервере: \(hint)"
+                return "Ключ задан в .env: \(hint)"
             }
-            return "Ключ задан на сервере."
+            return "Ключ задан в .env."
         }
-        return "Ключ не задан: генерация работать не будет, пока ключ не добавлен."
+        return "Ключ не задан: укажите LLM_API_KEY в .env и перезапустите сервер."
     }
     // 4. Результаты: сводка, распределение оценок, разрезы и попытки.
     private var resultsList: some View {

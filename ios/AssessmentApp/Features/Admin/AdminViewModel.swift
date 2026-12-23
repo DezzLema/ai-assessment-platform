@@ -213,10 +213,7 @@ final class AdminViewModel: ObservableObject {
     @Published var activeGradingPromptBody: String = ""
     @Published var aiHasApiKey: Bool = false
     @Published var aiApiKeyHint: String?
-    @Published var isSavingAiApiKey = false
     @Published var isLoadingAiModels = false
-    @Published var aiApiKeyMessage: String?
-    @Published var aiApiKeyError: String?
 
     @Published var generationJobs: [UUID: QuestionGenerationJob] = [:]
     @Published var generationErrors: [UUID: String] = [:]
@@ -702,59 +699,6 @@ final class AdminViewModel: ObservableObject {
     private func recordSaveError(_ message: String) -> String {
         errorMessage = message
         return message
-    }
-
-    // MARK: - API-ключ модели
-
-    /// Ключ модели живёт только на сервере: локально не сохраняем и не логируем.
-    @discardableResult
-    func saveAiApiKey(_ key: String) async -> Bool {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            aiApiKeyMessage = nil
-            aiApiKeyError = "Введите API-ключ."
-            return false
-        }
-        guard !isSavingAiApiKey else { return false }
-
-        aiApiKeyMessage = nil
-        aiApiKeyError = nil
-        isSavingAiApiKey = true
-        defer { isSavingAiApiKey = false }
-
-        do {
-            let status = try await adminService.updateAiApiKey(trimmed)
-            aiHasApiKey = status.hasApiKey ?? true
-            aiApiKeyHint = status.apiKeyHint
-            aiApiKeyMessage = "Ключ сохранён на сервере."
-            return true
-        } catch {
-            aiApiKeyError = "Не удалось сохранить ключ: \(error.localizedDescription)"
-            return false
-        }
-    }
-
-    @discardableResult
-    func removeAiApiKey() async -> Bool {
-        guard !isSavingAiApiKey else { return false }
-
-        aiApiKeyMessage = nil
-        aiApiKeyError = nil
-        isSavingAiApiKey = true
-        defer { isSavingAiApiKey = false }
-
-        do {
-            let status = try await adminService.updateAiApiKey(nil)
-            aiHasApiKey = status.hasApiKey ?? false
-            aiApiKeyHint = status.apiKeyHint
-            aiApiKeyMessage = status.hasApiKey == true
-                ? "Сохранённый ключ удалён, используется ключ сервера."
-                : "Сохранённый ключ удалён."
-            return true
-        } catch {
-            aiApiKeyError = "Не удалось удалить ключ: \(error.localizedDescription)"
-            return false
-        }
     }
 
     // MARK: - Генерация вопросов

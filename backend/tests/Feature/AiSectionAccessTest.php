@@ -47,15 +47,6 @@ class AiSectionAccessTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_staff_cannot_change_ai_api_key(): void
-    {
-        $staff = $this->createUser('teacher');
-
-        $this->actingAs($staff)
-            ->putJson('/api/mobile/ai/api-key', ['api_key' => 'sk-staff'])
-            ->assertForbidden();
-    }
-
     public function test_guest_cannot_read_ai_section(): void
     {
         $this->getJson('/api/mobile/ai')->assertUnauthorized();

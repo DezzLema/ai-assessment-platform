@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -32,7 +31,6 @@ import ru.ritg.assessmentritg.data.ai.AiModelInfo
 @Composable
 fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
-    var apiKeyInput by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -149,9 +147,9 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = if (state.hasApiKey) {
-                        "Ключ задан: ${state.apiKeyHint ?: "сохранён на сервере"}"
+                        "Ключ задан на сервере: ${state.apiKeyHint ?: "LLM_API_KEY"}"
                     } else {
-                        "Ключ не задан. Будет использован ключ из окружения сервера, если он настроен."
+                        "Ключ не задан на сервере. Укажите LLM_API_KEY в .env и перезапустите сервер."
                     },
                     fontSize = 12.sp,
                     color = if (state.hasApiKey) {
@@ -160,53 +158,9 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
                         MaterialTheme.colorScheme.error
                     }
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = { Text("Новый API-ключ") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    enabled = state.canEdit && !state.isSavingKey,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = {
-                            viewModel.saveApiKey(apiKeyInput)
-                            apiKeyInput = ""
-                        },
-                        enabled = state.canEdit && !state.isSavingKey && apiKeyInput.isNotBlank()
-                    ) {
-                        Text("Сохранить ключ")
-                    }
-                    if (state.hasApiKey) {
-                        OutlinedButton(
-                            onClick = viewModel::clearApiKey,
-                            enabled = state.canEdit && !state.isSavingKey,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Text("Удалить ключ")
-                        }
-                    }
-                    if (state.isSavingKey) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Ключ хранится зашифрованным на сервере и не возвращается в приложение целиком.",
+                    text = "Ключ задаётся в файле .env на сервере (LLM_API_KEY) и в приложение не попадает.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -231,7 +185,7 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
                 Text(
                     text = "Модель работает в облаке за сервером: приложение отправляет " +
                         "запрос, а генерацию вопросов и проверку ответов выполняет ai-agent " +
-                        "на сервере. API-ключ хранится только на сервере и в приложение " +
+                        "на сервере. API-ключ задаётся в .env на сервере и в приложение " +
                         "не попадает. Модели и промпты настраивает администратор в " +
                         "веб-админке; здесь показаны модели, которые применяет сервер.",
                     fontSize = 12.sp,

@@ -53,36 +53,5 @@ class MobileAiController extends Controller
 
         return response()->json(['data' => MobilePresenter::aiSetting($setting)]);
     }
-    public function updateApiKey(
-        Request $request,
-        AiConfigService $aiConfig,
-        AuditLogger $audit
-    ): JsonResponse {
-        // Глобальный ключ облачной модели — только администратор.
-        $this->ensureAdmin($request);
-
-        $validated = $request->validate([
-            'api_key' => ['nullable', 'string', 'max:1000'],
-        ]);
-
-        $aiConfig->setApiKey($validated['api_key'] ?? null, $request->user());
-
-        $audit->log(
-            $request->user(),
-            'mobile.ai.api_key_updated',
-            'ai_credential',
-            'llm',
-            null,
-            ['hasKey' => $aiConfig->apiKey() !== null],
-            $request
-        );
-
-        return response()->json([
-            'data' => [
-                'hasApiKey' => $aiConfig->apiKey() !== null,
-                'apiKeyHint' => $aiConfig->apiKeyHint(),
-            ],
-        ]);
-    }
 
 }

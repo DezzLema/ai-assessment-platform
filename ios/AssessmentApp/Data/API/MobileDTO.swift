@@ -627,11 +627,6 @@ struct AiPayloadDto: Decodable {
     let apiKeyHint: String?
 }
 
-struct ApiKeyStatusDto: Decodable {
-    let hasApiKey: Bool?
-    let apiKeyHint: String?
-}
-
 struct BootstrapDto: Decodable {
     let serverTime: String?
     let user: UserDto
@@ -1051,14 +1046,6 @@ struct UpdateAiSettingRequestDto: Encodable {
 
 struct SavePromptRequestDto: Encodable {
     let body: String
-}
-
-struct UpdateApiKeyRequestDto: Encodable {
-    let apiKey: String?
-
-    enum CodingKeys: String, CodingKey {
-        case apiKey = "api_key"
-    }
 }
 
 // MARK: - Серверная генерация вопросов

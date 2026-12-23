@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\AiCredential;
 use App\Models\AiModel;
 use App\Models\AiModelSetting;
 use App\Models\User;
@@ -40,26 +39,12 @@ class AiConfigService
     }
 
     /**
-     * Ключ облачной модели для ai-agent.
-     *
-     * Приоритет: ключ, сохранённый в админке (экран «ИИ»); если его нет —
-     * ключ из окружения (`LLM_API_KEY`). Так проект разворачивается на чужом
-     * сервере без ручных действий: ключ задаётся в .env, а админка остаётся
-     * способом заменить его без перезапуска контейнеров.
+     * Ключ облачной модели для ai-agent. Единственный источник — переменная
+     * окружения `LLM_API_KEY`: ключ задаётся в .env при развёртывании и не
+     * вводится через интерфейс. Старые записи `ai_credentials` не читаются.
      */
     public function apiKey(): ?string
     {
-        try {
-            $credential = AiCredential::query()->where('provider', 'llm')->first();
-            $stored = $credential?->api_key;
-        } catch (\Throwable) {
-            $stored = null;
-        }
-
-        if (is_string($stored) && trim($stored) !== '') {
-            return trim($stored);
-        }
-
         $fromEnv = config('services.llm.api_key');
 
         if (is_string($fromEnv) && trim($fromEnv) !== '') {
@@ -81,26 +66,6 @@ class AiConfigService
         $tail = substr($key, -4);
 
         return $tail !== '' ? '••••'.$tail : 'задан';
-    }
-
-    /** Пустое значение очищает сохранённый ключ. */
-    public function setApiKey(?string $key, ?User $actor = null): void
-    {
-        $key = $key !== null ? trim($key) : null;
-
-        // Старая запись могла быть зашифрована другим APP_KEY. Удаляем её
-        // целиком, иначе Eloquent попытается расшифровать её при обновлении
-        // и сохранение нового ключа упадёт с ошибкой MAC.
-        DB::transaction(function () use ($key): void {
-            AiCredential::query()->where('provider', 'llm')->delete();
-
-            if ($key !== null && $key !== '') {
-                AiCredential::create([
-                    'provider' => 'llm',
-                    'api_key' => $key,
-                ]);
-            }
-        });
     }
 
     /**

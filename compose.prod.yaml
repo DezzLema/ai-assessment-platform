@@ -52,8 +52,7 @@ services:
       NUXT_PUBLIC_API_BASE: https://${VT_DOMAIN}
 
   # ИИ работает в облаке: ai-agent ходит в OpenAI-совместимый API (DeepSeek).
-  # Ключ берётся из LLM_API_KEY в .env; ключ, сохранённый в админке, его
-  # перекрывает и передаётся заголовком.
+  # Ключ задаётся только в .env (LLM_API_KEY); в интерфейсе он не вводится.
   ai-agent:
     environment:
       LLM_API_URL: ${LLM_API_URL:-https://api.deepseek.com}

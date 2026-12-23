@@ -105,7 +105,7 @@ def chat(messages, schema, settings, model=None):
     if not config.is_configured():
         raise LLMError(
             "не задан ключ облачной модели: укажите LLM_API_KEY в .env "
-            "или сохраните ключ в админке (экран «ИИ»)"
+            "на сервере и перезапустите ai-agent"
         )
 
     last_error: str | None = None

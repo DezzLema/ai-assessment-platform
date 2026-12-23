@@ -112,8 +112,6 @@ const adminSubjects = ref([])
 const adminUsers = ref([])
 const adminDirections = ref([])
 const adminAi = ref({ models: [], settings: [] })
-const aiKeyForm = reactive({ apiKey: '' })
-const aiKeySaving = ref(false)
 const aiStatus = ref('')
 const aiError = ref('')
 const adminQuestions = ref([])
@@ -858,7 +856,6 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
   if (!isManager.value) {
     adminAi.value = { models: [], settings: [] }
     adminDirections.value = []
-    aiKeyForm.apiKey = ''
     aiError.value = ''
     return true
   }
@@ -869,7 +866,6 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
     adminAi.value = { models: [], settings: [] }
     aiForm.generationModelCode = ''
     aiForm.evaluationModelCode = ''
-    aiKeyForm.apiKey = ''
     aiError.value = ''
   }
 
@@ -916,37 +912,6 @@ function aiModelDescription(model) {
   return model.description ||
     [model.provider, model.modelKey].filter(Boolean).join(' · ') ||
     'Модель на сервере'
-}
-
-async function saveAiApiKey() {
-  if (!isAdmin.value) return
-  if (busy.value || aiKeySaving.value) return
-
-  const key = aiKeyForm.apiKey.trim()
-  aiStatus.value = ''
-  aiError.value = ''
-
-  if (!key) {
-    aiError.value = 'Вставьте API-ключ, чтобы сохранить его на сервере.'
-    return
-  }
-
-  aiKeySaving.value = true
-
-  try {
-    const result = await apiRequest('/api/mobile/ai/api-key', {
-      method: 'PUT',
-      body: { api_key: key },
-    })
-
-    adminAi.value = { ...adminAi.value, ...result.data }
-    aiKeyForm.apiKey = ''
-    aiStatus.value = 'API-ключ сохранён на сервере.'
-  } catch (error) {
-    aiError.value = aiRequestErrorMessage(error)
-  } finally {
-    aiKeySaving.value = false
-  }
 }
 
 // Публичный справочник направлений: мобильный маршрут отдаёт UUID,
@@ -2783,8 +2748,6 @@ async function logout() {
     adminDirections.value = []
     aiForm.generationModelCode = ''
     aiForm.evaluationModelCode = ''
-    aiKeyForm.apiKey = ''
-    aiKeySaving.value = false
     aiStatus.value = ''
     aiError.value = ''
     mode.value = 'login'
@@ -4750,41 +4713,18 @@ onBeforeUnmount(() => {
 
           <p class="muted">
             Выбор модели сохраняется на сервере сразу и применяется к генерации вопросов
-            и проверке ответов студентов. API-ключ задаётся ниже и хранится только на сервере.
+            и проверке ответов студентов. API-ключ задаётся на сервере в файле .env
+            (LLM_API_KEY) и в интерфейсе не вводится.
           </p>
 
-          <form class="ai-key" @submit.prevent="saveAiApiKey">
-            <label for="ai-api-key">API-ключ облачной модели</label>
-            <div class="ai-key__row">
-              <input
-                id="ai-api-key"
-                v-model.trim="aiKeyForm.apiKey"
-                type="password"
-                autocomplete="new-password"
-                spellcheck="false"
-                placeholder="Вставьте API-ключ"
-                :disabled="busy || aiKeySaving"
-              >
-              <button
-                type="submit"
-                class="secondary-button"
-                :disabled="busy || aiKeySaving || !aiKeyForm.apiKey.trim()"
-              >
-                {{ aiKeySaving ? 'Сохраняем…' : 'Сохранить ключ' }}
-              </button>
-            </div>
-            <small class="muted">
-              <template v-if="adminAi.hasApiKey">
-                Ключ уже задан: {{ adminAi.apiKeyHint }}.
-              </template>
-              <template v-else>
-                Ключ ещё не задан.
-              </template>
-              Новое значение заменит сохранённое. Ключ хранится на сервере
-              и в браузер не возвращается; ключ из админки перекрывает
-              LLM_API_KEY из .env.
-            </small>
-          </form>
+          <p class="muted">
+            <template v-if="adminAi.hasApiKey">
+              Ключ из .env задан: {{ adminAi.apiKeyHint }}.
+            </template>
+            <template v-else>
+              Ключ в .env не задан — генерация вопросов и проверка ответов работать не будут.
+            </template>
+          </p>
 
           <p v-if="!adminAi.models?.length" class="muted">
             Модели ещё не заполнены на сервере.
@@ -4845,7 +4785,7 @@ onBeforeUnmount(() => {
             <p class="ai-hint__title">Как это работает</p>
             <p>
               Модель работает в облаке за сервером: генерацию вопросов и проверку ответов
-              выполняет ai-agent. API-ключ хранится только на сервере и в браузер не передаётся.
+              выполняет ai-agent. API-ключ задаётся в .env на сервере и в браузер не передаётся.
               Здесь показаны модели, которые применяет сервер. Промпты и схема проверки
               задаются в ai-agent и здесь не настраиваются.
             </p>
@@ -6773,42 +6713,6 @@ select:focus {
 select:disabled {
   opacity: 0.58;
   cursor: not-allowed;
-}
-
-.ai-key {
-  display: grid;
-  gap: 8px;
-  margin: 16px 0;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface-soft);
-}
-
-.ai-key > label {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.ai-key__row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.ai-key__row input {
-  flex: 1 1 280px;
-  min-width: 0;
-}
-
-.ai-key__row button {
-  flex: 0 0 auto;
-}
-
-.ai-key small {
-  font-weight: 400;
-  line-height: 1.45;
 }
 
 .ai-hint {
