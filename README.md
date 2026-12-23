@@ -10,7 +10,7 @@
 web (Nuxt) ─┐
 Android ВТ ─┼──► Laravel 12 /api (+ /api/mobile) ──► PostgreSQL
 Android РИТГ┤                                        ▲
-iOS ВТ/РИТГ ┘                                        └── ai-agent ──► облачная LLM
+iOS ВТ/РИТГ ┘                                        └── ai-agent ──► API DeepSeek
 ```
 
 ## Что уже работает
@@ -43,8 +43,8 @@ ai-agent); клиентские оценки игнорируются.
 **ИИ.** Модель работает в облаке (OpenAI-совместимый API), локальной модели нет.
 По умолчанию — официальный API DeepSeek; админ выбирает модель в админке, backend
 передаёт её в ai-agent, а промпты и схему проверки ai-agent берёт из своего кода.
-Ключ доступа задаётся в `.env` (`LLM_API_KEY`) и в приложения не попадает.
-Модели хранятся в БД.
+Ключ доступа задаётся только в `.env` (`LLM_API_KEY`): в интерфейсе админки
+и в приложениях он не вводится. Модели хранятся в БД.
 
 ## Структура
 
@@ -93,6 +93,130 @@ cd frontend; npm ci; $env:NUXT_PUBLIC_API_BASE='http://127.0.0.1:8000'; $env:NUX
 Для второго бренда запустите Nuxt ещё раз с `NUXT_PUBLIC_BRAND='vt'` и
 `--port 3001`: один процесс обслуживает один бренд.
 
+## Развёртывание на сервере
+
+Весь стек поднимается на одном Linux-сервере через `docker compose`: PostgreSQL,
+backend, воркер очереди, ai-agent, два веб-фронтенда (РИТГ и ВТ) и Caddy с
+автоматическим HTTPS. Наружу открываются только порты 80 и 443; PostgreSQL,
+backend, фронтенды и ai-agent слушают `127.0.0.1`/внутреннюю Docker-сеть.
+Подробный пошаговый вариант с примером на Timeweb Cloud —
+[`docs/deployment-timeweb.md`](docs/deployment-timeweb.md).
+
+### Что нужно до начала
+
+- сервер с Linux (например, Ubuntu 24.04), 4–8 vCPU, 8–16 ГБ RAM, 160 ГБ диска;
+- Docker Engine и плагин `docker compose` (проверка: `docker compose version`);
+- два домена (например `ritg.example.ru` и `vt.example.ru`) с A-записями на
+  IP сервера — Caddy получит на них сертификаты Let's Encrypt. Сценарий из
+  `compose.prod.yaml` рассчитан именно на два домена;
+- исходящий HTTPS на `api.deepseek.com:443` — официальный API DeepSeek;
+- ключ DeepSeek: `platform.deepseek.com` → **API keys** → строка `sk-...`;
+  пополнить баланс там можно зарубежной картой или через Alipay/WeChat;
+- SMTP-доступ для писем с кодами подтверждения (например, Яндекс 360:
+  `smtp.yandex.ru`, порт 465, SSL, пароль приложения). Без почты регистрация и
+  подтверждение адресов не работают.
+
+### Шаги
+
+1. **DNS.** Добавьте две A-записи на IP сервера и дождитесь обновления:
+   `nslookup ritg.example.ru`.
+
+2. **Docker.** Установите Docker Engine и `docker compose` по официальной
+   инструкции <https://docs.docker.com/engine/install/ubuntu/>.
+
+3. **Код.**
+   ```bash
+   sudo mkdir -p /opt && cd /opt
+   sudo git clone https://github.com/DezzLema/ai-assessment-platform.git aiplat
+   cd aiplat
+   ```
+
+4. **`.env`.**
+   ```bash
+   cp .env.example .env
+   nano .env
+   ```
+   Обязательно заполните:
+
+   | Переменная | Значение |
+   |---|---|
+   | `RITG_DOMAIN`, `VT_DOMAIN` | домены брендов **без** `https://` |
+   | `ACME_EMAIL` | e-mail для Let's Encrypt |
+   | `APP_ENV=production`, `APP_DEBUG=false` | как в шаблоне |
+   | `APP_URL`, `FRONTEND_URL` | `https://<домен РИТГ>` |
+   | `CORS_ALLOWED_ORIGINS` | `https://<домен РИТГ>,https://<домен ВТ>` |
+   | `SANCTUM_STATEFUL_DOMAINS` | `<домен РИТГ>,<домен ВТ>` (без `https://`) |
+   | `POSTGRES_PASSWORD` | `openssl rand -hex 24` |
+   | `AI_AGENT_TOKEN` | `openssl rand -hex 24` |
+   | `LLM_API_KEY` | ключ DeepSeek `sk-...` (задаётся только здесь) |
+   | `LLM_API_URL`, `LLM_MODEL` | уже стоят `https://api.deepseek.com` и `deepseek-flash` |
+   | `MAIL_*` | реальный SMTP: хост, порт, логин, пароль, encryption |
+   | `MOBILE_DEBUG_CODES=false` | в production коды не должны возвращаться в API |
+   | `MOBILE_FIRST_ADMIN_EMAIL`, `MOBILE_FIRST_ADMIN_PASSWORD` | первый администратор; пароль можно оставить пустым — тогда он сгенерируется и попадёт в лог |
+
+   `APP_KEY` можно не заполнять: при `APP_ENV=production` контейнер создаст
+   его один раз и сохранит в томе `backend_storage` — сессии не потеряются при
+   рестартах.
+
+5. **Файрвол.** Откройте только 22, 80 и 443 (`ufw allow 22/tcp && ufw allow
+   80/tcp && ufw allow 443/tcp && ufw enable`). Порты 3000/3001/8000/5433/8026
+   не публикуйте.
+
+6. **Запуск.** Первая сборка занимает 5–15 минут:
+   ```bash
+   docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+   ```
+   Контейнер `backend` при старте применит миграции и создаст первого
+   администратора (`admin@ulstu.ru` по умолчанию), **пароль будет напечатан в
+   логах** один раз.
+
+7. **Проверка.**
+   ```bash
+   docker compose -f compose.yaml -f compose.prod.yaml ps
+   curl https://ritg.example.ru/api/health
+   docker compose -f compose.yaml -f compose.prod.yaml logs backend | grep -i "пароль"
+   ```
+   Ожидаемый ответ `/api/health`: `{"status":"ok","service":"ai-assessment-platform"}`.
+   Затем откройте `https://ritg.example.ru` и `https://vt.example.ru` — аккаунты
+   общие для обоих брендов. Смените пароль администратора после первого входа.
+
+8. **Проверка ИИ.**
+   ```bash
+   docker compose -f compose.yaml -f compose.prod.yaml logs ai-agent
+   docker compose -f compose.yaml -f compose.prod.yaml exec ai-agent \
+     python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8100/health').read().decode())"
+   ```
+   В `/health` должно быть `"configured": true` и `"provider": "api.deepseek.com"`.
+   После этого создайте тестовый вопрос в админке. Ошибки «не задан ключ
+   облачной модели» или 503 означают, что `LLM_API_KEY` не задан/неверен или
+   контейнер не перезапущен (`docker compose ... up -d ai-agent`). Проверить
+   ключ без сервера можно так: `LLM_API_KEY=sk-... python tools/check_cloud_ai.py`.
+
+9. **Клиенты к серверу.** APK для телефонов собирайте с адресом своего домена:
+   ```bash
+   cd mobile-android/app-vt
+   ./gradlew :app:assembleRelease -PAPI_BASE_URL=https://<домен бренда>
+   ```
+   Android release работает только по HTTPS; подпись — по
+   [`docs/release-guide.md`](docs/release-guide.md), для iOS адрес задаётся
+   через `API_BASE_URL` (см. [`ios/README.md`](ios/README.md)). Приложения из
+   магазинов должны указывать на тот же домен.
+
+10. **Обновление и обслуживание.**
+    ```bash
+    git pull
+    docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+
+    # бэкап базы
+    docker compose -f compose.yaml -f compose.prod.yaml exec -T db \
+      pg_dump -U assessment assessment > /root/aiplat-$(date +%F).sql
+    ```
+    Логи: `docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 backend`.
+    Если сервер во внутренней сети без доменов, HTTPS через Caddy не заработает:
+    понадобится отдельная схема (свой сертификат или HTTP, адреса API и cookie —
+    `SESSION_SECURE_COOKIE=false`). Стандартный сценарий из `compose.prod.yaml`
+    рассчитан на два домена с публичным DNS.
+
 ## Клиенты
 
 ### Веб
@@ -127,10 +251,10 @@ Debug ходит на `http://127.0.0.1:8000`, Release — на прод-дом�
 ## Проверки
 
 ```bash
-cd backend && php artisan test                     # 102 теста, 597 проверок
+cd backend && php artisan test
 cd frontend && npm run build                       # один образ на оба бренда
-cd mobile-android/app-vt && ./gradlew :app:testDebugUnitTest      # 48 тестов
-cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest    # 22 теста
+cd mobile-android/app-vt && ./gradlew :app:testDebugUnitTest
+cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest
 ```
 
 `ExamFlowTest` проверяет билет из N вопросов, пропуск и возврат, завершение,
@@ -144,7 +268,7 @@ cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest    # 22 тест�
 - [`docs/exam-flow.md`](docs/exam-flow.md) — контракт экзамена (вопросы, пропуски, сроки, оценка, API).
 - [`docs/mobile-web-integration.md`](docs/mobile-web-integration.md) — мобильный API, кэш, роли.
 - [`docs/database-schema.md`](docs/database-schema.md) — каноническая схема БД.
-- [`docs/deployment-timeweb.md`](docs/deployment-timeweb.md) — развёртывание на сервере.
+- [`docs/deployment-timeweb.md`](docs/deployment-timeweb.md) — подробное развёртывание на сервере (пример на Timeweb Cloud).
 - [docs/quickstart.md](docs/quickstart.md) — как поднять Docker на новом ноутбуке и собрать APK.
 - [`docs/release-guide.md`](docs/release-guide.md) — подпись, сборка, чек-лист магазинов.
 - [`docs/repository-branches.md`](docs/repository-branches.md) — как собрана единая ветка.
