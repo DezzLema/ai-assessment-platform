@@ -96,7 +96,15 @@ docker compose version
 
 ## 4. Код проекта
 
-Публичный репозиторий:
+Проще всего передать проект архивом (в нём нет `.env` и секретов):
+
+```bash
+apt install -y unzip
+mkdir -p /opt/aiplat && cd /opt/aiplat
+unzip ~/aiplat-docker.zip
+```
+
+Если есть доступ к публичному репозиторию:
 
 ```bash
 mkdir -p /opt && cd /opt

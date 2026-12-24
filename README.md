@@ -121,15 +121,19 @@ backend, фронтенды и ai-agent слушают `127.0.0.1`/внутре�
 1. **DNS.** Добавьте две A-записи на IP сервера и дождитесь обновления:
    `nslookup ritg.example.ru`.
 
-2. **Docker.** Установите Docker Engine и `docker compose` по официальной
-   инструкции <https://docs.docker.com/engine/install/ubuntu/>.
+2. **Docker и unzip.** Установите Docker Engine и `docker compose` по официальной
+   инструкции <https://docs.docker.com/engine/install/ubuntu/>; архив распаковывается
+   через `apt install -y unzip`.
 
-3. **Код.**
+3. **Код.** Проект передаётся архивом `aiplat-docker.zip` (в нём весь код,
+   `compose.yaml`, `compose.prod.yaml`, Dockerfile и `docs/`) или доступом к
+   git-репозиторию:
    ```bash
-   sudo mkdir -p /opt && cd /opt
-   sudo git clone https://github.com/DezzLema/ai-assessment-platform.git aiplat
-   cd aiplat
+   sudo mkdir -p /opt/aiplat && cd /opt/aiplat
+   sudo unzip ~/aiplat-docker.zip           # вариант с архивом
+   # или, если есть доступ к репозиторию: sudo git clone -b main <адрес> .
    ```
+   В архиве нет `.env` и секретов — они создаются на сервере на следующем шаге.
 
 4. **`.env`.**
    ```bash
