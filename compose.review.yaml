@@ -1,0 +1,174 @@
+# Проверочный запуск без сборки: готовые образы из архива
+# aiplat-images-v1.0-review.tar.gz (вложение GitHub-релиза v1.0-review).
+#
+# Windows (PowerShell):
+#   tar -xzf aiplat-images-v1.0-review.tar.gz
+#   docker load -i aiplat-images-v1.0-review.tar
+#   Copy-Item .env.review.example .env
+#   docker compose -f compose.review.yaml up -d
+#
+# Linux/macOS:
+#   tar -xzf aiplat-images-v1.0-review.tar.gz
+#   docker load -i aiplat-images-v1.0-review.tar
+#   cp .env.review.example .env
+#   docker compose -f compose.review.yaml up -d
+#
+# Отличия от compose.yaml только одно: вместо build используются готовые
+# image (собраны из того же коммита, что и тег v1.0-review). Код не нужен,
+# нужны Docker и этот файл с .env.
+name: aiplat
+
+x-restart: &restart
+  restart: unless-stopped
+
+# Общее окружение backend и воркера очереди (как в compose.yaml).
+x-backend-env: &backend-env
+      APP_ENV: ${APP_ENV:-production}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      APP_KEY: ${APP_KEY:-}
+      APP_URL: ${APP_URL:-http://localhost:8000}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001}
+      SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost:3000,localhost:3001,127.0.0.1:3000,127.0.0.1:3001}
+      SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_DATABASE: ${POSTGRES_DB:-assessment}
+      DB_USERNAME: ${POSTGRES_USER:-assessment}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
+      SESSION_DRIVER: file
+      CACHE_STORE: file
+      MAIL_MAILER: smtp
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@example.test}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI Assessment Platform}
+      AI_AGENT_URL: http://ai-agent:8100
+      AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:?Задайте AI_AGENT_TOKEN в .env}
+      LLM_API_URL: ${LLM_API_URL:-https://api.deepseek.com}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
+      MOBILE_DEBUG_CODES: ${MOBILE_DEBUG_CODES:-false}
+      MOBILE_PREPARE_MATERIALS: ${MOBILE_PREPARE_MATERIALS:-true}
+      MOBILE_FIRST_ADMIN_EMAIL: ${MOBILE_FIRST_ADMIN_EMAIL:-admin@ulstu.ru}
+      MOBILE_FIRST_ADMIN_PASSWORD: ${MOBILE_FIRST_ADMIN_PASSWORD:-}
+      QUEUE_CONNECTION: database
+      PHP_CLI_SERVER_WORKERS: "4"
+
+x-frontend: &frontend
+  restart: unless-stopped
+  depends_on:
+    backend:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 15s
+    timeout: 5s
+    retries: 6
+    start_period: 20s
+
+services:
+  db:
+    <<: *restart
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-assessment}
+      POSTGRES_USER: ${POSTGRES_USER:-assessment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-assessment} -d ${POSTGRES_DB:-assessment}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    <<: *restart
+    image: aiplat-backend:latest
+    environment:
+      <<: *backend-env
+    ports:
+      - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - backend_storage:/var/www/html/storage/app
+      - backend_logs:/var/www/html/storage/logs
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "docker/healthcheck.php"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  worker:
+    <<: *restart
+    image: aiplat-worker:latest
+    entrypoint: ["sh", "docker/worker-entrypoint.sh"]
+    command: ["php", "artisan", "queue:work", "--queue=ai,default", "--tries=1", "--timeout=1800", "--sleep=1"]
+    environment:
+      <<: *backend-env
+    volumes:
+      - backend_storage:/var/www/html/storage/app
+      - backend_logs:/var/www/html/storage/logs
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend-ritg:
+    <<: *frontend
+    image: aiplat-frontend-ritg:latest
+    environment:
+      NUXT_PUBLIC_API_BASE: ${PUBLIC_API_BASE:-http://localhost:8000}
+      NUXT_PUBLIC_BRAND: ritg
+    ports:
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_RITG_PORT:-3000}:3000"
+
+  frontend-vt:
+    <<: *frontend
+    image: aiplat-frontend-vt:latest
+    environment:
+      NUXT_PUBLIC_API_BASE: ${PUBLIC_API_BASE:-http://localhost:8000}
+      NUXT_PUBLIC_BRAND: vt
+    ports:
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_VT_PORT:-3001}:3000"
+
+  ai-agent:
+    <<: *restart
+    image: aiplat-ai-agent:latest
+    environment:
+      LLM_API_URL: ${LLM_API_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_JSON_MODE: ${LLM_JSON_MODE:-object}
+      LLM_THINKING: ${LLM_THINKING:-}
+      LLM_MAX_TOKENS_GENERATION: ${LLM_MAX_TOKENS_GENERATION:-8000}
+      AI_LANGUAGE: ${AI_LANGUAGE:-Russian}
+      AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:?Задайте AI_AGENT_TOKEN в .env}
+    expose:
+      - "8100"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  mailpit:
+    <<: *restart
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8026}:8025"
+
+volumes:
+  postgres_data:
+  backend_storage:
+  backend_logs:

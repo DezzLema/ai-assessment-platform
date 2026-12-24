@@ -274,6 +274,7 @@ cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest
 - [`docs/database-schema.md`](docs/database-schema.md) — каноническая схема БД.
 - [`docs/deployment-timeweb.md`](docs/deployment-timeweb.md) — подробное развёртывание на сервере (пример на Timeweb Cloud).
 - [docs/quickstart.md](docs/quickstart.md) — как поднять Docker на новом ноутбуке и собрать APK.
+- [`docs/review-docker.md`](docs/review-docker.md) — запуск готовых образов без сборки (`compose.review.yaml`) — для проверки без исходников.
 - [`docs/release-guide.md`](docs/release-guide.md) — подпись, сборка, чек-лист магазинов.
 - [`docs/repository-branches.md`](docs/repository-branches.md) — как собрана единая ветка.
 - [`frontend/README.md`](frontend/README.md), [`ios/README.md`](ios/README.md), [`backend/README.md`](backend/README.md).
