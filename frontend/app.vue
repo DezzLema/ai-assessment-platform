@@ -157,6 +157,14 @@ const userSearch = ref('')
 const userDialogOpen = ref(false)
 const subjectDialogOpen = ref(false)
 const questionsDialogOpen = ref(false)
+const manualQuestionOpen = ref(false)
+const manualQuestionSaving = ref(false)
+const manualQuestionError = ref('')
+const manualQuestion = reactive({
+  text: '',
+  explanation: '',
+  maxScore: 1,
+})
 const discipline = ref(null)
 const disciplineMaterials = ref([])
 const disciplineLoading = ref(false)
@@ -653,6 +661,67 @@ function openQuestionsFor(subject, assessment) {
   questionsAssessmentId.value = assessment?.id || ''
   questionsDialogOpen.value = true
   loadQuestions(subject.external_id, { assessmentId: assessment?.id || null })
+}
+
+// Сбрасывает форму ручного вопроса.
+function resetManualQuestion() {
+  manualQuestion.text = ''
+  manualQuestion.explanation = ''
+  manualQuestion.maxScore = 1
+  manualQuestionError.value = ''
+}
+
+// Показывает форму нового вопроса.
+function openManualQuestion() {
+  resetManualQuestion()
+  questionsListOpen.value = true
+  manualQuestionOpen.value = true
+}
+
+// Скрывает форму нового вопроса.
+function closeManualQuestion() {
+  manualQuestionOpen.value = false
+  manualQuestionError.value = ''
+}
+
+// Сохраняет вопрос, добавленный вручную.
+async function saveManualQuestion() {
+  const text = manualQuestion.text.trim()
+
+  if (!text) {
+    manualQuestionError.value = 'Введите текст вопроса.'
+    return
+  }
+
+  if (!questionsSubjectId.value || manualQuestionSaving.value) return
+
+  manualQuestionSaving.value = true
+  manualQuestionError.value = ''
+
+  try {
+    await apiRequest(
+      `/api/mobile/admin/subjects/${questionsSubjectId.value}/questions`,
+      {
+        method: 'POST',
+        body: {
+          text,
+          explanation: manualQuestion.explanation.trim() || null,
+          max_score: Number(manualQuestion.maxScore) || 1,
+          ...(questionsAssessmentId.value ? { assessment_id: questionsAssessmentId.value } : {}),
+        },
+      },
+    )
+
+    await loadQuestions(questionsSubjectId.value, {
+      assessmentId: questionsAssessmentId.value || null,
+    })
+    manualQuestionOpen.value = false
+    resetManualQuestion()
+  } catch (error) {
+    manualQuestionError.value = getErrorMessage(error)
+  } finally {
+    manualQuestionSaving.value = false
+  }
 }
 
 // Возвращает форму теста в исходное состояние.
@@ -4641,6 +4710,13 @@ onBeforeUnmount(() => {
                     <div class="bank-questions__actions">
                       <button
                         type="button"
+                        class="secondary-button"
+                        @click="openManualQuestion"
+                      >
+                        Добавить вопрос
+                      </button>
+                      <button
+                        type="button"
                         class="ghost bank-questions__toggle"
                         @click="questionsListOpen = !questionsListOpen"
                       >
@@ -4650,9 +4726,59 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div v-if="questionsListOpen" class="bank-questions__body">
+                    <form
+                      v-if="manualQuestionOpen"
+                      novalidate
+                      class="question-form"
+                      @submit.prevent="saveManualQuestion"
+                    >
+                      <label>
+                        Текст вопроса
+                        <textarea
+                          v-model.trim="manualQuestion.text"
+                          rows="3"
+                          maxlength="20000"
+                          required
+                        />
+                      </label>
+
+                      <label>
+                        Пояснение для проверки
+                        <textarea
+                          v-model.trim="manualQuestion.explanation"
+                          rows="2"
+                          maxlength="20000"
+                        />
+                      </label>
+
+                      <label>
+                        Максимальный балл
+                        <input
+                          v-model.number="manualQuestion.maxScore"
+                          type="number"
+                          min="0.01"
+                          max="1000"
+                          step="0.01"
+                        >
+                      </label>
+
+                      <p v-if="manualQuestionError" class="error" role="alert">
+                        {{ manualQuestionError }}
+                      </p>
+
+                      <div class="button-row">
+                        <button type="submit" :disabled="manualQuestionSaving || busy">
+                          {{ manualQuestionSaving ? 'Сохраняем…' : 'Сохранить вопрос' }}
+                        </button>
+                        <button type="button" class="secondary-button" @click="closeManualQuestion">
+                          Отмена
+                        </button>
+                      </div>
+                    </form>
+
                     <p v-if="!adminQuestions.length" class="muted bank-questions__empty">
-                      В банке пока нет вопросов. Сгенерируйте первые — они появятся здесь
-                      сразу после завершения.
+                      В банке пока нет вопросов. Добавьте вопрос вручную или сгенерируйте их —
+                      они появятся здесь сразу после завершения.
                     </p>
 
                     <details
@@ -6419,6 +6545,21 @@ button.nav-cell,
   justify-content: flex-end;
   gap: 10px;
   margin-left: auto;
+}
+
+.question-form {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 14px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.question-form textarea {
+  resize: vertical;
+  min-height: 72px;
 }
 
 .bank-questions {
