@@ -1,105 +1,98 @@
 # ai-assessment-platform
 
-Платформа аттестации и зачётов: **один backend, одна база данных, три
-платформы** — веб, Android (два приложения: кафедра ВТ и РИТГ) и iOS (два
-бренда из одной кодовой базы). Сервер — единственный источник истины: он
-выдаёт вопросы, считает баллы, проверяет сроки и лимиты, а клиенты показывают
-результат.
+Платформа для зачётов и аттестации. Один Laravel-бэкенд, одна PostgreSQL и несколько клиентов: веб-кабинет, два Android-приложения (кафедра ВТ и РИТГ) и iOS с двумя брендами. Сервер решает, какие вопросы выдать, сколько времени дать на попытку и как считать баллы. Клиенты только показывают интерфейс и отправляют ответы.
 
+Стек: Laravel 12 + Sanctum, Nuxt 3, PostgreSQL 16, Python/FastAPI для ai-agent, Kotlin/Compose для Android, SwiftUI для iOS. Модель работает в облаке через официальный API DeepSeek, локальной модели нет.
+
+## Что нужно для запуска
+
+- Docker Engine или Docker Desktop с плагином compose. Проверить можно так:
+
+```bash
+docker compose version
 ```
-web (Nuxt) ─┐
-Android ВТ ─┼──► Laravel 12 /api (+ /api/mobile) ──► PostgreSQL
-Android РИТГ┤                                        ▲
-iOS ВТ/РИТГ ┘                                        └── ai-agent ──► API DeepSeek
-```
 
-## Что уже работает
+- Свободные порты 3000, 3001, 8000, 8026 и 5433.
+- Ключ DeepSeek, если хочешь, чтобы работала генерация вопросов и проверка ответов. Без ключа остальное приложение запускается и работает.
 
-**Экзамен.** Попытка — это билет из N вопросов (`questions_count`), а не один
-вопрос. Есть «Вопрос N из M», прогресс, навигатор, пропуск и возврат к
-пропущенным, таймер от сервера, автозавершение по времени. Вопросы берутся из
-банка (перемешивание при `shuffle_questions`) или генерируются по материалу
-через ai-agent. Окно доступа (`available_from`/`available_until`), длительность
-и лимит попыток проверяет сервер: обойти сменой часов клиента нельзя.
-Баллы считает сервер (ключевые пункты детерминированно, без пунктов — через
-ai-agent); клиентские оценки игнорируются.
+## Запуск через Docker
 
-**Диалог.** Каждый вопрос, ответ и комментарий модели сохраняются в
-`attempt_messages` и видны студенту, преподавателю и в веб-админке.
-
-**Ошибки.** Пользователь видит только понятные сообщения на русском (без
-`GET http...` и английских текстов Laravel). Технические детали — HTTP-статус,
-машинный код, метод и путь запроса — пишутся в лог для отладки: backend —
-`docker compose logs backend` (Laravel пишет в stderr; при запуске без Docker —
-`storage/logs/laravel.log`), веб — консоль браузера (`[API]`), Android —
-logcat с тегом `AiPlatError`, iOS — unified log (`aiplat`).
-
-**Роли.**
-- *Пользователь/студент* — ФИО, направление, вход по коду из письма, свои
-  попытки, статистика, удаление аккаунта.
-- *Админ* — всё: пользователи, предметы, материалы, вопросы, дедлайн и время,
-  результаты и статистика.
-- *Преподаватель/сотрудник* — то же, кроме создания/удаления предметов,
-  пользователей и смены ролей.
-
-**Данные.** Материал, загруженный в любом клиенте, виден во всех: один банк
-`materials`, одна таблица вопросов, одна история попыток. Изменения подхватываются
-обновлением (веб опрашивает сервер каждые 25 с, Android — при старте и возврате
-в приложение, iOS — pull-to-refresh).
-
-**ИИ.** Модель работает в облаке (OpenAI-совместимый API), локальной модели нет.
-По умолчанию — официальный API DeepSeek; модель задаётся на сервере, в интерфейсе
-она не выбирается. Backend передаёт модель в ai-agent, а промпты и схему проверки
-ai-agent берёт из своего кода. Ключ доступа задаётся только в `.env` (`LLM_API_KEY`):
-в интерфейсе админки и в приложениях он не вводится.
-
-## Структура
-
-| Каталог | Что это |
-|---|---|
-| `backend/` | Laravel 12: `/api` для веба, `/api/mobile` для приложений, Sanctum, роли, экзаменационное ядро, статистика |
-| `frontend/` | Nuxt 3: вход/регистрация, экзамен с прогрессом и пропусками, попытки, админка и панель преподавателя, статистика, голосовой ввод |
-| `ai-agent/` | Python-сервис: нарезка материалов, генерация вопросов и проверка ответов через облачную модель (OpenAI-совместимый API) |
-| `ai-agent/legacy-standalone/` | архив первой автономной итерации ИИ-части (не используется) |
-| `mobile-android/app-vt/` | Android-приложение кафедры ВТ (Kotlin, Compose, Room, Hilt) |
-| `mobile-android/app-ritg/` | Android-приложение РИТГ (аттестация сотрудников) |
-| `ios/` | iOS: два таргета (ВТ и РИТГ), SwiftUI + SwiftData |
-| `docs/` | архитектура, контракт экзамена, схема БД, развёртывание, релиз |
-| `tools/` | вспомогательные скрипты (генерация иконок) |
-| `compose.yaml`, `compose.prod.yaml` | запуск всего стека |
-
-## Быстрый старт
+Сначала скопируй шаблон окружения:
 
 ```bash
 cp .env.example .env
-# в .env задайте POSTGRES_PASSWORD, AI_AGENT_TOKEN и LLM_API_KEY
-# (первые два: openssl rand -hex 24; LLM_API_KEY — ключ DeepSeek:
-#  platform.deepseek.com → API keys, строка sk-...)
-docker compose up --build
 ```
 
-- веб РИТГ: <http://localhost:3000>, веб кафедры ВТ: <http://localhost:3001>
-- API: <http://localhost:8000/api/health>
-- почта (mailpit): <http://localhost:8026> — письма с кодами подтверждения
-- воркер очереди (`worker`) — фоновая генерация вопросов: её можно запустить
-  и закрыть экран/приложение, задача продолжится на сервере
-- PostgreSQL: `localhost:5433` (наружу не публикуется)
+На Windows в PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Открой `.env` и заполни обязательные значения:
+
+- `POSTGRES_PASSWORD` — пароль базы. Сгенерировать: `openssl rand -hex 24`.
+- `AI_AGENT_TOKEN` — внутренний токен между backend и ai-agent. Тоже можно сгенерировать через `openssl rand -hex 24`.
+- `LLM_API_KEY` — ключ DeepSeek вида `sk-...`. Если оставить пустым, приложение запустится, но генерация и проверка через ИИ работать не будут.
+
+Остальные переменные уже имеют значения по умолчанию. Для локального запуска их можно не трогать.
+
+Подними стек:
+
+```bash
+docker compose up --build -d
+```
+
+Первая сборка занимает примерно 5–15 минут: собираются backend, frontend и ai-agent, ставятся зависимости. Посмотреть, что происходит:
+
+```bash
+docker compose logs -f backend
+```
+
+Дождись, пока контейнеры станут healthy:
+
+```bash
+docker compose ps
+```
+
+После запуска открываются:
+
+- веб РИТГ: http://localhost:3000
+- веб кафедры ВТ: http://localhost:3001
+- API: http://localhost:8000/api/health
+- Mailpit с письмами: http://localhost:8026
+- PostgreSQL: localhost:5433
+
+Поднимается семь контейнеров: `db`, `backend`, `worker`, `frontend-ritg`, `frontend-vt`, `ai-agent` и `mailpit`. `worker` нужен для фоновой генерации вопросов: задачу можно запустить, закрыть браузер или приложение, а она продолжит выполняться на сервере.
 
 При первом старте backend применяет миграции и создаёт двух администраторов:
-`admin@ritg.ru` (РИТГ) и `admin@ulstu.ru` (ВТ). Пароль у обоих по умолчанию —
-**`Admin12345`**, его нужно сменить после первого входа. Переопределить
-адреса и пароли можно через `RITG_ADMIN_EMAIL`/`RITG_ADMIN_PASSWORD` и
-`MOBILE_FIRST_ADMIN_EMAIL`/`MOBILE_FIRST_ADMIN_PASSWORD`. `APP_KEY` генерируется
-один раз и сохраняется в томе, поэтому сессии не теряются при рестартах.
 
-### Реальная почта вместо mailpit
+- `admin@ritg.ru` / `Admin12345`
+- `admin@ulstu.ru` / `Admin12345`
 
-По умолчанию письма с кодами складываются в mailpit. Чтобы они уходили на настоящую почту, нужен SMTP-доступ провайдера (обычно логин — полный адрес почты, пароль — пароль приложения).
+Пароль у обоих стандартный, после первого входа его лучше сменить. Почта и пароль задаются в `.env` переменными `RITG_ADMIN_EMAIL`, `RITG_ADMIN_PASSWORD`, `MOBILE_FIRST_ADMIN_EMAIL`, `MOBILE_FIRST_ADMIN_PASSWORD`. Сид выполняется при каждом старте backend, но новых админов создаёт только если таких адресов ещё нет. Если поменять пароль в `.env` после первого запуска, у существующего админа он не изменится — нужно менять в базе или пересоздавать её.
 
-В `.env` раскомментируйте и заполните блок почты:
+Остановить стек:
+
+```bash
+docker compose down
+```
+
+Остановить и удалить базу вместе с данными:
+
+```bash
+docker compose down -v
+```
+
+Второе делать только если действительно нужна чистая база: при следующем старте всё создастся заново, включая администраторов.
+
+## Почта
+
+Для локальной разработки письма никуда не уходят. Их складывает Mailpit, поэтому коды подтверждения смотри на http://localhost:8026. Это удобно и не требует SMTP.
+
+Если нужна настоящая отправка, заполни в `.env` блок `MAIL_*`. Для Яндекс 360 это выглядит так:
 
 ```env
-MAIL_MAILER=smtp
 MAIL_HOST=smtp.yandex.ru
 MAIL_PORT=465
 MAIL_USERNAME=robot@your-domain.ru
@@ -109,222 +102,127 @@ MAIL_FROM_ADDRESS=robot@your-domain.ru
 MAIL_FROM_NAME=AI Assessment Platform
 ```
 
-Перезапустите backend и worker: `docker compose up -d --force-recreate backend worker`. Контейнер `mailpit` при этом больше не нужен, его можно остановить (`docker compose stop mailpit`).
+Пароль нужен именно от приложения, а не от почтового ящика. После изменения перезапусти backend и worker:
 
-Проверка: `docker compose exec backend php artisan mail:test you@example.ru`. Письмо должно прийти на указанный адрес; затем можно проверить регистрацию на сайте. Если команда пишет ошибку SMTP, смотрите текст ошибки в выводе и `docker compose logs backend`.
-
-Примеры провайдеров:
-
-- Яндекс 360: `smtp.yandex.ru`, порт 465, `MAIL_SCHEME=smtps`, логин — адрес целиком, пароль — пароль приложения из Яндекс ID (Безопасность → Пароли приложений), двухфакторная аутентификация должна быть включена.
-- Mail.ru: `smtp.mail.ru`, порт 465, пароль приложения.
-- Gmail: `smtp.gmail.com`, порт 465, пароль приложения (нужна двухфакторная аутентификация).
-- Корпоративная или университетская почта: запросите у администратора SMTP-сервер, порт, логин и пароль; часто требуется, чтобы исходящий адрес был в разрешённых.
-
-Адрес в `MAIL_FROM_ADDRESS` должен совпадать с разрешённым адресом отправителя у провайдера, иначе письма будут отклоняться. Для домена желательно настроить SPF/DKIM, иначе письма могут попасть в спам.
-
-Без Docker (PHP 8.4 + SQLite, Node 20+):
-
-```powershell
-cd backend; copy .env.example .env; php artisan key:generate; php artisan migrate:fresh --seed; php artisan serve
-cd frontend; npm ci; $env:NUXT_PUBLIC_API_BASE='http://127.0.0.1:8000'; $env:NUXT_PUBLIC_BRAND='ritg'; npm run dev
+```bash
+docker compose up -d --force-recreate backend worker
 ```
 
-Для второго бренда запустите Nuxt ещё раз с `NUXT_PUBLIC_BRAND='vt'` и
-`--port 3001`: один процесс обслуживает один бренд.
+Проверить отправку можно командой:
+
+```bash
+docker compose exec backend php artisan mail:test you@example.ru
+```
+
+Если письмо не пришло, сначала смотри вывод команды и `docker compose logs backend`, потом папку «Спам». Для своего домена лучше настроить SPF и DKIM, иначе письма часто попадают в спам.
+
+## ИИ
+
+Ключ DeepSeek задаётся только в `.env`:
+
+```env
+LLM_API_URL=https://api.deepseek.com
+LLM_API_KEY=sk-...
+LLM_MODEL=deepseek-flash
+```
+
+В интерфейсе ключ не вводится и в клиенты не передаётся. После изменения ключа перезапусти ai-agent и backend:
+
+```bash
+docker compose up -d --force-recreate ai-agent backend worker
+```
+
+Проверка ai-agent:
+
+```bash
+docker compose exec ai-agent python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8100/health').read().decode())"
+```
+
+В ответе должно быть `"configured": true`. Если `false`, ключ не подхватился или контейнер не перезапустился.
 
 ## Развёртывание на сервере
 
-Весь стек поднимается на одном Linux-сервере через `docker compose`: PostgreSQL,
-backend, воркер очереди, ai-agent, два веб-фронтенда (РИТГ и ВТ) и Caddy с
-автоматическим HTTPS. Наружу открываются только порты 80 и 443; PostgreSQL,
-backend, фронтенды и ai-agent слушают `127.0.0.1`/внутреннюю Docker-сеть.
-Подробный пошаговый вариант с примером на Timeweb Cloud —
-[`docs/deployment-timeweb.md`](docs/deployment-timeweb.md).
+Для production нужен Linux-сервер с Docker, два домена и открытые порты 80 и 443. Caddy сам получит HTTPS-сертификаты, остальные сервисы наружу не публикуются.
 
-### Что нужно до начала
+Минимальный порядок такой:
 
-- сервер с Linux (например, Ubuntu 24.04), 4–8 vCPU, 8–16 ГБ RAM, 160 ГБ диска;
-- Docker Engine и плагин `docker compose` (проверка: `docker compose version`);
-- два домена (например `ritg.example.ru` и `vt.example.ru`) с A-записями на
-  IP сервера — Caddy получит на них сертификаты Let's Encrypt. Сценарий из
-  `compose.prod.yaml` рассчитан именно на два домена;
-- исходящий HTTPS на `api.deepseek.com:443` — официальный API DeepSeek;
-- ключ DeepSeek: `platform.deepseek.com` → **API keys** → строка `sk-...`;
-  пополнить баланс там можно зарубежной картой или через Alipay/WeChat;
-- SMTP-доступ для писем с кодами подтверждения (например, Яндекс 360:
-  `smtp.yandex.ru`, порт 465, SSL, пароль приложения). Без почты регистрация и
-  подтверждение адресов не работают.
+1. Направь A-записи обоих доменов на IP сервера.
+2. Скопируй проект на сервер и создай `.env` из `.env.example`.
+3. Заполни в `.env`:
+   - `RITG_DOMAIN`, `VT_DOMAIN` — домены без `https://`;
+   - `ACME_EMAIL` — почта для Let's Encrypt;
+   - `APP_URL`, `FRONTEND_URL` — `https://` и домен РИТГ;
+   - `CORS_ALLOWED_ORIGINS` — оба домена через запятую;
+   - `SANCTUM_STATEFUL_DOMAINS` — оба домена без `https://`;
+   - `POSTGRES_PASSWORD`, `AI_AGENT_TOKEN`, `LLM_API_KEY`;
+   - `MAIL_*` — реальный SMTP;
+   - `MOBILE_DEBUG_CODES=false`.
+4. Открой только 22, 80 и 443. Порты 3000, 3001, 8000, 5433 и 8026 наружу не выставляй.
+5. Запусти:
 
-### Шаги
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+```
 
-1. **DNS.** Добавьте две A-записи на IP сервера и дождитесь обновления:
-   `nslookup ritg.example.ru`.
+Проверка:
 
-2. **Docker и unzip.** Установите Docker Engine и `docker compose` по официальной
-   инструкции <https://docs.docker.com/engine/install/ubuntu/>; архив распаковывается
-   через `apt install -y unzip`.
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml ps
+curl https://<домен-ритг>/api/health
+```
 
-3. **Код.** Проект передаётся архивом `aiplat-docker.zip` (в нём весь код,
-   `compose.yaml`, `compose.prod.yaml`, Dockerfile и `docs/`) или доступом к
-   git-репозиторию:
-   ```bash
-   sudo mkdir -p /opt/aiplat && cd /opt/aiplat
-   sudo unzip ~/aiplat-docker.zip           # вариант с архивом
-   # или, если есть доступ к репозиторию: sudo git clone -b main <адрес> .
-   ```
-   В архиве нет `.env` и секретов — они создаются на сервере на следующем шаге.
+Ожидаемый ответ: `{"status":"ok","service":"ai-assessment-platform"}`.
 
-4. **`.env`.**
-   ```bash
-   cp .env.example .env
-   nano .env
-   ```
-   Обязательно заполните:
+Подробная инструкция с примером на Timeweb Cloud, обновлением и бэкапами лежит в [docs/deployment-timeweb.md](docs/deployment-timeweb.md).
 
-   | Переменная | Значение |
-   |---|---|
-   | `RITG_DOMAIN`, `VT_DOMAIN` | домены брендов **без** `https://` |
-   | `ACME_EMAIL` | e-mail для Let's Encrypt |
-   | `APP_ENV=production`, `APP_DEBUG=false` | как в шаблоне |
-   | `APP_URL`, `FRONTEND_URL` | `https://<домен РИТГ>` |
-   | `CORS_ALLOWED_ORIGINS` | `https://<домен РИТГ>,https://<домен ВТ>` |
-   | `SANCTUM_STATEFUL_DOMAINS` | `<домен РИТГ>,<домен ВТ>` (без `https://`) |
-   | `POSTGRES_PASSWORD` | `openssl rand -hex 24` |
-   | `AI_AGENT_TOKEN` | `openssl rand -hex 24` |
-   | `LLM_API_KEY` | ключ DeepSeek `sk-...` (задаётся только здесь) |
-   | `LLM_API_URL`, `LLM_MODEL` | уже стоят `https://api.deepseek.com` и `deepseek-flash` |
-   | `MAIL_*` | реальный SMTP: хост, порт, логин, пароль, encryption |
-   | `MOBILE_DEBUG_CODES=false` | в production коды не должны возвращаться в API |
-   | `RITG_ADMIN_EMAIL`, `RITG_ADMIN_PASSWORD` | администратор РИТГ; по умолчанию `admin@ritg.ru` / `Admin12345` |
-   | `MOBILE_FIRST_ADMIN_EMAIL`, `MOBILE_FIRST_ADMIN_PASSWORD` | администратор ВТ; по умолчанию `admin@ulstu.ru` / `Admin12345` |
+## Запуск без Docker
 
-   `APP_KEY` можно не заполнять: при `APP_ENV=production` контейнер создаст
-   его один раз и сохранит в томе `backend_storage` — сессии не потеряются при
-   рестартах.
-
-5. **Файрвол.** Откройте только 22, 80 и 443 (`ufw allow 22/tcp && ufw allow
-   80/tcp && ufw allow 443/tcp && ufw enable`). Порты 3000/3001/8000/5433/8026
-   не публикуйте.
-
-6. **Запуск.** Первая сборка занимает 5–15 минут:
-   ```bash
-   docker compose -f compose.yaml -f compose.prod.yaml up -d --build
-   ```
-   Контейнер `backend` при старте применит миграции и создаст двух
-   администраторов: `admin@ritg.ru` (РИТГ) и `admin@ulstu.ru` (ВТ). Пароль по
-   умолчанию у обоих — `Admin12345`; смените его после первого входа.
-   Существующие учётные записи сид не перезаписывает.
-
-7. **Проверка.**
-   ```bash
-   docker compose -f compose.yaml -f compose.prod.yaml ps
-   curl https://ritg.example.ru/api/health
-   ```
-   Ожидаемый ответ `/api/health`: `{"status":"ok","service":"ai-assessment-platform"}`.
-   Затем откройте `https://ritg.example.ru` и `https://vt.example.ru`. Вход:
-   `admin@ritg.ru` / `admin@ulstu.ru`, пароль `Admin12345`. База общая, поэтому
-   оба администратора технически могут войти на любой бренд. Смените пароли
-   после первого входа.
-
-8. **Проверка ИИ.**
-   ```bash
-   docker compose -f compose.yaml -f compose.prod.yaml logs ai-agent
-   docker compose -f compose.yaml -f compose.prod.yaml exec ai-agent \
-     python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8100/health').read().decode())"
-   ```
-   В `/health` должно быть `"configured": true` и `"provider": "api.deepseek.com"`.
-   После этого создайте тестовый вопрос в админке. Ошибки «не задан ключ
-   облачной модели» или 503 означают, что `LLM_API_KEY` не задан/неверен или
-   контейнер не перезапущен (`docker compose ... up -d ai-agent`). Проверить
-   ключ без сервера можно так: `LLM_API_KEY=sk-... python tools/check_cloud_ai.py`.
-
-9. **Клиенты к серверу.** APK для телефонов собирайте с адресом своего домена:
-   ```bash
-   cd mobile-android/app-vt
-   ./gradlew :app:assembleRelease -PAPI_BASE_URL=https://<домен бренда>
-   ```
-   Android release работает только по HTTPS; подпись — по
-   [`docs/release-guide.md`](docs/release-guide.md), для iOS адрес задаётся
-   через `API_BASE_URL` (см. [`ios/README.md`](ios/README.md)). Приложения из
-   магазинов должны указывать на тот же домен.
-
-10. **Обновление и обслуживание.**
-    ```bash
-    git pull
-    docker compose -f compose.yaml -f compose.prod.yaml up -d --build
-
-    # бэкап базы
-    docker compose -f compose.yaml -f compose.prod.yaml exec -T db \
-      pg_dump -U assessment assessment > /root/aiplat-$(date +%F).sql
-    ```
-    Логи: `docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 backend`.
-    Если сервер во внутренней сети без доменов, HTTPS через Caddy не заработает:
-    понадобится отдельная схема (свой сертификат или HTTP, адреса API и cookie —
-    `SESSION_SECURE_COOKIE=false`). Стандартный сценарий из `compose.prod.yaml`
-    рассчитан на два домена с публичным DNS.
-
-## Клиенты
-
-### Веб
-
-Один деплой — один бренд: `NUXT_PUBLIC_BRAND=ritg` (сотрудники) или `vt`
-(студенты). Бренд задаёт подписи, оформление и терминологию и в интерфейсе не
-переключается. В `compose.yaml` из одного образа поднимаются два независимых
-сервиса — `frontend-ritg` (порт 3000) и `frontend-vt` (порт 3001).
-
-### Android
+Если нужно править код и не хочется каждый раз собирать контейнеры, можно поднять backend и frontend отдельно. Нужны PHP 8.4, Composer, Node 20+ и SQLite.
 
 ```powershell
-cd mobile-android/app-vt            # или app-ritg
-.\gradlew.bat :app:assembleDebug -PAPI_BASE_URL=http://10.0.2.2:8000
+cd backend
+Copy-Item .env.example .env
+php artisan key:generate
+php artisan migrate:fresh --seed
+php artisan serve
 ```
 
-`10.0.2.2` — хост-машина для эмулятора. Для устройства: `adb reverse tcp:8000
-tcp:8000` и `-PAPI_BASE_URL=http://127.0.0.1:8000`. Релиз — только HTTPS,
-подпись настраивается через `keystore.properties` (см. `docs/release-guide.md`).
+Второй терминал:
 
-### iOS
-
-```bash
-docker compose up --build
-open ios/AssessmentApp.xcodeproj   # macOS + Xcode
-# схема AssessmentApp_VT или AssessmentApp_RITG → Run
+```powershell
+cd frontend
+npm ci
+$env:NUXT_PUBLIC_API_BASE='http://127.0.0.1:8000'
+$env:NUXT_PUBLIC_BRAND='ritg'
+npm run dev
 ```
 
-Debug ходит на `http://127.0.0.1:8000`, Release — на прод-домен бренда
-(`API_BASE_URL`). Подробности — [`ios/README.md`](ios/README.md).
+Для бренда ВТ запусти Nuxt ещё раз с `NUXT_PUBLIC_BRAND='vt'` на порту 3001. Один процесс обслуживает один бренд, в интерфейсе бренд не переключается.
 
-## Проверки
+## Структура проекта
 
-```bash
-cd backend && php artisan test
-cd frontend && npm run build                       # один образ на оба бренда
-cd mobile-android/app-vt && ./gradlew :app:testDebugUnitTest
-cd mobile-android/app-ritg && ./gradlew :app:testDebugUnitTest
-```
+- `backend/` — Laravel: API для веба и мобильных клиентов, роли, экзаменационная логика, статистика.
+- `frontend/` — Nuxt: вход, регистрация, экзамен, попытки, админка и панель преподавателя.
+- `ai-agent/` — Python-сервис: нарезка материалов, генерация вопросов, проверка ответов через облачную модель.
+- `mobile-android/app-vt/` — Android-приложение кафедры ВТ.
+- `mobile-android/app-ritg/` — Android-приложение РИТГ.
+- `ios/` — iOS-приложение с двумя таргетами.
+- `docs/` — архитектура, контракт экзамена, схема базы, развёртывание, релиз.
+- `compose.yaml`, `compose.prod.yaml` — локальный и production-запуск.
 
-`ExamFlowTest` проверяет билет из N вопросов, пропуск и возврат, завершение,
-окно доступа, лимит попыток и серверный пересчёт; `MobileIntegrationTest` —
-связку «Android/iOS ↔ веб»: созданное на телефоне видно в вебе и наоборот,
-материалы, вопросы, статистика, удаление аккаунта.
+## Роли
+
+- Студент видит свои предметы, попытки и статистику. Регистрируется сам по коду из письма.
+- Преподаватель или сотрудник может создавать вопросы и материалы внутри предмета, редактировать предмет, смотреть результаты.
+- Администратор может всё: пользователи, роли, предметы, тесты, вопросы, материалы, результаты.
 
 ## Документация
 
-- [`docs/architecture.md`](docs/architecture.md) — как связаны клиенты, где источник истины.
-- [`docs/exam-flow.md`](docs/exam-flow.md) — контракт экзамена (вопросы, пропуски, сроки, оценка, API).
-- [`docs/mobile-web-integration.md`](docs/mobile-web-integration.md) — мобильный API, кэш, роли.
-- [`docs/database-schema.md`](docs/database-schema.md) — каноническая схема БД.
-- [`docs/deployment-timeweb.md`](docs/deployment-timeweb.md) — подробное развёртывание на сервере (пример на Timeweb Cloud).
-- [docs/quickstart.md](docs/quickstart.md) — как поднять Docker на новом ноутбуке и собрать APK.
-- [`docs/review-docker.md`](docs/review-docker.md) — запуск готовых образов без сборки (`compose.review.yaml`) — для проверки без исходников.
-- [`docs/release-guide.md`](docs/release-guide.md) — подпись, сборка, чек-лист магазинов.
-- [`docs/repository-branches.md`](docs/repository-branches.md) — как собрана единая ветка.
-- [`frontend/README.md`](frontend/README.md), [`ios/README.md`](ios/README.md), [`backend/README.md`](backend/README.md).
-
-## Что осталось за рамками кода
-
-Юридические документы (политика конфиденциальности, согласия, 152-ФЗ),
-заполнение карточек магазинов (Data safety, App Privacy, возрастной рейтинг,
-скриншоты), публикация в RuStore/App Store/Google Play и прогон «в бою» —
-отдельный этап. Технически приложения к этому готовы: подпись, иконки,
-privacy manifest, удаление аккаунта и запрос микрофона на месте.
+- [docs/architecture.md](docs/architecture.md) — как устроены клиенты и backend.
+- [docs/exam-flow.md](docs/exam-flow.md) — контракт экзамена.
+- [docs/mobile-web-integration.md](docs/mobile-web-integration.md) — мобильный API и синхронизация.
+- [docs/database-schema.md](docs/database-schema.md) — схема базы.
+- [docs/deployment-timeweb.md](docs/deployment-timeweb.md) — развёртывание на сервере.
+- [docs/quickstart.md](docs/quickstart.md) — быстрый запуск на новом компьютере.
+- [docs/review-docker.md](docs/review-docker.md) — запуск готовых образов без сборки.
+- [docs/release-guide.md](docs/release-guide.md) — подпись и сборка мобильных приложений.
