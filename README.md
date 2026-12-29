@@ -30,8 +30,9 @@ ai-agent); клиентские оценки игнорируются.
 **Ошибки.** Пользователь видит только понятные сообщения на русском (без
 `GET http...` и английских текстов Laravel). Технические детали — HTTP-статус,
 машинный код, метод и путь запроса — пишутся в лог для отладки: backend —
-`storage/logs/laravel.log` (`API error`), веб — консоль браузера (`[API]`),
-Android — logcat с тегом `AiPlatError`, iOS — unified log (`aiplat`).
+`docker compose logs backend` (Laravel пишет в stderr; при запуске без Docker —
+`storage/logs/laravel.log`), веб — консоль браузера (`[API]`), Android —
+logcat с тегом `AiPlatError`, iOS — unified log (`aiplat`).
 
 **Роли.**
 - *Пользователь/студент* — ФИО, направление, вход по коду из письма, свои
