@@ -3,15 +3,11 @@
 use App\Models\PromptTemplate;
 use Illuminate\Database\Migrations\Migration;
 
-/**
- * Подтягивает активный промпт проверки ответов к новой модели оценки.
- *
- * Файл engine/prompts.py задаёт системный промпт по умолчанию, но админский
- * prompt из prompt_versions имеет приоритет. Без этой миграции production
- * продолжает использовать старую короткую инструкцию из базы.
- */
+// Подтягивает промпт проверки ответов из database/prompts к новой модели оценки.
+// Админский промпт из prompt_versions важнее дефолтного из engine/prompts.py.
 return new class extends Migration
 {
+    // Создаём новую активную версию промпта
     public function up(): void
     {
         $path = database_path('prompts/answer_evaluation.txt');
@@ -48,8 +44,8 @@ return new class extends Migration
         ]);
     }
 
+    // Откат не нужен: история версий остаётся, промпт меняется вручную
     public function down(): void
     {
-        // История версий сохраняется, откат промпта выполняется вручную.
     }
 };

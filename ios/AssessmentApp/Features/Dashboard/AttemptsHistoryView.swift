@@ -1,5 +1,6 @@
 import SwiftUI
 
+// История попыток студента.
 struct AttemptsHistoryView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @State private var attempts: [StudentAttemptRecord] = []
@@ -8,13 +9,14 @@ struct AttemptsHistoryView: View {
     
     private let sessionService = RemoteTestSessionService.shared
     
-    /// Средний балл считаем только по попыткам, которые сервер уже оценил.
+    // Средний балл только по оценённым попыткам.
     var averageScore: Int? {
         let scored = attempts.compactMap { $0.score }
         guard !scored.isEmpty else { return nil }
         return scored.reduce(0, +) / scored.count
     }
     
+    // Сводка и список попыток.
     var body: some View {
         Group {
                 if isLoading && attempts.isEmpty {
@@ -35,7 +37,7 @@ struct AttemptsHistoryView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            // Сводная карточка статистики
+                            // Сводка по попыткам.
                             HStack(spacing: 12) {
                                 StatSummaryBox(
                                     title: "Всего попыток",
@@ -74,6 +76,7 @@ struct AttemptsHistoryView: View {
             }
     }
     
+    // Загружает историю попыток.
     private func loadAttempts() async {
         isLoading = true
         errorMessage = nil
@@ -86,12 +89,14 @@ struct AttemptsHistoryView: View {
     }
 }
 
+// Плитка со сводкой.
 private struct StatSummaryBox: View {
     @EnvironmentObject var themeManager: ThemeManager
     let title: String
     let value: String
     let icon: String
     
+    // Заголовок, значение и иконка.
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -110,10 +115,12 @@ private struct StatSummaryBox: View {
     }
 }
 
+// Карточка одной попытки.
 private struct AttemptHistoryCard: View {
     @EnvironmentObject var themeManager: ThemeManager
     let record: StudentAttemptRecord
     
+    // Предмет, балл, оценка и краткий итог.
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {

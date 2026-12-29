@@ -13,15 +13,11 @@ use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
-    /** Стандартный пароль администраторов при первом запуске. */
+    // Пароль администраторов при первом запуске
     private const DEFAULT_ADMIN_PASSWORD = 'Admin12345';
 
-    /**
-     * Инициализация экземпляра (docs/database-schema.md §9).
-     *
-     * Сид идемпотентен: повторный запуск не перезаписывает пароль
-     * и отредактированные промпты.
-     */
+    // Инициализация базы (docs/database-schema.md §9). Сид идемпотентен:
+    // повторный запуск не перезаписывает пароли и отредактированные промпты.
     public function run(): void
     {
         $this->seedDirections();
@@ -30,6 +26,7 @@ class DatabaseSeeder extends Seeder
         $this->seedPrompts();
     }
 
+    // Направления подготовки
     private function seedDirections(): void
     {
         $directions = [
@@ -51,6 +48,7 @@ class DatabaseSeeder extends Seeder
         }
     }
 
+    // Администраторы из конфига mobile.seed_admins
     private function seedAdmin(): void
     {
         foreach ((array) config('mobile.seed_admins', []) as $definition) {
@@ -105,14 +103,10 @@ class DatabaseSeeder extends Seeder
         }
     }
 
+    // Модели ИИ в облаке. model_key — имя модели у провайдера, его же backend
+    // передаёт в ai-agent при генерации и проверке ответов
     private function seedAiModels(): void
     {
-        /*
-         * ИИ работает в облаке (OpenAI-совместимый API), локальной Ollama нет.
-         * model_key — имя модели у провайдера; его же backend передаёт в
-         * ai-agent при генерации вопросов и проверке ответов.
-         * По умолчанию — официальный DeepSeek API (LLM_API_URL/LLM_MODEL в .env).
-         */
         $modelKey = (string) env('LLM_MODEL', 'deepseek-flash');
         $provider = parse_url((string) env('LLM_API_URL', 'https://api.deepseek.com'), PHP_URL_HOST) ?: 'cloud';
 
@@ -139,7 +133,7 @@ class DatabaseSeeder extends Seeder
             AiModel::updateOrCreate(['code' => $model['code']], $model + ['is_active' => true]);
         }
 
-        // Настройки указывают на удалённые локальные модели — переводим на облако.
+        // Настройки ссылаются на удалённые локальные модели — переводим на облако
         foreach (['generation' => 'cloud-generator', 'evaluation' => 'cloud-evaluator'] as $purpose => $code) {
             $setting = AiModelSetting::where('purpose', $purpose)
                 ->where('is_active', true)
@@ -164,12 +158,13 @@ class DatabaseSeeder extends Seeder
             ]);
         }
 
-        // Локальные модели прошлой версии больше не используются.
+        // Локальные модели прошлой версии больше не нужны
         AiModel::where('provider', 'ollama')
             ->orWhereIn('code', ['mock-generator', 'mock-evaluator'])
             ->delete();
     }
 
+    // Базовые промпты генерации и проверки ответов
     private function seedPrompts(): void
     {
         $prompts = [
@@ -201,8 +196,8 @@ class DatabaseSeeder extends Seeder
             ],
         ];
 
-        // Для существующей установки промпты обновляются миграциями,
-        // для чистой установки берём те же файлы, что и ai-agent.
+        // На существующей установке промпты обновляются миграциями,
+        // на чистой берём те же файлы, что и ai-agent
         $promptFiles = [
             'answer_evaluation' => 'prompts/answer_evaluation.txt',
             'question_generation' => 'prompts/question_generation.txt',
@@ -249,11 +244,8 @@ class DatabaseSeeder extends Seeder
         $this->upgradeGenerationPrompt();
     }
 
-    /**
-     * Обновить промпт генерации, если в базе остался старый шаблон:
-     * он просил «вопрос по фрагменту», из-за чего модель спрашивала о самом
-     * тексте. Правки администратора при этом не затрагиваются.
-     */
+    // Меняет старый промпт генерации, который просил вопрос «по фрагменту».
+    // Правки администратора не затрагиваются.
     private function upgradeGenerationPrompt(): void
     {
         $template = PromptTemplate::where('code', 'question_generation')->first();

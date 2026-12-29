@@ -82,34 +82,29 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
-/** Результат обращения к серверу. */
+// Результат обращения к серверу.
 sealed interface RemoteResult<out T> {
     data class Success<T>(val value: T) : RemoteResult<T>
 
-    /** [network] = true, если сервер недоступен и имеет смысл локальный fallback. */
+    // network = true, если сервер недоступен и есть смысл в локальном fallback.
     data class Failure(val message: String, val network: Boolean = false) :
         RemoteResult<Nothing>
 
-    /** Сервер не настроен/нет токена: работаем как офлайн-приложение. */
+    // Сервер не настроен или нет токена: работаем как офлайн.
     data class Skipped(val reason: String = "Нет активной серверной сессии") :
         RemoteResult<Nothing>
 }
 
-/** Ответ на запрос кода регистрации (в dev-режиме сервер возвращает код). */
+// Ответ на запрос кода регистрации, в dev-режиме сервер возвращает код.
 data class RegistrationCode(
     val debugCode: String?,
     val message: String
 )
 
-/**
- * Мост между Android и Laravel-бэкендом.
- *
- * Схема работы:
- *  - админские изменения сначала уходят на сервер, затем сохраняются в Room;
- *  - при входе/старте приложение забирает bootstrap (предметы, вопросы, ИИ)
- *    и список пользователей, чтобы локальный кэш совпадал с веб-админкой;
- *  - завершённые попытки отправляются на сервер и помечаются syncedAt.
- */
+// Мост между Android и Laravel-бэкендом.
+// Админские изменения сначала уходят на сервер, потом пишутся в Room.
+// На старте забираем bootstrap и пользователей, чтобы кэш совпадал с веб-админкой.
+// Завершённые попытки отправляем на сервер и помечаем syncedAt.
 class MobileSyncRepository(
     private val api: MobileApi,
     private val tokenStore: TokenStore,
@@ -127,8 +122,10 @@ class MobileSyncRepository(
     private val generationJobStore: GenerationJobStore
 ) {
 
+    // Есть ли токен, то есть можно ли работать с сервером.
     fun hasSession(): Boolean = tokenStore.hasToken()
 
+    // Вход через сервер.
     suspend fun login(email: String, password: String): RemoteResult<UserEntity> =
         try {
             val response = api.login(
@@ -148,6 +145,7 @@ class MobileSyncRepository(
             mapError(e)
         }
 
+    // Запрашивает код регистрации на почту.
     suspend fun requestRegistrationCode(email: String): RemoteResult<RegistrationCode> =
         try {
             val response = api.requestCode(
@@ -163,6 +161,7 @@ class MobileSyncRepository(
             mapError(e)
         }
 
+    // Подтверждает регистрацию кодом из письма.
     suspend fun verifyRegistration(
         fullName: String,
         email: String,
@@ -202,17 +201,14 @@ class MobileSyncRepository(
         generationJobStore.clearAll()
     }
 
-    /**
-     * Удаление аккаунта: сначала сервер, потом локальная очистка.
-     * Если сервер недоступен или отказал, аккаунт остаётся — клиент не «удаляет» его
-     * только у себя, иначе данные разъедутся с остальными клиентами.
-     */
+    // Удаление аккаунта: сначала сервер, потом локальная очистка. Если сервер
+    // отказал, аккаунт остаётся, иначе данные разъедутся с другими клиентами.
     suspend fun deleteAccount(): RemoteResult<Unit> = authorizedCall {
         api.deleteAccount(buildJsonObject { })
         Unit
     }
 
-    /** Материалы предмета или конкретного теста с сервера. */
+    // Материалы предмета или конкретного теста с сервера.
     suspend fun pullSubjectMaterials(
         subjectId: String,
         assessmentId: String? = null
@@ -253,10 +249,8 @@ class MobileSyncRepository(
         Unit
     }
 
-    /**
-     * Скачивает материал с сервера в приватное хранилище приложения.
-     * Возвращает файл, готовый к открытию через FileProvider.
-     */
+    // Скачивает материал с сервера в приватное хранилище.
+    // Возвращает файл, готовый к открытию через FileProvider.
     suspend fun downloadMaterial(material: MaterialEntity): RemoteResult<java.io.File> =
         authorizedCall {
             val target = materialStorage.newFileFor(material.subjectId, material.originalName)
@@ -281,7 +275,7 @@ class MobileSyncRepository(
             target
         }
 
-    /** Вызывается при старте: подтянуть серверные данные и дослать попытки. */
+    // Вызывается при старте: подтянуть серверные данные и дослать попытки.
     suspend fun refresh(): RemoteResult<Unit> {
         if (!tokenStore.hasToken()) {
             return RemoteResult.Skipped()
@@ -304,18 +298,21 @@ class MobileSyncRepository(
         }
     }
 
-    // --- Подтягивание серверного состояния ---
+    // Подтягивание серверного состояния.
 
+    // Забирает bootstrap и раскладывает его по таблицам.
     private suspend fun pullBootstrapInternal(): BootstrapDto {
         val bootstrap = api.bootstrap().data
         applyBootstrap(bootstrap)
         return bootstrap
     }
 
+    // Список пользователей для админки.
     suspend fun pullAdminUsers(): RemoteResult<List<UserDto>> = authorizedCall {
         pullAdminUsersInternal()
     }
 
+    // Забирает пользователей и обновляет локальные копии.
     private suspend fun pullAdminUsersInternal(): List<UserDto> {
         val users = api.adminUsers().data
         users.forEach { applyUser(it) }
@@ -340,18 +337,14 @@ class MobileSyncRepository(
         return users
     }
 
-    /** Попытки с сервера: админка показывает и то, что студент прошёл в вебе. */
+    // Попытки с сервера: админка видит и то, что студент прошёл в вебе.
     suspend fun pullAdminAttempts(): RemoteResult<Int> = authorizedCall {
         pullAdminAttemptsInternal()
     }
 
-    /**
-     * Импорт завершённых серверных попыток в локальную базу.
-     *
-     * Попытка без известного локально теста или пользователя пропускается: внешние
-     * ключи `attempts` ссылаются на них, а без строки Room отклонит вставку. Вопросы
-     * и ответы здесь не создаются — разбор подтягивает `refreshAttemptFromServer`.
-     */
+    // Импорт завершённых серверных попыток в локальную базу. Попытку без известного
+    // теста или пользователя пропускаем: внешние ключи не дадут её вставить.
+    // Вопросы и ответы здесь не создаются, разбор подтягивает refreshAttemptFromServer.
     private suspend fun pullAdminAttemptsInternal(): Int {
         val remote = api.attempts().data
         val now = nowMillis()
@@ -422,6 +415,7 @@ class MobileSyncRepository(
         return imported
     }
 
+    // Раскладывает bootstrap по таблицам.
     private suspend fun applyBootstrap(bootstrap: BootstrapDto) {
         bootstrap.directions.forEach { applyDirection(it) }
         bootstrap.subjects.forEach { applySubject(it) }
@@ -440,6 +434,7 @@ class MobileSyncRepository(
             }
     }
 
+    // Сохраняет направление с сервера.
     private suspend fun applyDirection(dto: DirectionDto) {
         val existing = dto.code?.let { directionDao.getByCode(it) }
             ?: directionDao.getById(dto.id)
@@ -456,6 +451,7 @@ class MobileSyncRepository(
         directionDao.upsert(entity)
     }
 
+    // Сохраняет пользователя с сервера.
     private suspend fun applyUser(dto: UserDto): UserEntity {
         val existing = userDao.findByEmailIncludingDeleted(dto.email.lowercase())
             ?: userDao.getById(dto.id)
@@ -487,6 +483,7 @@ class MobileSyncRepository(
         return entity
     }
 
+    // Ищет id направления по коду или названию, создаёт при отсутствии.
     private suspend fun resolveDirectionId(dto: UserDto): String? {
         val code = dto.direction?.code
         if (code != null) {
@@ -501,6 +498,7 @@ class MobileSyncRepository(
         return dto.directionId?.let { directionDao.getById(it)?.id }
     }
 
+    // Сохраняет предмет и его тесты.
     private suspend fun applySubject(dto: SubjectDto) {
         val now = nowMillis()
         val existing = subjectDao.subjectById(dto.id)
@@ -574,6 +572,7 @@ class MobileSyncRepository(
         }
     }
 
+    // Сохраняет тест предмета.
     private suspend fun upsertAssessment(dto: AssessmentDto, subjectId: String) {
         val existing = subjectDao.assessmentById(dto.id)
         val now = nowMillis()
@@ -612,6 +611,7 @@ class MobileSyncRepository(
         )
     }
 
+    // Сохраняет вопрос вместе с ключевыми пунктами.
     private suspend fun applyQuestion(dto: QuestionDto, fallbackSubjectId: String) {
         val subjectId = dto.subjectId ?: fallbackSubjectId
         val existing = subjectDao.questionById(dto.id)
@@ -653,6 +653,7 @@ class MobileSyncRepository(
         }
     }
 
+    // Сохраняет список моделей и выбранные настройки.
     private suspend fun applyAi(payload: AiPayloadDto) {
         val now = nowMillis()
 
@@ -699,6 +700,7 @@ class MobileSyncRepository(
         payload.prompts.forEach { applyPrompt(it) }
     }
 
+    // Сохраняет промпт и его версии.
     private suspend fun applyPrompt(dto: PromptDto) {
         val now = nowMillis()
         var template = aiDao.templateByCode(dto.code)
@@ -737,8 +739,9 @@ class MobileSyncRepository(
         )
     }
 
-    // --- Отправка админских изменений ---
+    // Отправка админских изменений.
 
+    // Создаёт пользователя на сервере.
     suspend fun createUser(user: UserEntity, password: String): RemoteResult<Unit> =
         authorizedCall {
             val directionCode = user.directionId?.let { directionDao.getById(it)?.code }
@@ -757,6 +760,7 @@ class MobileSyncRepository(
             Unit
         }
 
+    // Обновляет пользователя на сервере.
     suspend fun updateUser(user: UserEntity): RemoteResult<Unit> = authorizedCall {
         api.updateUser(
             user.id,
@@ -769,11 +773,13 @@ class MobileSyncRepository(
         Unit
     }
 
+    // Удаляет пользователя на сервере.
     suspend fun deleteUser(userId: String): RemoteResult<Unit> = authorizedCall {
         api.deleteUser(userId)
         Unit
     }
 
+    // Создаёт или обновляет предмет на сервере.
     suspend fun saveSubject(
         subject: SubjectEntity,
         assessment: AssessmentEntity?
@@ -809,6 +815,7 @@ class MobileSyncRepository(
         Unit
     }
 
+    // Удаляет предмет на сервере.
     suspend fun deleteSubject(subjectId: String): RemoteResult<Unit> = authorizedCall {
         api.deleteSubject(subjectId)
         Unit
@@ -817,6 +824,7 @@ class MobileSyncRepository(
     suspend fun pullAssessments(subjectId: String): RemoteResult<List<ru.ritg.assessmentvt.data.remote.AssessmentDto>> =
         authorizedCall { api.assessments(subjectId).data }
 
+    // Создаёт тест на сервере.
     suspend fun createAssessment(
         subjectId: String,
         body: kotlinx.serialization.json.JsonObject
@@ -824,6 +832,7 @@ class MobileSyncRepository(
         api.createAssessment(subjectId, body).data
     }
 
+    // Обновляет тест на сервере.
     suspend fun updateAssessment(
         assessmentId: String,
         body: kotlinx.serialization.json.JsonObject
@@ -831,11 +840,13 @@ class MobileSyncRepository(
         api.updateAssessment(assessmentId, body).data
     }
 
+    // Удаляет тест на сервере.
     suspend fun deleteAssessment(assessmentId: String): RemoteResult<Unit> = authorizedCall {
         api.deleteAssessment(assessmentId)
         Unit
     }
 
+    // Создаёт или обновляет вопрос на сервере.
     suspend fun saveQuestion(
         subjectId: String,
         question: QuestionEntity,
@@ -873,12 +884,14 @@ class MobileSyncRepository(
         Unit
     }
 
+    // Удаляет вопрос на сервере.
     suspend fun deleteQuestion(subjectId: String, questionId: String): RemoteResult<Unit> =
         authorizedCall {
             api.deleteQuestion(subjectId, questionId)
             Unit
         }
 
+    // Загружает файл материала на сервер.
     suspend fun uploadMaterial(
         material: MaterialEntity,
         assessmentId: String? = null
@@ -905,7 +918,7 @@ class MobileSyncRepository(
             Unit
         }
 
-    /** Материалы, прикреплённые именно к тесту (assessment). */
+    // Материалы, прикреплённые именно к тесту.
     suspend fun assessmentMaterials(
         subjectId: String,
         assessmentId: String
@@ -913,6 +926,7 @@ class MobileSyncRepository(
         api.subjectMaterials(subjectId, assessmentId).data
     }
 
+    // Удаляет материал на сервере.
     suspend fun deleteMaterial(materialId: String): RemoteResult<Unit> = authorizedCall {
         api.deleteMaterial(materialId)
         Unit
@@ -939,20 +953,17 @@ class MobileSyncRepository(
         Unit
     }
 
-    /**
-     * Свежий список моделей и промптов с сервера (`GET /api/mobile/ai`).
-     * Модель работает в облаке, поэтому список — единственный источник правды:
-     * в приложении нет ни адреса модели, ни ключа.
-     */
+    // Свежий список моделей и промптов с сервера. Модель работает в облаке,
+    // поэтому список с сервера - единственный источник правды.
     suspend fun pullAi(): RemoteResult<Int> = authorizedCall {
         val payload = api.ai().data
         applyAi(payload)
         payload.models.size
     }
 
-    // --- Банк вопросов и серверная генерация ---
+    // Банк вопросов и серверная генерация.
 
-    /** Свежий банк вопросов предмета с сервера: админ видит то же, что и в веб-админке. */
+    // Свежий банк вопросов предмета с сервера.
     suspend fun pullSubjectQuestions(
         subjectId: String,
         assessmentId: String? = null
@@ -962,7 +973,7 @@ class MobileSyncRepository(
         remote.size
     }
 
-    /** Вопросы конкретного теста: список с сервера, затем локальные сущности. */
+    // Вопросы теста: сначала список с сервера, потом локальные сущности.
     suspend fun loadQuestionsForAssessment(
         subjectId: String,
         assessmentId: String
@@ -972,10 +983,8 @@ class MobileSyncRepository(
         remote.mapNotNull { dto -> subjectDao.questionById(dto.id) }
     }
 
-    /**
-     * Банк вопросов для прохождения теста (`GET /api/mobile/subjects/{id}/questions`).
-     * Вопросы апсертятся в Room, чтобы снимок попытки ссылался на локальные ключи.
-     */
+    // Банк вопросов для прохождения теста. Вопросы апсертим в Room, чтобы снимок
+    // попытки ссылался на локальные ключи.
     suspend fun loadExamQuestions(
         subjectId: String,
         assessmentId: String
@@ -985,13 +994,9 @@ class MobileSyncRepository(
         remote.mapNotNull { dto -> subjectDao.questionById(dto.id) }
     }
 
-    /**
-     * Запуск генерации вопросов по материалам предмета в облаке (ai-agent).
-     *
-     * Сервер отвечает 202 и `jobId` сразу, а вопросы создаёт в фоне. Задание
-     * запоминается за предметом, чтобы опрос продолжился после закрытия диалога
-     * или перезапуска приложения. Доступно админу и преподавателю.
-     */
+    // Запуск генерации вопросов по материалам предмета на сервере. Сервер отвечает 202
+    // и jobId, вопросы создаются в фоне. Задание запоминаем за предметом, чтобы опрос
+    // продолжился после перезапуска.
     suspend fun startQuestionGeneration(
         subjectId: String,
         count: Int,
@@ -1010,25 +1015,26 @@ class MobileSyncRepository(
         job
     }
 
-    /** Прогресс задания; на `done` вопросы уже лежат в банке на сервере. */
+    // Прогресс задания: на done вопросы уже лежат в банке на сервере.
     suspend fun questionGenerationStatus(jobId: String): RemoteResult<GenerationJob> =
         authorizedCall { GenerationJob.from(api.generationStatus(jobId).data) }
 
-    /** Отмена задания; уже созданные вопросы остаются в банке теста. */
+    // Отмена задания: уже созданные вопросы остаются в банке.
     suspend fun cancelQuestionGeneration(jobId: String): RemoteResult<GenerationJob> =
         authorizedCall { GenerationJob.from(api.cancelGeneration(jobId).data) }
 
-    /** Сохранённое задание предмета (переживает перезапуск процесса). */
+    // Сохранённое задание предмета, переживает перезапуск.
     fun storedGenerationJob(subjectId: String): String? = generationJobStore.jobId(subjectId)
 
-    /** Предметы, для которых сохранено незавершённое задание. */
+    // Предметы с сохранённым незавершённым заданием.
     fun storedGenerationSubjects(): List<String> = generationJobStore.subjectIds()
 
-    /** Задание завершено или отменено — больше его не опрашиваем. */
+    // Задание завершено или отменено, больше его не опрашиваем.
     fun forgetGenerationJob(subjectId: String) = generationJobStore.clear(subjectId)
 
-    // --- Попытки ---
+    // Попытки.
 
+    // Отправляет снимок попытки на проверку.
     suspend fun uploadAttempt(
         attemptId: String,
         answerOverrides: Map<String, String> = emptyMap()
@@ -1110,13 +1116,9 @@ class MobileSyncRepository(
         }
     }
 
-    /**
-     * Перечитывает попытку с сервера: итог и комментарии модели по каждому ответу.
-     *
-     * Нужно для попыток, которые сервер проверил уже после обрыва загрузки (или после
-     * таймаута): локально осталась заглушка «Ожидает проверки», а серверный разбор готов.
-     * Пустой `questions` в ответе не затирает локальные данные.
-     */
+    // Перечитывает попытку с сервера: итог и комментарии по каждому ответу. Нужно,
+    // когда сервер проверил попытку после обрыва загрузки, а локально осталась заглушка.
+    // Пустой questions в ответе не затирает локальные данные.
     suspend fun refreshAttemptFromServer(attemptId: String): RemoteResult<Unit> {
         val attempt = attemptDao.attemptById(attemptId)
             ?: return RemoteResult.Failure("Попытка не найдена локально")
@@ -1146,10 +1148,8 @@ class MobileSyncRepository(
         }
     }
 
-    /**
-     * Переносит серверные баллы и комментарии в оценки ответов и журнал диалога.
-     * Позиция вопроса в ответе сервера совпадает с позицией в снимке попытки.
-     */
+    // Переносит серверные баллы и комментарии в оценки и журнал диалога.
+    // Позиция вопроса совпадает с позицией в снимке попытки.
     private suspend fun applyServerGrading(
         attemptId: String,
         serverQuestions: List<AttemptQuestionDto>
@@ -1235,12 +1235,14 @@ class MobileSyncRepository(
         }
     }
 
+    // Досылает попытки, которые не ушли на сервер.
     private suspend fun pushPendingAttemptsInternal() {
         attemptDao.pendingSyncAttempts().forEach { attempt ->
             runCatching { uploadAttempt(attempt.id) }
         }
     }
 
+    // Тело запроса для создания теста.
     private fun assessmentJson(assessment: AssessmentEntity): JsonObject = buildJsonObject {
         put("id", assessment.id)
         put("title", assessment.title)
@@ -1251,6 +1253,7 @@ class MobileSyncRepository(
         put("passingScore", assessment.passingScore)
     }
 
+    // Тело запроса со снимком попытки.
     private suspend fun attemptResultJson(
         attempt: ru.ritg.assessmentvt.data.local.AttemptEntity,
         assessment: AssessmentEntity,
@@ -1318,6 +1321,7 @@ class MobileSyncRepository(
         )
     }
 
+    // Лог диалога попытки для отправки на сервер.
     private suspend fun messagesJson(attemptId: String): JsonArray = buildJsonArray {
         dialogDao.forAttempt(attemptId).forEach { message ->
             add(
@@ -1339,7 +1343,7 @@ class MobileSyncRepository(
         }
     }
 
-    // --- Служебное ---
+    // Служебное.
 
     private suspend fun <T> authorizedCall(block: suspend () -> T): RemoteResult<T> {
         if (!tokenStore.hasToken()) {
@@ -1353,6 +1357,7 @@ class MobileSyncRepository(
         }
     }
 
+    // Превращает исключение в ошибку для UI.
     private fun mapError(error: Exception): RemoteResult.Failure {
         if (error is HttpException) {
             val response = error.response()
@@ -1407,6 +1412,7 @@ class MobileSyncRepository(
         if (value == null) put(key, JsonNull) else put(key, value)
     }
 
+    // Разбирает JSON-массив, битую строку считает пустой.
     private fun jsonArrayOf(raw: String?): JsonArray =
         runCatching { MobileJson.parseToJsonElement(raw ?: "[]").jsonArray }
             .getOrElse { JsonArray(emptyList()) }
@@ -1414,15 +1420,15 @@ class MobileSyncRepository(
     companion object {
         private const val REMOTE_PASSWORD_PLACEHOLDER = "server-account"
 
-        /** Ключ-заглушка для материала, который ещё не скачан с сервера. */
+        // Ключ-заглушка для материала, ещё не скачанного с сервера.
         private const val SERVER_MATERIAL_PREFIX = "materials/server/"
 
-        /** Верхняя граница запроса генерации: сервер принимает не больше этого числа. */
+        // Верхняя граница запроса генерации: больше сервер не принимает.
         private const val MAX_GENERATED_QUESTIONS = 100
     }
 }
 
-/** ISO-8601 UTC ↔ миллисекунды. Сервер отдаёт время без долей секунды. */
+// ISO-8601 UTC и миллисекунды. Сервер отдаёт время без долей секунды.
 object RemoteTime {
     private val patterns = listOf(
         "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
@@ -1432,6 +1438,7 @@ object RemoteTime {
         "yyyy-MM-dd'T'HH:mm:ss"
     )
 
+    // Разбирает время с сервера в миллисекунды.
     fun toMillis(value: String?): Long? {
         if (value.isNullOrBlank()) return null
 
@@ -1450,6 +1457,7 @@ object RemoteTime {
         return null
     }
 
+    // Форматирует миллисекунды в ISO-8601 UTC.
     fun toIso(millis: Long?): String? {
         if (millis == null) return null
 

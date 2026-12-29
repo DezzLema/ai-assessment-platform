@@ -10,14 +10,13 @@ use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
-/**
- * Раздел ИИ — администраторская настройка. Преподаватель (staff) не должен
- * ни открывать его, ни менять выбранные модели и ключ.
- */
+// Раздел ИИ — админская настройка. Преподаватель не должен ни открывать его,
+// ни менять модели и ключ.
 class AiSectionAccessTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Троттлинг в тестах не нужен
     protected function setUp(): void
     {
         parent::setUp();
@@ -25,6 +24,7 @@ class AiSectionAccessTest extends TestCase
         $this->withoutMiddleware(ThrottleRequests::class);
     }
 
+    // Преподаватель не читает настройки ИИ
     public function test_staff_cannot_read_ai_section(): void
     {
         $staff = $this->createUser('teacher');
@@ -34,6 +34,7 @@ class AiSectionAccessTest extends TestCase
             ->assertForbidden();
     }
 
+    // Преподаватель не меняет выбранную модель
     public function test_staff_cannot_change_ai_setting(): void
     {
         $staff = $this->createUser('teacher');
@@ -47,11 +48,13 @@ class AiSectionAccessTest extends TestCase
             ->assertForbidden();
     }
 
+    // Гость не читает настройки ИИ
     public function test_guest_cannot_read_ai_section(): void
     {
         $this->getJson('/api/mobile/ai')->assertUnauthorized();
     }
 
+    // Администратор читает и меняет настройки
     public function test_admin_can_read_and_update_ai_section(): void
     {
         $admin = $this->createUser('admin');
@@ -72,6 +75,7 @@ class AiSectionAccessTest extends TestCase
             ->assertJsonPath('data.modelCode', 'cloud-generator');
     }
 
+    // В bootstrap у преподавателя нет блока ИИ, общие данные остаются
     public function test_bootstrap_hides_ai_from_staff_but_keeps_shared_data(): void
     {
         $staff = $this->createUser('teacher');
@@ -83,6 +87,7 @@ class AiSectionAccessTest extends TestCase
         $this->assertIsArray($response->json('data.directions'));
     }
 
+    // В bootstrap у администратора блок ИИ есть
     public function test_bootstrap_returns_ai_for_admin(): void
     {
         $admin = $this->createUser('admin');
@@ -94,6 +99,7 @@ class AiSectionAccessTest extends TestCase
         $this->assertArrayHasKey('models', $response->json('data.ai'));
     }
 
+    // Пользователь с ролью по мобильному коду
     private function createUser(string $mobileRole): User
     {
         $user = User::factory()->create([
@@ -107,6 +113,7 @@ class AiSectionAccessTest extends TestCase
         return $user->refresh();
     }
 
+    // Модели и настройки для тестов ИИ
     private function seedAiModelsForTest(): void
     {
         foreach (['cloud-generator' => 'generation', 'cloud-evaluator' => 'evaluation'] as $code => $purpose) {

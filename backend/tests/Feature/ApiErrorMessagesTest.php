@@ -8,14 +8,13 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
-/**
- * Тексты ошибок API — только на русском, без английских сообщений Laravel.
- * Технический код ошибки при этом пишется в лог для отладки.
- */
+// Тексты ошибок API только на русском, без английских сообщений Laravel.
+// Технический код ошибки при этом пишется в лог.
 class ApiErrorMessagesTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Ошибки валидации в вебе на русском
     public function test_web_validation_errors_are_russian(): void
     {
         $this->postJson('/api/login', ['email' => 'not-an-email'])
@@ -26,6 +25,7 @@ class ApiErrorMessagesTest extends TestCase
             ->assertJsonPath('errors.password.0', 'Поле «пароль» обязательно для заполнения.');
     }
 
+    // Ошибка авторизации в вебе на русском
     public function test_web_unauthenticated_error_is_russian(): void
     {
         $this->getJson('/api/attempts')
@@ -34,6 +34,7 @@ class ApiErrorMessagesTest extends TestCase
             ->assertJsonPath('message', 'Требуется вход в систему.');
     }
 
+    // 404 в вебе на русском
     public function test_web_not_found_error_is_russian(): void
     {
         $this->getJson('/api/no-such-endpoint')
@@ -42,6 +43,7 @@ class ApiErrorMessagesTest extends TestCase
             ->assertJsonPath('message', 'Запрошенные данные не найдены.');
     }
 
+    // 405 в вебе на русском
     public function test_web_method_not_allowed_error_is_russian(): void
     {
         $this->deleteJson('/api/login')
@@ -50,6 +52,7 @@ class ApiErrorMessagesTest extends TestCase
             ->assertJsonPath('message', 'Метод не поддерживается.');
     }
 
+    // В мобильном API ошибка 401 отдаёт блок details
     public function test_mobile_unauthenticated_error_is_russian(): void
     {
         $this->getJson('/api/mobile/ai')
@@ -59,6 +62,7 @@ class ApiErrorMessagesTest extends TestCase
             ->assertJsonPath('details', null);
     }
 
+    // Преподавателю раздел ИИ закрыт с русским текстом
     public function test_mobile_forbidden_error_is_russian(): void
     {
         $staff = User::factory()->create(['password' => Hash::make('secret-password')]);
@@ -74,6 +78,7 @@ class ApiErrorMessagesTest extends TestCase
             ->assertJsonPath('message', 'Недостаточно прав для этого действия.');
     }
 
+    // Код ошибки попадает в лог для отладки
     public function test_api_error_code_is_logged_for_debugging(): void
     {
         Log::spy();

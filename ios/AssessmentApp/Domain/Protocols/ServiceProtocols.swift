@@ -1,20 +1,26 @@
 import Foundation
 
-// 1. Сервис авторизации и управления профилем
+// Авторизация и управление профилем.
 protocol AuthServiceProtocol {
+    // Вход по email и паролю.
     func login(email: String, password: String) async throws
+    // Начинает регистрацию.
     func register(fullName: String, email: String, password: String, directionId: UUID?, consent: Bool) async throws
+    // Подтверждает код из письма.
     func verifyEmailCode(email: String, code: String) async throws -> UserProfile
+    // Удаляет аккаунт.
     func deleteAccount() async throws
 }
 
-// 2. Сервис предметов и статистики (для студента)
+// Предметы и материалы для студента.
 protocol SubjectServiceProtocol {
+    // Загружает список предметов.
     func fetchSubjects() async throws -> [Subject]
+    // Загружает материалы предмета.
     func fetchMaterials(for subjectId: UUID) async throws -> [StudyMaterial]
 }
 
-// 3. Сервис локального прохождения тестирования и синхронизации попыток
+// Локальное прохождение теста и синхронизация попыток.
 struct StartedTestSession {
     let attemptId: UUID
     let questions: [TestQuestion]
@@ -22,33 +28,41 @@ struct StartedTestSession {
 }
 
 protocol TestSessionServiceProtocol {
-    /// Создаёт локальную попытку или восстанавливает активную. Вопросы, ответы и
-    /// оценки не отправляются по частям: попытка целиком уходит на сервер при
-    /// завершении или повтором из очереди ожидающих отправку.
+    // Создаёт локальную попытку или восстанавливает активную.
     func startTest(subject: Subject) async throws -> StartedTestSession
-    /// Фиксирует снимок ответов локально и пытается отправить попытку на сервер.
-    /// Если связи нет, возвращает локальный результат с признаком pending.
+    // Сохраняет снимок ответов и пытается отправить попытку на сервер.
     func finishTest(attemptId: UUID, expired: Bool) async throws -> TestResult
-    /// Повторяет отправку всех незавершённых синхронизаций для текущего пользователя.
+    // Отправляет все незавершённые снимки.
     func uploadPendingAttempts() async
 }
 
-// 4. Сервис Препода и Админа
+// Преподаватель и админ.
 protocol AdminServiceProtocol {
+    // Активные модели ИИ.
     func fetchAvailableModels() async throws -> [String]
+    // Сохраняет настройки предмета.
     func updateSubjectSettings(_ subject: Subject) async throws
+    // Загружает материал.
     func uploadMaterial(subjectId: UUID, title: String, fileType: String) async throws -> StudyMaterial
+    // Удаляет материал.
     func deleteMaterial(materialId: UUID) async throws
+    // Попытки студентов.
     func fetchStudentResults(subjectId: UUID?) async throws -> [StudentAttemptRecord]
     
-    // Только для Админа:
+    // Только для администратора.
+    // Создаёт предмет.
     func createSubject(title: String, description: String) async throws -> Subject
+    // Удаляет предмет.
     func deleteSubject(subjectId: UUID) async throws
+    // Список пользователей.
     func fetchAllUsers() async throws -> [UserProfile]
+    // Создаёт пользователя.
     func addUser(fullName: String, email: String, direction: String, role: UserRole) async throws -> UserProfile
+    // Удаляет пользователя.
     func deleteUser(userId: UUID) async throws
 }
 
+// Учебный материал.
 struct StudyMaterial: Identifiable, Codable {
     let id: UUID
     let title: String
@@ -57,15 +71,14 @@ struct StudyMaterial: Identifiable, Codable {
     var assessmentId: UUID? = nil
 }
 
-/// Состояние проверки ключевого пункта ответа. `unknown` — сервер ещё не
-/// вернул результат или прислал нераспознанный статус; такой пункт нельзя
-/// считать зачтённым.
+// Состояние проверки ключевого пункта. unknown — результата ещё нет.
 enum PointReviewStatus: String, Codable, CaseIterable {
     case full
     case partial
     case none
     case unknown
     
+    // Читает статус с сервера, неизвестное значение даёт nil.
     init?(serverValue: String) {
         switch serverValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "full":
@@ -83,11 +96,11 @@ enum PointReviewStatus: String, Codable, CaseIterable {
     var isEvaluated: Bool { self != .unknown }
 }
 
-/// Нормализованный ключевой пункт ответа, пригодный для отображения.
+// Нормализованный ключевой пункт ответа для отображения.
 struct QuestionPointReview: Identifiable, Codable, Hashable {
     let position: Int
     let text: String
-    /// Вес пункта из конфигурации вопроса; клиент не пересчитывает по нему балл.
+    // Вес пункта из конфигурации вопроса.
     let weight: Double
     let status: PointReviewStatus
     let evidence: String?
@@ -96,9 +109,7 @@ struct QuestionPointReview: Identifiable, Codable, Hashable {
     var isAccepted: Bool { status.isAccepted }
     var isEvaluated: Bool { status.isEvaluated }
     
-    /// Сопоставляет пункты вопроса с результатами проверки по `position`.
-    /// Пункт без результата или с нераспознанным статусом получает `unknown`;
-    /// доказательство сохраняется только для валидного статуса.
+    // Сопоставляет пункты с результатами проверки, без результата ставит unknown.
     static func normalize(
         points: [PointReviewPointInput],
         results: [PointReviewResultInput]
@@ -107,9 +118,7 @@ struct QuestionPointReview: Identifiable, Codable, Hashable {
             results.map { ($0.position, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        // Позиция пункта — ключ для сопоставления с проверкой и идентификатор
-        // для SwiftUI. Если сервер не прислал позицию, подбираем свободный
-        // номер, чтобы он не совпал с уже указанной позицией другого пункта.
+        // Позиция — ключ сопоставления и id для SwiftUI, свободный номер подбираем сами.
         var usedPositions = Set(points.compactMap(\.position))
         return points.enumerated().map { index, point in
             let position: Int
@@ -138,33 +147,34 @@ struct QuestionPointReview: Identifiable, Codable, Hashable {
     }
 }
 
-/// Пункт из конфигурации вопроса до сопоставления с результатом проверки.
+// Пункт из конфигурации вопроса до сопоставления с результатом.
 struct PointReviewPointInput {
     let position: Int?
     let text: String
     let weight: Double?
 }
 
-/// Результат проверки одного пункта из `point_results`.
+// Результат проверки одного пункта из point_results.
 struct PointReviewResultInput {
     let position: Int
     let status: String?
     let evidence: String?
 }
 
+// Разбор одного вопроса в результате попытки.
 struct QuestionResultBreakdown: Identifiable, Codable {
     let id: UUID
     let position: Int
     let questionText: String
     let userAnswer: String
-    /// Балл выставлен сервером; `nil` — вопрос ещё не проверен (needs_review).
+    // Балл от сервера, nil пока вопрос не проверен.
     let earnedScore: Double?
     let maxScore: Double
     let feedback: String?
-    /// Проверка ключевых пунктов ответа. Пустой список означает, что сервер
-    /// не присылал пункты для этого вопроса (или старая закэшированная попытка).
+    // Проверка ключевых пунктов, пусто если сервер их не присылал.
     let pointReviews: [QuestionPointReview]
     
+    // Создаёт разбор вопроса.
     init(
         id: UUID,
         position: Int,
@@ -185,6 +195,7 @@ struct QuestionResultBreakdown: Identifiable, Codable {
         self.pointReviews = pointReviews
     }
     
+    // Возвращает копию с другой проверкой пунктов.
     func withPointReviews(_ pointReviews: [QuestionPointReview]) -> QuestionResultBreakdown {
         QuestionResultBreakdown(
             id: id,
@@ -209,8 +220,7 @@ struct QuestionResultBreakdown: Identifiable, Codable {
         case pointReviews
     }
     
-    /// Старые закэшированные разборы не содержат `pointReviews` — читаем их
-    /// как пустой список, чтобы не ломать декодирование.
+    // Старые кэши без pointReviews читаем как пустой список.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -224,11 +234,10 @@ struct QuestionResultBreakdown: Identifiable, Codable {
     }
 }
 
-/// Авторитетный результат попытки. Все оценки приходят с сервера
-/// (docs/exam-flow.md, §4.4 / §5.2) — клиент их только отображает.
+// Результат попытки. Оценки приходят с сервера, клиент их только показывает.
 struct TestResult: Identifiable, Codable {
     let id: UUID
-    /// `percent` из ответа сервера; `nil` — сервер ещё не выставил оценку.
+    // Процент с сервера, nil пока оценка не выставлена.
     let percent: Double?
     let earnedPoints: Double?
     let maxPoints: Double?
@@ -237,10 +246,10 @@ struct TestResult: Identifiable, Codable {
     let aiFeedback: String
     let completedAt: Date
     let breakdowns: [QuestionResultBreakdown]
-    /// Лог диалога (вопрос / ответ / комментарий ИИ), включая восстановленный
-    /// из локальной очереди после перезапуска приложения.
+    // Лог диалога, включая восстановленный из локальной очереди.
     let messages: [ChatLogMessage]
     
+    // Создаёт результат попытки.
     init(
         id: UUID,
         percent: Double? = nil,
@@ -266,7 +275,7 @@ struct TestResult: Identifiable, Codable {
     }
 }
 
-/// Карточка попытки для преподавателя/админа: снимок с сервера + лог диалога.
+// Карточка попытки с разбором и логом для преподавателя.
 struct AttemptDetail {
     let record: StudentAttemptRecord
     let breakdowns: [QuestionResultBreakdown]

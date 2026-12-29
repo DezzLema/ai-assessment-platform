@@ -24,13 +24,9 @@ import ru.ritg.assessmentvt.data.repository.StartExamOutcome
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
-/**
- * Экран теста.
- *
- * Прогресс живёт в БД: каждый ответ сохраняется как черновик (с небольшой задержкой),
- * пропуск фиксируется статусом `skipped`, возврат к вопросу — новым визитом.
- * Приложение можно закрыть и продолжить попытку с того же места.
- */
+// Экран теста. Прогресс живёт в БД: ответ сохраняется черновиком с задержкой,
+// пропуск фиксируется статусом skipped, возврат к вопросу - новым визитом.
+// Приложение можно закрыть и продолжить попытку с того же места.
 @HiltViewModel
 class ExamViewModel @Inject constructor(
     private val examRepository: ExamRepository,
@@ -41,7 +37,7 @@ class ExamViewModel @Inject constructor(
     private val _state = MutableStateFlow(ExamState())
     val state: StateFlow<ExamState> = _state.asStateFlow()
 
-    /** Лог диалога текущей попытки для экрана результатов (только чтение). */
+    // Лог диалога текущей попытки для экрана результатов, только чтение.
     private val _dialogLog = MutableStateFlow<List<DialogMessageEntity>>(emptyList())
     val dialogLog: StateFlow<List<DialogMessageEntity>> = _dialogLog.asStateFlow()
 
@@ -50,6 +46,7 @@ class ExamViewModel @Inject constructor(
     private var attemptId: String? = null
     private var isFinishing = false
 
+    // Начинает или продолжает попытку по тесту.
     fun loadExam(assessmentId: String) {
         _state.value = ExamState(isLoading = true)
         isFinishing = false
@@ -117,6 +114,7 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Запускает обратный отсчёт до конца попытки.
     private fun startTimer() {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
@@ -130,6 +128,7 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Сохраняет ответ с небольшой задержкой.
     fun updateAnswer(text: String) {
         val question = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
         _state.update { it.copy(answers = it.answers + (question.id to text)) }
@@ -141,10 +140,12 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Переход к следующему вопросу.
     fun nextQuestion() {
         moveTo(_state.value.currentQuestionIndex + 1)
     }
 
+    // Пропускает вопрос и идёт дальше.
     fun skipQuestion() {
         val question = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
         viewModelScope.launch {
@@ -155,10 +156,12 @@ class ExamViewModel @Inject constructor(
         moveTo(_state.value.currentQuestionIndex + 1)
     }
 
+    // Переход к вопросу по номеру.
     fun goToQuestion(index: Int) {
         moveTo(index)
     }
 
+    // Переключает текущий вопрос и отмечает его показ.
     private fun moveTo(index: Int) {
         val questions = _state.value.questions
         if (index !in questions.indices) return
@@ -167,11 +170,9 @@ class ExamViewModel @Inject constructor(
         viewModelScope.launch { examRepository.markQuestionViewed(question.id) }
     }
 
-    /**
-     * Завершает попытку: снимок ответов сохраняется локально и уходит на сервер,
-     * который проверяет его облачной моделью. Баллы и комментарии по вопросам
-     * появляются только из ответа сервера. Повторный вызов безопасен.
-     */
+    // Завершает попытку: снимок ответов сохраняется локально и уходит на сервер,
+    // который проверяет его моделью. Баллы появляются только из ответа сервера,
+    // повторный вызов безопасен.
     fun finishExam() {
         val snapshot = _state.value
         if (isFinishing || snapshot.isFinished || snapshot.isChecking ||
@@ -262,7 +263,7 @@ class ExamViewModel @Inject constructor(
         saveJob?.cancel()
     }
 
-    /** Подгружает журнал диалога попытки: вопрос, ответ пользователя, комментарий сервера. */
+    // Подгружает журнал диалога попытки: вопрос, ответ и комментарий сервера.
     fun loadDialogLog(attemptId: String? = _state.value.attemptId) {
         val id = attemptId ?: return
         viewModelScope.launch {
@@ -270,6 +271,7 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Чистит журнал диалога на экране.
     fun clearDialogLog() {
         _dialogLog.value = emptyList()
     }

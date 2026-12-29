@@ -9,11 +9,8 @@ use Illuminate\Foundation\Queue\Queueable;
 use Throwable;
 
 /**
- * Фоновая генерация вопросов.
- *
- * Работает в отдельном контейнере `worker` (php artisan queue:work), поэтому
- * закрытие экрана или приложения не прерывает генерацию: клиент опрашивает
- * статус задачи и показывает прогресс.
+ * Фоновая генерация вопросов: крутится в контейнере worker, поэтому
+ * закрытие приложения её не прерывает.
  */
 class GenerateQuestionsJob implements ShouldQueue
 {
@@ -26,6 +23,7 @@ class GenerateQuestionsJob implements ShouldQueue
 
     public function __construct(public string $jobExternalId) {}
 
+    // Запускает генерацию, при ошибке пишет её в задачу.
     public function handle(QuestionGenerationService $service): void
     {
         $job = GenerationJob::where('external_id', $this->jobExternalId)->first();
@@ -46,6 +44,7 @@ class GenerateQuestionsJob implements ShouldQueue
         }
     }
 
+    // Страховка на случай падения воркера: закрываем задачу как failed.
     public function failed(?Throwable $exception): void
     {
         GenerationJob::where('external_id', $this->jobExternalId)

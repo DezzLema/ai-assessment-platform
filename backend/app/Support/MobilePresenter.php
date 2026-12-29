@@ -15,11 +15,12 @@ use App\Models\User;
 use Illuminate\Support\Carbon;
 
 /**
- * Единое представление сущностей для Android и веб-админки.
- * Ключи — camelCase, ID — публичные UUID (external_id), даты — ISO-8601 UTC.
+ * Представление сущностей для Android и веб-админки: camelCase, публичные UUID,
+ * даты в ISO-8601 UTC.
  */
 class MobilePresenter
 {
+    // Карточка пользователя.
     public static function user(User $user): array
     {
         $user->loadMissing('direction');
@@ -40,6 +41,7 @@ class MobilePresenter
         ];
     }
 
+    // Направление обучения.
     public static function direction(Direction $direction): array
     {
         return [
@@ -52,6 +54,8 @@ class MobilePresenter
     }
 
     /**
+     * Карточка предмета, при желании с банком вопросов.
+     *
      * @param  bool  $withQuestions  для банка вопросов в админке
      */
     public static function subject(Subject $subject, bool $withQuestions = false): array
@@ -105,7 +109,7 @@ class MobilePresenter
             : $subject->assessments()->orderByDesc('is_default')->orderBy('id')->get();
 
         if ($assessments->isEmpty() && $subject->deleted_at === null) {
-            // Страховка: у живого предмета всегда есть тест по умолчанию.
+            // У живого предмета всегда есть тест по умолчанию.
             $subject->ensureDefaultAssessment();
             $assessments = $subject->assessments()
                 ->orderByDesc('is_default')
@@ -119,7 +123,7 @@ class MobilePresenter
     }
 
     /**
-     * Тест (assessment) в том же camelCase-формате, что и остальные сущности.
+     * Тест в том же camelCase-формате.
      */
     public static function assessment(Assessment $assessment): array
     {
@@ -155,6 +159,7 @@ class MobilePresenter
         ];
     }
 
+    // Вопрос банка вместе с ключевыми пунктами.
     public static function question(Question $question): array
     {
         return [
@@ -180,6 +185,7 @@ class MobilePresenter
         ];
     }
 
+    // Файл материала со ссылкой на скачивание.
     public static function material(Material $material): array
     {
         return [
@@ -198,6 +204,7 @@ class MobilePresenter
         ];
     }
 
+    // Короткая карточка попытки для списков.
     public static function attempt(AssessmentAttempt $attempt, bool $withMessages = false): array
     {
         $attempt->loadMissing(['subject', 'user', 'assessment']);
@@ -236,6 +243,7 @@ class MobilePresenter
         return $data;
     }
 
+    // Сообщение диалога попытки.
     public static function message(AttemptMessage $message): array
     {
         return [
@@ -251,6 +259,7 @@ class MobilePresenter
         ];
     }
 
+    // Модель ИИ из каталога.
     public static function aiModel(AiModel $model): array
     {
         return [
@@ -265,6 +274,7 @@ class MobilePresenter
         ];
     }
 
+    // Настройка модели под назначение.
     public static function aiSetting(AiModelSetting $setting): array
     {
         return [
@@ -274,6 +284,7 @@ class MobilePresenter
         ];
     }
 
+    // Дата в ISO-8601 UTC или null.
     public static function date(mixed $date): ?string
     {
         if ($date === null) {

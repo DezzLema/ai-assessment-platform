@@ -14,20 +14,20 @@ data class ExamState(
     val checkedCount: Int = 0,
     val totalToCheck: Int = 0,
     val results: List<QuestionResult> = emptyList(),
-    /** ID начатой попытки в БД. */
+    // ID начатой попытки в БД.
     val attemptId: String? = null,
-    /** Причина, по которой тест не удалось начать или завершить. */
+    // Почему тест не удалось начать или завершить.
     val errorMessage: String? = null,
-    /** Сервер ещё не подтвердил баллы: показываем «ожидает проверки», а не оценку. */
+    // Сервер ещё не подтвердил баллы, поэтому показываем «ожидает проверки», а не оценку.
     val needsReview: Boolean = false,
-    /** Оценка с сервера (5/4/3/2) — показывается вместо локального расчёта. */
+    // Оценка с сервера (5/4/3/2), важнее локального расчёта.
     val gradeCode: String? = null,
-    /** Авторитетные баллы из ответа сервера. */
+    // Баллы из ответа сервера.
     val earnedPoints: Double? = null,
     val maxPoints: Double? = null
 )
 
-/** Результат проверки одного вопроса ИИ после завершения теста. */
+// Результат проверки одного вопроса после завершения теста.
 data class QuestionResult(
     val questionId: String,
     val score: Double,

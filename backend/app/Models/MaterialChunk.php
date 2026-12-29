@@ -26,6 +26,8 @@ class MaterialChunk extends Model
     }
 
     /**
+     * Предмет кусочка.
+     *
      * @return BelongsTo<Subject, $this>
      */
     public function subject(): BelongsTo
@@ -34,6 +36,8 @@ class MaterialChunk extends Model
     }
 
     /**
+     * Тест, к которому относится кусочек.
+     *
      * @return BelongsTo<Assessment, $this>
      */
     public function assessment(): BelongsTo
@@ -42,6 +46,8 @@ class MaterialChunk extends Model
     }
 
     /**
+     * Исходный материал.
+     *
      * @return BelongsTo<Material, $this>
      */
     public function material(): BelongsTo

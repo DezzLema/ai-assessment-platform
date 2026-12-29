@@ -15,14 +15,13 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Общая логика сущности «тест» (assessment): валидация, разрешение
- * теста по предмету и синхронизация legacy-полей предмета с тестом
- * по умолчанию, чтобы старые клиенты веб-API не видели устаревших данных.
+ * Логика тестов: валидация, поиск теста по предмету и синхронизация
+ * legacy-полей предмета с тестом по умолчанию.
  */
 class AssessmentService
 {
     /**
-     * Правила валидации полей теста (docs/mobile-api.md).
+     * Правила валидации полей теста.
      *
      * @return array<string, array<int, string>>
      */
@@ -51,8 +50,7 @@ class AssessmentService
     }
 
     /**
-     * Создать тест у предмета. Новый тест по умолчанию не становится
-     * (если явно не передан is_default = true).
+     * Создаёт тест у предмета. Дефолтным становится только при is_default.
      */
     public function create(Subject $subject, array $validated, ?int $authorId): Assessment
     {
@@ -86,8 +84,7 @@ class AssessmentService
     }
 
     /**
-     * Обновить тест. При публикации проставляется published_at,
-     * при уходе из публикации — сбрасывается.
+     * Обновляет тест и выставляет или сбрасывает published_at по статусу.
      */
     public function update(Assessment $assessment, array $validated): Assessment
     {
@@ -117,12 +114,7 @@ class AssessmentService
     }
 
     /**
-     * Удалить тест вместе с содержимым: попытками, вопросами, материалами
-     * и задачами генерации. Удаление теста с попытками стирает результаты
-     * студентов — интерфейс предупреждает об этом до отправки запроса.
-     *
-     * Тест по умолчанию удалить нельзя: на него опираются поля предмета
-     * и legacy-клиенты.
+     * Удаляет тест со всем содержимым. Тест по умолчанию удалить нельзя.
      */
     public function delete(Assessment $assessment): void
     {
@@ -135,14 +127,13 @@ class AssessmentService
         DB::transaction(function () use ($assessment): void {
             $id = $assessment->id;
 
-            // Попытки: дочерние attempt_questions и attempt_messages удалятся
-            // каскадом на уровне БД.
+            // Дочерние вопросы и сообщения попытки удалятся каскадом.
             AssessmentAttempt::query()->where('assessment_id', $id)->delete();
 
-            // Вопросы теста вместе с question_points (каскад БД).
+            // Вопросы теста вместе с ключевыми пунктами.
             Question::query()->where('assessment_id', $id)->delete();
 
-            // Материалы теста: сначала фрагменты и файлы, затем строки.
+            // Материалы теста: сначала кусочки и файлы, потом строки.
             MaterialChunk::query()
                 ->whereIn('material_id', Material::query()
                     ->select('id')
@@ -166,8 +157,7 @@ class AssessmentService
     }
 
     /**
-     * Найти тест предмета по external UUID; без идентификатора — тест
-     * по умолчанию (он создаётся, если ещё не существует).
+     * Ищет тест по external UUID, без него берёт тест по умолчанию.
      */
     public function resolve(Subject $subject, ?string $externalId = null, string $field = 'assessment_id'): Assessment
     {
@@ -191,7 +181,7 @@ class AssessmentService
     }
 
     /**
-     * Тест опубликован и доступен студентам (для старта попытки).
+     * Проверяет, что тест опубликован.
      */
     public function ensureAvailable(Assessment $assessment): void
     {
@@ -203,8 +193,7 @@ class AssessmentService
     }
 
     /**
-     * Перенести настройки теста по умолчанию в legacy-колонки предмета,
-     * чтобы старые клиенты получали те же значения, что и новые.
+     * Переносит настройки дефолтного теста в legacy-поля предмета.
      */
     public function syncSubject(Assessment $assessment): void
     {
@@ -235,7 +224,7 @@ class AssessmentService
             'published_at' => $assessment->published_at,
         ];
 
-        // subjects.code уникален: переносим код только если он свободен.
+        // Код предмета уникален, поэтому переносим только свободный.
         if ($assessment->code !== null && $assessment->code !== $subject->code) {
             $taken = Subject::query()
                 ->where('code', $assessment->code)
@@ -251,6 +240,8 @@ class AssessmentService
     }
 
     /**
+     * Тесты предмета с числом вопросов и материалов.
+     *
      * @return array<int, array<string, mixed>>
      */
     public function listFor(Subject $subject): array
@@ -270,8 +261,7 @@ class AssessmentService
     }
 
     /**
-     * Обратная синхронизация: правки legacy-полей предмета (веб-форма)
-     * переносятся в тест по умолчанию.
+     * Обратная синхронизация: правки полей предмета переносятся в тест.
      *
      * @param  array<string, mixed>  $changes
      */
@@ -305,8 +295,7 @@ class AssessmentService
     }
 
     /**
-     * Старые клиенты присылают assessment_id предмета как обычный UUID.
-     * Чтобы не ломать их, идентификатор переносится на тест по умолчанию.
+     * Переносит external_id, присланный старым клиентом, на тест по умолчанию.
      */
     public function adoptExternalId(Subject $subject, string $externalId): Assessment
     {
@@ -334,6 +323,7 @@ class AssessmentService
         return $assessment->refresh();
     }
 
+    // Снимает флаг is_default с остальных тестов предмета.
     private function clearOtherDefaults(Subject $subject, ?int $exceptId): void
     {
         $subject->assessments()

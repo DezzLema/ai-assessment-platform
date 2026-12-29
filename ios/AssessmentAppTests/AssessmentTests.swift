@@ -4,7 +4,7 @@ import Testing
 
 struct AssessmentTests {
 
-    // MARK: - DTO
+    // DTO
 
     @Test func assessmentDtoAppliesServerDefaults() throws {
         let json = """
@@ -136,7 +136,7 @@ struct AssessmentTests {
         #expect(object["is_default"] == nil)
     }
 
-    // MARK: - Валидация и нормализация
+    // Валидация и нормализация
 
     @MainActor
     @Test func assessmentValidationTrimsAndClearsBlankFields() throws {
@@ -188,7 +188,7 @@ struct AssessmentTests {
         }
     }
 
-    // MARK: - Доменные правила
+    // Доменные правила
 
     @Test func scopedSubjectUsesAssessmentRulesAndKeepsLocalCounters() {
         let subject = makeSubject(
@@ -255,7 +255,7 @@ struct AssessmentTests {
         }
     }
 
-    // MARK: - Фикстуры
+    // Фикстуры
 
     private func makeAssessment(
         subjectId: UUID,

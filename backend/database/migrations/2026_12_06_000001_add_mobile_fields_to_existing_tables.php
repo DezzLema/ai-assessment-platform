@@ -6,13 +6,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
-/**
- * Поля, которые нужны мобильному клиенту (Android) и которых не было
- * в первой версии веб-схемы. Таблицы не переименовываются, поэтому
- * существующий веб-API продолжает работать.
- */
+// Поля для мобильного клиента, которых не было в первой веб-схеме.
+// Таблицы не переименовываются, старый веб-API продолжает работать.
 return new class extends Migration
 {
+    // Дополняем существующие таблицы мобильными полями
     public function up(): void
     {
         Schema::table('directions', function (Blueprint $table) {
@@ -83,9 +81,11 @@ return new class extends Migration
             $table->index(['assessment_attempt_id', 'sequence']);
         });
 
+        // Заполняем external_id у уже существующих записей
         $this->backfillExternalIds();
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::table('attempt_messages', function (Blueprint $table) {
@@ -168,6 +168,7 @@ return new class extends Migration
         });
     }
 
+    // Проставляет UUID записям, у которых ещё нет external_id
     private function backfillExternalIds(): void
     {
         foreach (['users', 'directions', 'subjects'] as $tableName) {

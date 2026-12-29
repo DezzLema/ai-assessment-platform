@@ -65,6 +65,8 @@ class User extends Authenticatable
     }
 
     /**
+     * Направление пользователя.
+     *
      * @return BelongsTo<Direction, $this>
      */
     public function direction(): BelongsTo
@@ -73,6 +75,8 @@ class User extends Authenticatable
     }
 
     /**
+     * Попытки пользователя.
+     *
      * @return HasMany<AssessmentAttempt, $this>
      */
     public function assessmentAttempts(): HasMany
@@ -80,6 +84,7 @@ class User extends Authenticatable
         return $this->hasMany(AssessmentAttempt::class);
     }
 
+    // Роль в терминах мобильного клиента: student, teacher или admin.
     public function mobileRole(): string
     {
         return match ($this->role) {
@@ -89,6 +94,7 @@ class User extends Authenticatable
         };
     }
 
+    // Обратное преобразование: роль клиента в роль на сервере.
     public static function roleFromMobile(string $role): string
     {
         return match ($role) {
@@ -98,6 +104,7 @@ class User extends Authenticatable
         };
     }
 
+    // Сотрудник или админ, то есть есть доступ к управлению.
     public function isManager(): bool
     {
         return in_array($this->role, [self::ROLE_ADMIN, self::ROLE_STAFF], true);
@@ -108,11 +115,13 @@ class User extends Authenticatable
         return $this->role === self::ROLE_ADMIN;
     }
 
+    // Заблокирован вручную или удалён.
     public function isBlocked(): bool
     {
         return $this->status === self::STATUS_BLOCKED || $this->deleted_at !== null;
     }
 
+    // Выдаёт external_id, если записи он ещё не достался.
     public function ensureExternalId(): string
     {
         if (empty($this->external_id)) {

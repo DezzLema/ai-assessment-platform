@@ -14,6 +14,7 @@ final class DashboardViewModel: ObservableObject {
         self.subjectService = subjectService
     }
     
+    // Загружает список предметов.
     func loadSubjects() async {
         isLoading = true
         errorMessage = nil
@@ -25,6 +26,7 @@ final class DashboardViewModel: ObservableObject {
         isLoading = false
     }
     
+    // Загружает материалы предмета, при ошибке оставляет пустой список.
     func loadMaterials(for subjectId: UUID) async {
         do {
             materials = try await subjectService.fetchMaterials(for: subjectId)

@@ -4,16 +4,12 @@ import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
-/**
- * Токен мобильной сессии хранится в EncryptedSharedPreferences (KeyStore-backed).
- * В Room, логах и обычных настройках токен не появляется.
- */
+// Токен сессии лежит в EncryptedSharedPreferences (KeyStore).
+// В Room, логах и обычных настройках токен не появляется.
 class TokenStore(context: Context) {
 
-    /**
-     * При отказе KeyStore токен живёт только в памяти до перезапуска:
-     * plaintext-фолбэк в SharedPreferences недопустим для магазинов.
-     */
+    // Если KeyStore недоступен, токен живёт только в памяти до перезапуска:
+    // plaintext-фолбэк в SharedPreferences для магазинов недопустим.
     private var memoryToken: String? = null
 
     private val prefs = runCatching {
@@ -30,6 +26,7 @@ class TokenStore(context: Context) {
         )
     }.getOrNull()
 
+    // Текущий токен или null.
     fun token(): String? =
         (prefs?.getString(KEY_TOKEN, null) ?: memoryToken)?.takeIf { it.isNotBlank() }
 

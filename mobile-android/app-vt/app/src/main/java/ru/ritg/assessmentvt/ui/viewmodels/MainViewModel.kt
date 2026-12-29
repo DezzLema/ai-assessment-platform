@@ -71,17 +71,16 @@ class MainViewModel @Inject constructor(
     private val _subjectTestsState = MutableStateFlow<UiState<SubjectTestsData>>(UiState.Loading)
     val subjectTestsState: StateFlow<UiState<SubjectTestsData>> = _subjectTestsState
 
-    /** Почта, для которой сейчас подтверждается код. */
+    // Почта, для которой сейчас подтверждается код.
     private val _pendingEmail = MutableStateFlow("")
     val pendingEmail: StateFlow<String> = _pendingEmail.asStateFlow()
 
-    /**
-     * Демонстрационный код: почтовый сервер не подключён, поэтому код показывается
-     * в интерфейсе. В рабочем контуре его присылает письмо, а это поле остаётся пустым.
-     */
+    // Демонстрационный код: почтовый сервер не подключён, поэтому код показывается
+    // в интерфейсе. В рабочем контуре его присылает письмо.
     private val _demoCode = MutableStateFlow<String?>(null)
     val demoCode: StateFlow<String?> = _demoCode.asStateFlow()
 
+    // Вход по почте и паролю.
     fun login(email: String, pass: String) {
         viewModelScope.launch {
             _loginState.value = UiState.Loading
@@ -104,6 +103,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Регистрация: запрос кода на почту.
     fun register(
         fullName: String,
         directionId: String?,
@@ -125,6 +125,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Повторная отправка кода.
     fun resendCode() {
         val email = _pendingEmail.value
         if (email.isBlank()) return
@@ -141,6 +142,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Подтверждение почты кодом.
     fun verifyEmail(code: String) {
         viewModelScope.launch {
             _verificationState.value = UiState.Loading
@@ -155,10 +157,12 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Сбрасывает состояние подтверждения.
     fun clearVerificationState() {
         _verificationState.value = UiState.Loading
     }
 
+    // Загружает направления для формы регистрации.
     fun loadDirections() {
         viewModelScope.launch {
             _directionsState.value = try {
@@ -179,6 +183,7 @@ class MainViewModel @Inject constructor(
     }
 
     /** Тихо подтягивает серверные изменения и досылает попытки. */
+    // Синхронизация с сервером и обновление экрана.
     fun syncFromServer() {
         viewModelScope.launch {
             mobileSync.refresh()
@@ -186,11 +191,8 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Обновление по возвращении приложения на передний план и по таймеру:
-     * данные, изменённые в веб-админке или на другом клиенте, появляются без
-     * перезапуска. Пока пользователь не авторизован, запросов нет.
-     */
+    // Обновление по таймеру и при возврате в приложение: данные, изменённые в веб-админке
+    // или на другом клиенте, появляются без перезапуска. Без авторизации запросов нет.
     fun syncIfSignedIn() {
         if (_currentUser.value == null) return
         syncFromServer()
@@ -201,6 +203,7 @@ class MainViewModel @Inject constructor(
         _currentUser.value = null
     }
 
+    // Загружает предметы-папки студента.
     fun loadSubjects() {
         viewModelScope.launch {
             _subjectsState.value = UiState.Loading
@@ -222,6 +225,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Загружает тесты внутри предмета.
     fun loadSubjectTests(subjectId: String) {
         viewModelScope.launch {
             _subjectTestsState.value = UiState.Loading
@@ -243,6 +247,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Превращает карточку теста в модель для экрана.
     private fun AssessmentCard.toDiscipline(): Discipline = Discipline(
         id = assessmentId,
         title = title,

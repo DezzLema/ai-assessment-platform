@@ -1,10 +1,13 @@
 import Foundation
 import UIKit
 
-/// Расширенный протокол авторизации для реального Laravel Sanctum API (/api/mobile/auth/*)
+// Авторизация через Laravel Sanctum API.
 protocol RemoteAuthCapable: AuthServiceProtocol, ProfileEditingCapable {
+    // Вход с токеном и профилем.
     func loginWithToken(email: String, password: String) async throws -> UserProfile
+    // Запрос кода подтверждения на почту.
     func requestRegistrationCode(email: String) async throws -> String?
+    // Проверка кода и создание аккаунта.
     func verifyRegistration(
         fullName: String,
         email: String,
@@ -12,14 +15,17 @@ protocol RemoteAuthCapable: AuthServiceProtocol, ProfileEditingCapable {
         code: String,
         directionId: UUID?
     ) async throws -> UserProfile
+    // Загружает профиль текущего пользователя.
     func fetchCurrentUser() async throws -> UserProfile
-    /// Публичный справочник направлений (UUID), нужен до входа на регистрации
-    /// и в профиле для смены направления.
+    // Справочник направлений с сервера, нужен до входа и в профиле.
     func fetchDirections() async throws -> [Direction]
+    // Меняет направление.
     func updateDirection(directionId: UUID) async throws -> UserProfile
+    // Выход на сервере.
     func logoutFromServer() async
 }
 
+// Работа с /api/mobile/auth и /api/mobile/me.
 final class RemoteAuthService: RemoteAuthCapable {
     static let shared = RemoteAuthService()
     private let api = APIClient.shared
@@ -29,12 +35,12 @@ final class RemoteAuthService: RemoteAuthCapable {
         "\(UIDevice.current.name) (\(OrganizationBrand.current.rawValue))"
     }
 
-    // MARK: - Вход (сразу возвращает Sanctum-токен и профиль без кода подтверждения)
-
+    // Вход, профиль здесь не нужен.
     func login(email: String, password: String) async throws {
         _ = try await loginWithToken(email: email, password: password)
     }
 
+    // Вход с получением профиля и сохранением токена.
     func loginWithToken(email: String, password: String) async throws -> UserProfile {
         let payload = LoginRequestDto(
             email: email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
@@ -53,12 +59,12 @@ final class RemoteAuthService: RemoteAuthCapable {
         return response.data.user.toDomain()
     }
 
-    // MARK: - Регистрация: шаг 1 (запрос 6-значного кода на почту)
-
+    // Регистрация, шаг 1: запрос кода.
     func register(fullName: String, email: String, password: String, directionId: UUID?, consent: Bool) async throws {
         _ = try await requestRegistrationCode(email: email)
     }
 
+    // Запрашивает код подтверждения на почту.
     func requestRegistrationCode(email: String) async throws -> String? {
         let payload = RequestVerificationCodeDto(
             email: email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -73,8 +79,7 @@ final class RemoteAuthService: RemoteAuthCapable {
         return response.debugCode
     }
 
-    // MARK: - Регистрация: шаг 2 (проверка 6-значного кода + создание аккаунта student)
-
+    // Регистрация, шаг 2: проверка кода.
     func verifyEmailCode(email: String, code: String) async throws -> UserProfile {
         throw APIError.serverError(
             statusCode: 400,
@@ -83,6 +88,7 @@ final class RemoteAuthService: RemoteAuthCapable {
         )
     }
 
+    // Подтверждает код и создаёт аккаунт.
     func verifyRegistration(
         fullName: String,
         email: String,
@@ -110,10 +116,9 @@ final class RemoteAuthService: RemoteAuthCapable {
         return response.data.user.toDomain()
     }
 
-    // MARK: - Профиль, выход и удаление аккаунта
+    // Профиль, выход и удаление аккаунта.
 
-    /// Публичный справочник направлений: backend отдаёт UUID (`external_id`),
-    /// их и нужно присылать в `direction_id` при регистрации.
+    // Справочник направлений с сервера.
     func fetchDirections() async throws -> [Direction] {
         let response: APIEnvelope<[DirectionDto]> = try await api.request(
             endpoint: "/api/mobile/directions",
@@ -123,7 +128,7 @@ final class RemoteAuthService: RemoteAuthCapable {
         return response.data.map { $0.toDomain() }
     }
 
-    /// Смена направления из профиля: `PATCH /api/mobile/me`.
+    // Меняет направление из профиля.
     func updateDirection(directionId: UUID) async throws -> UserProfile {
         let payload = UpdateProfileDto(
             fullName: nil,
@@ -138,8 +143,7 @@ final class RemoteAuthService: RemoteAuthCapable {
         return response.data.toDomain()
     }
 
-    /// Сохранение ФИО из профиля: `PATCH /api/mobile/me`.
-    /// Текущее направление передаём явно, чтобы не потерять его при обновлении.
+    // Сохраняет ФИО, передавая текущее направление, чтобы его не сбросить.
     func updateFullName(_ fullName: String, directionId: UUID?) async throws -> UserProfile {
         let payload = UpdateProfileDto(
             fullName: ProfileEditingValidator.normalizedFullName(fullName),
@@ -154,8 +158,7 @@ final class RemoteAuthService: RemoteAuthCapable {
         return response.data.toDomain()
     }
 
-    /// Смена пароля: `POST /api/mobile/me/password`.
-    /// Пароли не логируются и не сохраняются на устройстве.
+    // Меняет пароль. Пароли не логируются и не сохраняются.
     func changePassword(
         currentPassword: String,
         newPassword: String,
@@ -178,6 +181,7 @@ final class RemoteAuthService: RemoteAuthCapable {
         return "Пароль изменён. Остальные сеансы завершены."
     }
 
+    // Загружает профиль текущего пользователя.
     func fetchCurrentUser() async throws -> UserProfile {
         let response: APIEnvelope<UserDto> = try await api.request(
             endpoint: "/api/mobile/me",
@@ -187,6 +191,7 @@ final class RemoteAuthService: RemoteAuthCapable {
         return response.data.toDomain()
     }
 
+    // Выход на сервере, ошибки не важны.
     func logoutFromServer() async {
         try? await api.requestVoid(
             endpoint: "/api/mobile/auth/logout",
@@ -195,6 +200,7 @@ final class RemoteAuthService: RemoteAuthCapable {
         )
     }
 
+    // Удаляет аккаунт на сервере.
     func deleteAccount() async throws {
         try await api.requestVoid(
             endpoint: "/api/mobile/auth/delete-account",

@@ -12,7 +12,7 @@ import Testing
 
 struct ProfileEditingTests {
 
-    // MARK: - Кодирование запросов
+    // Кодирование запросов
 
     @Test func changePasswordRequestUsesSnakeCaseKeys() throws {
         let dto = ChangePasswordRequestDto(
@@ -64,7 +64,7 @@ struct ProfileEditingTests {
         #expect(json.keys.contains("direction_id") == false)
     }
 
-    // MARK: - Валидация ФИО
+    // Валидация ФИО
 
     @Test func fullNameIsTrimmedBeforeValidation() {
         #expect(
@@ -93,7 +93,7 @@ struct ProfileEditingTests {
         )
     }
 
-    // MARK: - Валидация смены пароля
+    // Валидация смены пароля
 
     @Test func passwordChangeRequiresCurrentPassword() {
         #expect(

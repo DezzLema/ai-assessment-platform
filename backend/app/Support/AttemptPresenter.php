@@ -8,16 +8,14 @@ use App\Models\AttemptQuestion;
 use App\Models\Question;
 
 /**
- * Единое представление попытки для web, Android и iOS
- * (docs/exam-flow.md §4–§5).
- *
- * Ключи — camelCase, ID — публичные UUID, даты — ISO-8601 UTC. Один и тот же
- * presenter используют веб-контроллер, мобильный API и офлайн-снимок, поэтому
- * клиенты видят идентичные структуры.
+ * Представление попытки для web, Android и iOS: camelCase, публичные UUID,
+ * даты в ISO-8601 UTC.
  */
 class AttemptPresenter
 {
     /**
+     * Полная карточка попытки, при желании с диалогом.
+     *
      * @return array<string, mixed>
      */
     public static function attempt(AssessmentAttempt $attempt, bool $withMessages = true): array
@@ -78,11 +76,7 @@ class AttemptPresenter
         ];
 
         if ($withMessages) {
-            /*
-             * В журнале диалога сообщение «Ожидает проверки» создаётся до
-             * проверки. Для старых попыток подменяем его актуальным
-             * комментарием модели, чтобы клиент не показывал ожидание.
-             */
+            // Комментарий в диалоге писался до проверки, подменяем актуальным.
             $gradedQuestions = $attempt->questions->sortBy('position')->values();
             $feedbackIndex = 0;
 
@@ -113,7 +107,7 @@ class AttemptPresenter
     }
 
     /**
-     * Ответ на вопрос/пропуск: обновлённый вопрос + счётчики + итоги.
+     * Ответ на вопрос: обновлённый вопрос, счётчики и итоги.
      *
      * @return array<string, mixed>
      */
@@ -139,9 +133,7 @@ class AttemptPresenter
     }
 
     /**
-     * Клиентский снимок попытки, в котором вопросы заменены на проверенные
-     * сервером: иначе клиенты показывали «Ожидает проверки» и нули из
-     * исходного снимка, хотя сервер уже всё проверил.
+     * Клиентский снимок попытки с актуальными вопросами и баллами.
      *
      * @return array<string, mixed>|null
      */
@@ -180,6 +172,8 @@ class AttemptPresenter
     }
 
     /**
+     * Один вопрос попытки в формате API.
+     *
      * @return array<string, mixed>
      */
     public static function question(AttemptQuestion $question): array
@@ -216,8 +210,7 @@ class AttemptPresenter
     }
 
     /**
-     * Решение ИИ по каждому ключевому пункту: full/partial/none и цитата
-     * из ответа, на которой основано решение.
+     * Оценка каждого пункта моделью: full, partial или none.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -243,8 +236,7 @@ class AttemptPresenter
     }
 
     /**
-     * Ключевые пункты вопроса. В старых клиентских снимках их нет —
-     * подставляем из банка по тексту, чтобы разбор попытки не терял пункты.
+     * Пункты вопроса; в старых снимках их нет, поэтому ищем в банке по тексту.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -283,7 +275,7 @@ class AttemptPresenter
     }
 
     /**
-     * Счётчики прогресса и текущая позиция для навигации по вопросам.
+     * Счётчики прогресса и текущая позиция.
      *
      * @return array{questionsCount:int, answeredCount:int, skippedCount:int,
      *               unansweredCount:int, currentPosition:int}
@@ -322,6 +314,7 @@ class AttemptPresenter
         ];
     }
 
+    // Сколько секунд осталось до конца попытки.
     public static function remainingSeconds(AssessmentAttempt $attempt): int
     {
         if ($attempt->expires_at === null) {

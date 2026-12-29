@@ -16,6 +16,7 @@ use Illuminate\Validation\ValidationException;
 
 class RegistrationController extends Controller
 {
+    // Выдаёт код подтверждения на почту, не чаще раза в минуту.
     public function requestCode(Request $request): JsonResponse
     {
         $email = strtolower(trim((string) $request->input('email')));
@@ -68,6 +69,7 @@ class RegistrationController extends Controller
         return response()->json($response);
     }
 
+    // Проверяет код и создаёт аккаунт, сразу логинит пользователя.
     public function verify(Request $request): JsonResponse
     {
         $email = strtolower(trim((string) $request->input('email')));
@@ -87,7 +89,7 @@ class RegistrationController extends Controller
                 'email' => ['required', 'email', 'max:255'],
                 'code' => ['required', 'digits:6'],
                 'password' => ['required', 'string', 'min:8', 'confirmed'],
-                // UUID из `/api/mobile/directions` или целый id старой формы.
+                // UUID из мобильного справочника или id старой формы.
                 'direction_id' => ['nullable'],
                 'direction_code' => ['nullable', 'string', 'max:50'],
             ]
@@ -181,8 +183,7 @@ class RegistrationController extends Controller
     }
 
     /**
-     * Направление на веб-регистрации: UUID из мобильного справочника,
-     * целый id старой формы или код направления (`09.03.01`).
+     * Направление на регистрации: UUID, числовой id или код направления.
      */
     private function resolveDirection(mixed $directionId, ?string $directionCode): ?Direction
     {

@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** Контент — раздел 4.2 docs/database-schema.md: предметы, тесты, вопросы, материалы. */
+// Предметы, тесты, вопросы и материалы.
 
 @Entity(
     tableName = "subjects",
@@ -114,24 +114,24 @@ data class GradeScaleItemEntity(
 data class AssessmentEntity(
     @PrimaryKey val id: String = newId(),
     val subjectId: String,
-    /** Тест по умолчанию — обёртка предмета; студенту не показывается. */
+    // Тест по умолчанию - обёртка предмета, студенту не показывается.
     val isDefault: Boolean = false,
     val title: String,
     val description: String? = null,
     val type: AssessmentType = AssessmentType.TEST,
     val status: AssessmentStatus = AssessmentStatus.DRAFT,
-    /** Сколько вопросов выдавать в попытке. */
+    // Сколько вопросов выдавать в попытке.
     val questionsCount: Int = 10,
-    /** Всего вопросов в банке теста (сервер). 0 — тест ещё пуст. */
+    // Всего вопросов в банке теста. 0 - тест ещё пуст.
     val questionsTotal: Int = 0,
-    /** Сколько минут длится попытка. */
+    // Сколько минут длится попытка.
     val durationMinutes: Int = 20,
-    /** Начало доступа: раньше этого момента начать нельзя. */
+    // Начало доступа: раньше этого момента начать нельзя.
     val availableFrom: Long? = null,
-    /** Дедлайн: после него начать попытку нельзя. */
+    // Дедлайн: после него начать попытку нельзя.
     val availableUntil: Long? = null,
     val timezone: String = "Europe/Samara",
-    /** NULL — без ограничения. */
+    // null - без ограничения.
     val maxAttempts: Int? = null,
     val passingScore: Double = 60.0,
     val gradeScaleId: String? = null,
@@ -184,7 +184,7 @@ data class AssessmentEntity(
 data class AssessmentAssignmentEntity(
     @PrimaryKey val id: String = newId(),
     val assessmentId: String,
-    /** Ровно одно из полей userId / directionId заполнено (проверяется в репозитории). */
+    // Заполнено ровно одно из полей userId / directionId, проверяется в репозитории.
     val userId: String? = null,
     val directionId: String? = null,
     val availableFrom: Long? = null,
@@ -336,7 +336,7 @@ data class MaterialEntity(
     val uploadedBy: String? = null,
     val originalName: String,
     val storageDisk: String = "local",
-    /** Только ключ в хранилище, никаких URL. Физически — filesDir/<storageKey>. */
+    // Только ключ в хранилище, без URL. Физически это filesDir/<storageKey>.
     val storageKey: String,
     val mimeType: String,
     val sizeBytes: Long,

@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Попытки прохождения теста
     public function up(): void
     {
         Schema::create('assessment_attempts', function (Blueprint $table) {
@@ -26,6 +27,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::dropIfExists('assessment_attempts');

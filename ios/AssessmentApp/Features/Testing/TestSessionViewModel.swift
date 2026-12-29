@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 
+// Состояние прохождения теста.
 @MainActor
 final class TestSessionViewModel: ObservableObject {
     @Published var questions: [TestQuestion] = []
@@ -24,40 +25,44 @@ final class TestSessionViewModel: ObservableObject {
     private var timerCancellable: AnyCancellable?
     private var draftSaveTask: Task<Void, Never>?
 
+    // Время берём из лимита теста.
     init(subject: Subject) {
         self.subject = subject
         self.remainingSeconds = subject.timeLimitMinutes * 60
     }
 
+    // Текущий вопрос.
     var currentQuestion: TestQuestion? {
         guard questions.indices.contains(currentIndex) else { return nil }
         return questions[currentIndex]
     }
 
+    // Сообщения по текущему вопросу.
     var currentQuestionLogs: [ChatLogMessage] {
         guard let qId = currentQuestion?.id else { return [] }
         return chatLogs.filter { $0.questionId == qId }
     }
 
+    // Сколько вопросов отвечено.
     var answeredCount: Int {
         questions.filter { $0.status == .draft || $0.status == .submitted }.count
     }
 
-    /// Тексты вопросов для журнала диалога (ключ — id вопроса банка).
+    // Тексты вопросов для журнала диалога.
     var questionTitles: [UUID: String] {
         questions.reduce(into: [UUID: String]()) { result, question in
             result[question.id] = question.text
         }
     }
 
+    // Время в формате мм:сс.
     var formattedTime: String {
         let minutes = remainingSeconds / 60
         let seconds = remainingSeconds % 60
         return String(format: "%02d:%02d", minutes, seconds)
     }
 
-    // MARK: - Старт, восстановление и таймер
-
+    // Стартует или восстанавливает попытку и запускает таймер.
     func startSession() async {
         isLoading = true
         errorMessage = nil
@@ -90,6 +95,7 @@ final class TestSessionViewModel: ObservableObject {
         }
     }
 
+    // Тикает раз в секунду и сам завершает попытку по истечении времени.
     private func startTimer() {
         timerCancellable?.cancel()
         timerCancellable = Timer.publish(every: 1, on: .main, in: .common)
@@ -106,10 +112,12 @@ final class TestSessionViewModel: ObservableObject {
             }
     }
 
+    // Переходит к вопросу по индексу.
     func selectQuestion(at index: Int) {
         navigate(to: index, persistCurrent: true)
     }
 
+    // Переход с сохранением текущего черновика.
     private func navigate(to index: Int, persistCurrent: Bool) {
         guard questions.indices.contains(index) else { return }
         if persistCurrent {
@@ -122,16 +130,18 @@ final class TestSessionViewModel: ObservableObject {
         reloadDialogLog()
     }
 
-    /// Перечитываем журнал из outbox: он общий источник правды для UI и снимка попытки.
+    // Перечитывает журнал из outbox, он общий источник правды для UI и снимка.
     private func reloadDialogLog() {
         guard let attemptId = currentAttemptId else { return }
         chatLogs = localDB.fetchDialogMessages(attemptId: attemptId)
     }
 
+    // Берёт текст ответа текущего вопроса.
     private func syncCurrentAnswerField() {
         currentAnswerText = currentQuestion?.userAnswer ?? ""
     }
 
+    // Отмечает просмотр текущего вопроса.
     private func markQuestionViewed(at index: Int) {
         guard let attemptId = currentAttemptId,
               questions.indices.contains(index),
@@ -139,9 +149,7 @@ final class TestSessionViewModel: ObservableObject {
         localDB.markAttemptQuestionViewed(attemptId: attemptId, attemptQuestionId: rowId)
     }
 
-    // MARK: - Черновики, пропуск и локальные действия
-
-    /// Пользователь изменил текст ответа. Сохранение отложено на 350 мс, как в Android.
+    // Сохраняет ответ с задержкой 350 мс.
     func updateCurrentAnswer(_ text: String) {
         currentAnswerText = text
         guard questions.indices.contains(currentIndex) else { return }
@@ -157,11 +165,13 @@ final class TestSessionViewModel: ObservableObject {
         }
     }
 
+    // Отменяет отложенное сохранение.
     private func flushDraftSave() {
         draftSaveTask?.cancel()
         draftSaveTask = nil
     }
 
+    // Пишет черновик в локальную базу.
     private func persistCurrentDraft() {
         guard let attemptId = currentAttemptId,
               questions.indices.contains(currentIndex),
@@ -177,6 +187,7 @@ final class TestSessionViewModel: ObservableObject {
         questions[currentIndex].status = trimmed.isEmpty ? .notAnswered : .draft
     }
 
+    // Пропускает текущий вопрос.
     func skipCurrentQuestion() async {
         guard let attemptId = currentAttemptId,
               let question = currentQuestion,
@@ -192,25 +203,25 @@ final class TestSessionViewModel: ObservableObject {
         if let row = localDB.fetchAttempt(withId: attemptId)?.questions.first(where: { $0.id == rowId }) {
             questions[currentIndex].status = AnswerStatus(rawValue: row.answerStatusRaw) ?? .notAnswered
         }
-        // После skip переносим указатель без повторного сохранения
-        // старого вопроса: иначе пустой DRAFT перезаписал бы статус SKIPPED.
+        // Переходим без сохранения, иначе пустой DRAFT перезапишет SKIPPED.
         moveToNextQuestion(persistCurrent: false)
     }
 
+    // Сохраняет ответ сразу.
     func submitCurrentAnswer() async {
         flushDraftSave()
         persistCurrentDraft()
         isSendingAnswer = false
     }
 
+    // Переход к следующему вопросу.
     func moveToNextQuestion(persistCurrent: Bool = true) {
         if currentIndex + 1 < questions.count {
             navigate(to: currentIndex + 1, persistCurrent: persistCurrent)
         }
     }
 
-    // MARK: - Завершение попытки
-
+    // Завершает попытку и получает результат.
     func finishTest() async {
         guard !isFinishing, !isFinished, !isChecking, !isLoading,
               !questions.isEmpty, let attemptId = currentAttemptId else { return }
@@ -231,6 +242,7 @@ final class TestSessionViewModel: ObservableObject {
         isFinishing = false
     }
 
+    // Сохраняет черновики всех вопросов.
     private func saveAllDrafts(attemptId: UUID) {
         for question in questions {
             guard let rowId = question.attemptQuestionId else { continue }
@@ -243,6 +255,7 @@ final class TestSessionViewModel: ObservableObject {
         }
     }
 
+    // Останавливает таймер и отложенное сохранение.
     deinit {
         timerCancellable?.cancel()
         draftSaveTask?.cancel()

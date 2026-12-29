@@ -8,12 +8,7 @@ use Throwable;
 use UnexpectedValueException;
 
 /**
- * HTTP-клиент внутреннего ИИ-сервиса (`ai-agent`).
- *
- * К запросам генерации и проверки добавляется выбранная в админке модель
- * (`ai_models.model_key`). Промпты и схему работы задаёт сам ai-agent.
- * Если модель не настроена (или БД недоступна), ai-agent использует
- * значения по умолчанию из окружения.
+ * HTTP-клиент внутреннего ИИ-сервиса (ai-agent).
  */
 class AiAgentClient
 {
@@ -22,6 +17,7 @@ class AiAgentClient
         $this->aiConfig ??= app(AiConfigService::class);
     }
 
+    // Проверка, что сервис жив.
     public function health(): array
     {
         $response = Http::timeout(10)
@@ -31,6 +27,7 @@ class AiAgentClient
         return $this->responseData($response->json());
     }
 
+    // Отдаёт файл на разбор и получает кусочки текста.
     public function prepareMaterial(string $contents, string $filename): array
     {
         $this->allowLongRun();
@@ -43,6 +40,7 @@ class AiAgentClient
         return $this->responseData($response->json());
     }
 
+    // Генерирует один вопрос по фрагменту материала.
     public function generateQuestion(array $payload): array
     {
         $this->allowLongRun();
@@ -57,8 +55,7 @@ class AiAgentClient
     }
 
     /**
-     * Сгенерировать вопросы для нескольких фрагментов за один вызов:
-     * ai-agent выполняет их параллельно (config.WORKERS).
+     * Генерирует вопросы сразу для нескольких фрагментов.
      *
      * @param  list<array{chunk:string, count:int, existing?:list<string>}>  $items
      * @return array<string, mixed>
@@ -76,6 +73,7 @@ class AiAgentClient
         return $this->responseData($response->json());
     }
 
+    // Проверяет ответ студента.
     public function gradeAnswer(array $payload): array
     {
         $this->allowLongRun();
@@ -90,7 +88,7 @@ class AiAgentClient
     }
 
     /**
-     * Дополнить payload моделью из настроек админки.
+     * Дополняет запрос моделью из настроек админки.
      *
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
@@ -100,8 +98,8 @@ class AiAgentClient
         try {
             $options = $this->aiConfig?->agentOptions($purpose) ?? [];
         } catch (Throwable) {
-            // Настройки ИИ ещё не созданы (или БД недоступна в юнит-тестах):
-            // не мешаем вызову, ai-agent применит значения по умолчанию.
+            // Настроек ещё нет или БД недоступна: ai-agent возьмёт значения
+            // по умолчанию.
             $options = [];
         }
 
@@ -114,6 +112,7 @@ class AiAgentClient
         return $payload;
     }
 
+    // Запрос к ai-agent с внутренним токеном и длинным таймаутом.
     private function authenticatedRequest(): PendingRequest
     {
         $request = Http::timeout(
@@ -128,14 +127,13 @@ class AiAgentClient
             ]);
         }
 
-        // Ключ облачной модели ai-agent берёт из своего окружения (LLM_API_KEY);
-        // через backend он не передаётся и в логи не попадает.
+        // Ключ модели ai-agent берёт из своего окружения, через backend
+        // он не передаётся и в логи не попадает.
         return $request;
     }
 
     /**
-     * Облачная модель отвечает десятки секунд, а на слабом канале — минуты.
-     * Стандартный лимит PHP (30 с) обрывал бы генерацию вопросов.
+     * Снимает лимит времени PHP: модель отвечает десятки секунд.
      */
     private function allowLongRun(): void
     {
@@ -144,6 +142,7 @@ class AiAgentClient
         }
     }
 
+    // Адрес ИИ-сервиса без хвостового слэша.
     private function baseUrl(): string
     {
         return rtrim(
@@ -152,6 +151,7 @@ class AiAgentClient
         );
     }
 
+    // Проверяет, что сервис вернул массив.
     private function responseData(mixed $data): array
     {
         if (! is_array($data)) {

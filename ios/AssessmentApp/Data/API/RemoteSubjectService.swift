@@ -1,22 +1,23 @@
 import Foundation
 import SwiftData
 
+// Предметы, вопросы и материалы с сервера, плюс кэш в SwiftData.
 final class RemoteSubjectService: SubjectServiceProtocol {
     static let shared = RemoteSubjectService()
     private let api = APIClient.shared
     private let localDB = LocalDatabaseManager.shared
     
-    // Кэш вопросов по предметам, полученных из /api/mobile/bootstrap
+    // Кэш вопросов из bootstrap.
     private var cachedQuestionsBySubject: [UUID: [TestQuestion]] = [:]
-    // Банк вопросов конкретного теста (предмет + тест). Ключ — пара UUID.
+    // Банк вопросов теста, ключ — предмет и тест.
     private var cachedQuestionsByAssessment: [String: [TestQuestion]] = [:]
 
+    // Ключ кэша вопросов для теста.
     private func assessmentCacheKey(subjectId: UUID, assessmentId: UUID?) -> String {
         "\(subjectId.uuidString.lowercased()):\(assessmentId?.uuidString.lowercased() ?? "legacy")"
     }
     
-    // MARK: - Загрузка предметов, направлений и статистики через /api/mobile/bootstrap
-    
+    // Предметы через bootstrap.
     func fetchSubjects() async throws -> [Subject] {
         do {
             let response: APIEnvelope<BootstrapDto> = try await api.request(
@@ -28,7 +29,7 @@ final class RemoteSubjectService: SubjectServiceProtocol {
             let bootstrap = response.data
             let directions = (bootstrap.directions ?? []).map { $0.toDomain() }
             
-            // Сохраняем актуального пользователя и направления в SwiftData
+            // Сохраняем профиль и направления.
             let domainUser = bootstrap.user.toDomain(fallbackDirections: directions)
             await MainActor.run {
                 try? localDB.context.delete(model: CachedUserEntity.self)
@@ -40,7 +41,7 @@ final class RemoteSubjectService: SubjectServiceProtocol {
                 }
             }
             
-            // Подтягиваем историю попыток пользователя, чтобы вычислить completedAttempts и bestScore
+            // История попыток нужна для счётчиков и лучшего результата.
             let attemptsResponse: APIEnvelope<[AttemptDto]>? = try? await api.request(
                 endpoint: "/api/mobile/attempts",
                 method: .get,
@@ -48,7 +49,7 @@ final class RemoteSubjectService: SubjectServiceProtocol {
             )
             let userAttempts = attemptsResponse?.data ?? []
             
-            // Backend хранит назначения как generation / evaluation (не "grading").
+            // Назначение evaluation даёт модель и промпт по умолчанию.
             let defaultModel = bootstrap.ai?.settings?.first(where: { $0.purpose == "evaluation" })?.modelCode
                 ?? bootstrap.ai?.models?.first?.code
                 ?? ""
@@ -72,10 +73,7 @@ final class RemoteSubjectService: SubjectServiceProtocol {
                     completedAttempts: completedCount,
                     bestScore: bestPct
                 )
-                // /api/mobile/attempts возвращает assessment_id. Разносим попытки
-                // по тестам, чтобы лимит и лучший результат на экране относились
-                // к выбранному тесту. Попытки без assessment_id считаются
-                // legacy-попытками теста по умолчанию.
+                // Раскладываем попытки по тестам для счётчиков и лучшего результата.
                 if !subject.assessments.isEmpty {
                     for index in subject.assessments.indices {
                         let assessment = subject.assessments[index]
@@ -94,14 +92,13 @@ final class RemoteSubjectService: SubjectServiceProtocol {
                 }
                 domainSubjects.append(subject)
                 
-                // Сохраняем вопросы предмета для старта тестирования
+                // Сохраняем вопросы предмета для старта теста.
                 if let qDtos = dto.questions {
                     let mappedQuestions = qDtos.enumerated().map { idx, qDto in
                         qDto.toDomain(number: idx + 1)
                     }
                     cachedQuestionsBySubject[subjectUUID] = mappedQuestions
-                    // Вопросы теста, пришедшие в bootstrap, тоже можно использовать
-                    // как офлайн-кэш для конкретного теста.
+                    // Вопросы из bootstrap кэшируем и по тестам.
                     let grouped = Dictionary(grouping: mappedQuestions, by: { $0.assessmentId })
                     for (assessmentId, questions) in grouped {
                         cachedQuestionsByAssessment[
@@ -111,7 +108,7 @@ final class RemoteSubjectService: SubjectServiceProtocol {
                 }
             }
             
-            // Обновляем локальный кэш предметов в SwiftData
+            // Обновляем кэш предметов.
             await MainActor.run {
                 try? localDB.context.delete(model: CachedSubjectEntity.self)
                 for subj in domainSubjects {
@@ -122,7 +119,7 @@ final class RemoteSubjectService: SubjectServiceProtocol {
             
             return domainSubjects
         } catch {
-            // При отсутствии сети возвращаем кэш из SwiftData
+            // Без сети отдаём кэш.
             let cachedSubjects = await MainActor.run { () -> [Subject] in
                 let descriptor = FetchDescriptor<CachedSubjectEntity>(sortBy: [SortDescriptor(\.title)])
                 return (try? localDB.context.fetch(descriptor).map { $0.toDomain() }) ?? []
@@ -134,27 +131,24 @@ final class RemoteSubjectService: SubjectServiceProtocol {
         }
     }
     
+    // Вопросы предмета из кэша.
     func cachedQuestions(for subjectId: UUID) -> [TestQuestion]? {
         cachedQuestionsBySubject[subjectId]
     }
 
+    // Вопросы теста из кэша.
     func cachedQuestions(for subjectId: UUID, assessmentId: UUID?) -> [TestQuestion]? {
         if let questions = cachedQuestionsByAssessment[
             assessmentCacheKey(subjectId: subjectId, assessmentId: assessmentId)
         ] {
             return questions
         }
-        // Общий кэш bootstrap не содержит assessment_id у вопросов, поэтому
-        // подмешивать его к конкретному тесту нельзя: так можно показать
-        // вопросы другого теста. Для legacy-запроса без теста он подходит.
+        // Общий кэш без привязки к тесту подмешиваем только к legacy-запросу.
         guard assessmentId == nil else { return nil }
         return cachedQuestionsBySubject[subjectId]
     }
     
-    // MARK: - Банк вопросов предмета для студента
-    //
-    // `GET /api/mobile/subjects/{id}/questions` отдаёт только активные вопросы
-    // доступного (опубликованного) предмета и не требует роли менеджера.
+    // Вопросы предмета для студента: только активные и опубликованные.
     func fetchSubjectQuestions(for subjectId: UUID, assessmentId: UUID? = nil) async throws -> [TestQuestion] {
         let queryItems = assessmentId.map {
             [URLQueryItem(name: "assessment_id", value: $0.uuidString.lowercased())]
@@ -174,16 +168,14 @@ final class RemoteSubjectService: SubjectServiceProtocol {
         return questions
     }
     
-    // MARK: - Материалы предмета (метаданные и скачивание файла)
-    
+    // Материалы предмета.
     func fetchMaterials(for subjectId: UUID) async throws -> [StudyMaterial] {
         try await fetchMaterials(for: subjectId, assessmentId: nil)
     }
 
+    // Материалы предмета или теста.
     func fetchMaterials(for subjectId: UUID, assessmentId: UUID? = nil) async throws -> [StudyMaterial] {
-        // Единый маршрут для студентов и менеджеров: студенту он отдаёт материалы
-        // только опубликованного и активного предмета, менеджеру — любые
-        // (docs/exam-flow.md §5.4). Менеджерский /admin/... больше не нужен.
+        // Один маршрут для студентов и менеджеров.
         let queryItems = assessmentId.map {
             [URLQueryItem(name: "assessment_id", value: $0.uuidString.lowercased())]
         }
@@ -196,6 +188,7 @@ final class RemoteSubjectService: SubjectServiceProtocol {
         return response.data.map { $0.toStudyMaterial() }
     }
     
+    // Скачивает файл материала во временную папку.
     func downloadMaterialToTempFile(_ material: StudyMaterial) async throws -> URL {
         let endpoint = material.urlString.hasPrefix("http")
             ? "/api/mobile/materials/\(material.id.uuidString.lowercased())/download"

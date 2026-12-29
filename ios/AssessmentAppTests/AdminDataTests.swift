@@ -4,7 +4,7 @@ import Testing
 
 struct AdminDataTests {
 
-    // MARK: - AdminResultsFilter
+    // AdminResultsFilter
 
     @Test func emptyResultsFilterProducesNoQueryItems() {
         let filter = AdminResultsFilter()
@@ -58,7 +58,7 @@ struct AdminDataTests {
         ])
     }
 
-    // MARK: - AdminStatsDto
+    // AdminStatsDto
 
     @Test func adminStatsDecodesTotalsAndBreakdowns() throws {
         let json = """
@@ -107,7 +107,7 @@ struct AdminDataTests {
         #expect(stats.students.first?.lastAttemptAt == "2026-01-05T10:00:00Z")
     }
 
-    // MARK: - APIErrorPayload
+    // APIErrorPayload
 
     @Test func errorPayloadFormatsNestedRoleAndValidationErrors() throws {
         let json = """
@@ -143,7 +143,7 @@ struct AdminDataTests {
         #expect(payload.formattedDescription == "Неизвестная ошибка сервера")
     }
 
-    // MARK: - AdminUpdateUserRequestDto
+    // AdminUpdateUserRequestDto
 
     @Test func updateUserRequestOmitsNilFieldsAndUsesSnakeCase() throws {
         let request = AdminUpdateUserRequestDto(

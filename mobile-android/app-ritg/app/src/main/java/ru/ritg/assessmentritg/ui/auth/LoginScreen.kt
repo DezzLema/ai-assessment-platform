@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ritg.assessmentritg.R
 
+// Экран входа по почте и паролю.
 @Composable
 fun LoginScreen(
     onNavigateToRegister: () -> Unit,

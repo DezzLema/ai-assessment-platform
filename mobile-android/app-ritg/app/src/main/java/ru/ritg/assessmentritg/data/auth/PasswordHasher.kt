@@ -6,16 +6,14 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * Хеширование паролей без сторонних библиотек.
- *
- * Формат строки в `users.passwordHash`:
- * `pbkdf2_sha256$<итерации>$<hex-соль>$<hex-хеш>`.
- * Пароль в открытом виде не хранится нигде — ни в БД, ни в логах.
+ * Хеширование паролей через PBKDF2, без сторонних библиотек.
+ * Формат строки: pbkdf2_sha256$<итерации>$<hex-соль>$<hex-хеш>.
  */
 class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
 
     private val random = SecureRandom()
 
+    // Считает хеш пароля со случайной солью.
     fun hash(password: String): String {
         require(password.isNotEmpty()) { "Пароль не может быть пустым" }
         val salt = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
@@ -29,6 +27,7 @@ class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
         ).joinToString("$")
     }
 
+    // Сверяет пароль с сохранённой строкой.
     fun verify(password: String, stored: String): Boolean {
         if (password.isEmpty()) return false
         val parts = stored.split('$')
@@ -50,7 +49,7 @@ class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
         return MessageDigest.isEqual(expected, actual)
     }
 
-    /** Перехешировать пароль при входе: старые параметры больше не используются. */
+    // Нужно ли перехешировать пароль: параметры в строке устарели.
     fun needsRehash(stored: String): Boolean {
         val parts = stored.split('$')
         return parts.size != 4 ||
@@ -58,6 +57,7 @@ class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
             (parts[1].toIntOrNull() ?: 0) < iterations
     }
 
+    // Считает PBKDF2-хеш с заданными параметрами.
     private fun derive(
         password: String,
         salt: ByteArray,
@@ -74,6 +74,7 @@ class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
         }
     }
 
+    // SHA-256, если платформа его поддерживает, иначе SHA-1.
     private fun pickAlgorithm(): Algorithm =
         try {
             SecretKeyFactory.getInstance(Algorithm.SHA256.jcaName)
@@ -88,8 +89,10 @@ class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
         SHA1(ALGORITHM_SHA1, "PBKDF2WithHmacSHA1")
     }
 
+    // Байты в hex.
     private fun ByteArray.toHex(): String = joinToString("") { byte -> "%02x".format(byte) }
 
+    // Разбирает hex; null, если строка битая.
     private fun String.hexToBytes(): ByteArray? {
         if (length % 2 != 0) return null
         val result = ByteArray(length / 2)

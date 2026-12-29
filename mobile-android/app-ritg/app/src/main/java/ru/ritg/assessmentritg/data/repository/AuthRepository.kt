@@ -43,17 +43,8 @@ sealed interface VerifyOutcome {
     data class Failure(val message: String) : VerifyOutcome
 }
 
-/**
- * Регистрация, вход и подтверждение почты.
- *
- * Правила схемы, которые здесь соблюдаются:
- * - `email` хранится в нижнем регистре и уникален;
- * - пароль — только PBKDF2-хеш;
- * - без `email_verified_at` студент не может войти;
- * - публичная регистрация создаёт только `student`;
- * - блокировка после серии неудачных попыток;
- * - согласие на обработку ПДн фиксируется в `user_consents`.
- */
+// Регистрация, вход и подтверждение почты.
+// Почта в нижнем регистре, пароль только хешем, без подтверждения почты студент не входит.
 class AuthRepository(
     private val userDao: UserDao,
     private val accessDao: AccessDao,
@@ -75,6 +66,7 @@ class AuthRepository(
     /** Данные между запросом кода и подтверждением: сервер создаёт аккаунт на verify. */
     private var pendingRegistration: PendingRegistration? = null
 
+    // Вход: сначала сервер, при недоступности локальный кэш.
     suspend fun login(email: String, password: String): LoginOutcome {
         val normalized = email.trim().lowercase()
         if (normalized.isEmpty() || password.isEmpty()) {
@@ -144,6 +136,7 @@ class AuthRepository(
         return LoginOutcome.Success(user.copy(lastLoginAt = now, failedLoginAttempts = 0, lockedUntil = null))
     }
 
+    // Регистрация: код на почту, аккаунт создаётся после подтверждения.
     suspend fun register(
         fullName: String,
         directionId: String?,
@@ -236,6 +229,7 @@ class AuthRepository(
         )
     }
 
+    // Повторно отправляет код подтверждения.
     suspend fun resendCode(email: String): RegisterOutcome {
         val normalized = email.trim().lowercase()
 
@@ -271,6 +265,7 @@ class AuthRepository(
         )
     }
 
+    // Проверяет код и создаёт аккаунт на сервере.
     suspend fun verifyEmail(email: String, code: String): VerifyOutcome {
         val normalized = email.trim().lowercase()
 
@@ -315,6 +310,7 @@ class AuthRepository(
         }
     }
 
+    // Пользователь из сохранённой сессии.
     suspend fun currentUser(): UserEntity? {
         val id = sessionManager.userId.first()
         if (id.isNotBlank()) {
@@ -324,19 +320,14 @@ class AuthRepository(
         return if (email.isNotBlank()) userDao.findByEmail(email.lowercase()) else null
     }
 
+    // Выходит и очищает сессию.
     suspend fun logout() {
         mobileSync?.logout()
         sessionManager.clearSession()
     }
 
-    /**
-     * Удаление аккаунта (требование App Store/Google Play).
-     *
-     * Сначала сервер: без его подтверждения аккаунт не «удаляется» только на телефоне,
-     * иначе данные разъедутся с веб-версией и другими клиентами. При ошибке сервера
-     * возвращаем её в UI и оставляем аккаунт. После успеха чистим локальный кэш:
-     * аккаунт сразу скрывается, данные удаляются/анонимизируются не раньше `purgeAfter`.
-     */
+    // Удаление аккаунта, требование магазинов приложений.
+    // Сначала сервер, потом чистим локальный кэш: данные удалятся после purgeAfter.
     suspend fun requestAccountDeletion(userId: String, reason: String?): Result<Unit> {
         val user = userDao.getById(userId)
             ?: return Result.failure(IllegalStateException("Профиль не найден"))
@@ -383,6 +374,7 @@ class AuthRepository(
         return Result.success(Unit)
     }
 
+    // Выдаёт код и отправляет его пользователю.
     private suspend fun issueCode(user: UserEntity, purpose: VerificationPurpose): String? {
         val issued = verificationService.issue(user.id, user.email, purpose)
         codeSender.send(user.email, issued.code, purpose)

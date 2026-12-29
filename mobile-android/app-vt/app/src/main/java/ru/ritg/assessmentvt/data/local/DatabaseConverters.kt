@@ -2,12 +2,8 @@ package ru.ritg.assessmentvt.data.local
 
 import androidx.room.TypeConverter
 
-/**
- * Преобразование enum-ов в строку и обратно.
- *
- * В БД лежит ровно то же значение, что в API (`student`, `in_progress`, `full`),
- * поэтому схема остаётся совместимой с сервером и с другими клиентами.
- */
+// Enum-ы пишем строкой: в БД лежит то же значение, что в API (student, in_progress, full),
+// поэтому схема совместима с сервером и другими клиентами.
 class DatabaseConverters {
 
     @TypeConverter

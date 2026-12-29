@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** Попытки и прогресс — раздел 4.4 docs/database-schema.md. */
+/** Попытки, их вопросы, ответы и события. */
 
 @Entity(
     tableName = "attempts",

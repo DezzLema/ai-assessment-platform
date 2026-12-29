@@ -1,17 +1,16 @@
 import SwiftUI
 
-/// Список тестов дисциплины — промежуточный шаг между списком дисциплин и
-/// экраном конкретного теста (аналог Android `SubjectTestsScreen`).
+// Список тестов дисциплины.
 struct SubjectTestsView: View {
     @EnvironmentObject var themeManager: ThemeManager
     let subject: Subject
 
-    /// Опубликованные тесты предмета. Если сервер не прислал расширенный
-    /// контракт (`assessments` пуст), показываем единственный legacy-тест.
+    // Опубликованные тесты, а без списка тестов — единственный legacy-тест.
     private var publishedTests: [Assessment] {
         subject.assessments.filter { $0.status == .published }
     }
 
+    // Тесты или сообщение, что их нет.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -65,6 +64,7 @@ struct SubjectTestsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    // Карточка теста с параметрами.
     private func testCard(
         title: String,
         questions: Int,

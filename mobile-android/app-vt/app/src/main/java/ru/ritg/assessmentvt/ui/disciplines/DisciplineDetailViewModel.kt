@@ -56,10 +56,11 @@ class DisciplineDetailViewModel @Inject constructor(
     private val _state = MutableStateFlow<DisciplineDetailUiState>(DisciplineDetailUiState.Loading)
     val state: StateFlow<DisciplineDetailUiState> = _state.asStateFlow()
 
-    /** Ошибка скачивания материала (показывается под списком файлов). */
+    // Ошибка скачивания материала, показывается под списком файлов.
     private val _materialError = MutableStateFlow<String?>(null)
     val materialError: StateFlow<String?> = _materialError.asStateFlow()
 
+    // Загружает дисциплину, материалы и состояние доступа.
     fun load(disciplineId: String) {
         viewModelScope.launch {
             _state.value = DisciplineDetailUiState.Loading
@@ -104,11 +105,8 @@ class DisciplineDetailViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Материалы именно этого теста. Сервер уже фильтрует их по assessment_id;
-     * дополнительно отбираем локальный кэш по идентификаторам, чтобы в тесте
-     * не показывались файлы других тестов с тем же именем.
-     */
+    // Материалы именно этого теста. Сервер фильтрует их по assessment_id, дополнительно
+    // отбираем локальный кэш по идентификаторам, чтобы не было файлов других тестов.
     private suspend fun materialsForAssessment(
         subjectId: String,
         assessmentId: String
@@ -126,10 +124,7 @@ class DisciplineDetailViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Открывает материал: если файл ещё не скачан, сначала загружает его с сервера
-     * (материалы, добавленные через веб-админку, лежат только там).
-     */
+    // Открывает материал: если файла нет локально, сначала скачиваем его с сервера.
     fun prepareMaterial(material: MaterialEntity, onReady: (MaterialEntity) -> Unit) {
         viewModelScope.launch {
             _materialError.value = null
@@ -146,6 +141,7 @@ class DisciplineDetailViewModel @Inject constructor(
         }
     }
 
+    // Доступен ли тест: опубликован и сейчас внутри окна доступа.
     private fun isAvailable(assessment: AssessmentEntity): Boolean {
         if (assessment.status != AssessmentStatus.PUBLISHED) return false
         val now = System.currentTimeMillis()

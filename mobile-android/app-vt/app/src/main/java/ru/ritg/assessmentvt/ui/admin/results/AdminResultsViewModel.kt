@@ -32,7 +32,7 @@ data class AdminResultsState(
     val answersTarget: AnswersTarget? = null,
     val answers: List<AttemptAnswers> = emptyList(),
     val answersLoading: Boolean = false,
-    /** Лог диалога по каждой попытке: question → answer → feedback. */
+    // Лог диалога по каждой попытке: вопрос, ответ, комментарий.
     val dialogByAttempt: Map<String, List<DialogMessageEntity>> = emptyMap()
 ) {
     val hasFilters: Boolean
@@ -46,6 +46,7 @@ data class AdminResultsState(
             matchesSubject && matchesDirection
         }
 
+    // Направление или прочерк, если его нет.
     private fun AttemptResult.directionOrUnknown(): String =
         userDirection?.takeIf { it.isNotBlank() } ?: ResultsAggregator.UNKNOWN_DIRECTION
 }
@@ -62,11 +63,8 @@ class AdminResultsViewModel @Inject constructor(
     private val _state = MutableStateFlow(AdminResultsState())
     val state: StateFlow<AdminResultsState> = _state.asStateFlow()
 
-    /**
-     * Открытие вкладки результатов: сначала отдаём кэш из Room, затем в фоне
-     * перечитываем с сервера попытки, которые ещё помечены «ожидают проверки»,
-     * и тихо обновляем экран. Ошибки сети не показываем — это фоновое обновление.
-     */
+    // Открытие вкладки: сначала отдаём кэш из Room, потом в фоне перечитываем с сервера
+    // попытки, которые ещё помечены «ожидают проверки». Ошибки сети не показываем.
     fun load() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
@@ -76,10 +74,8 @@ class AdminResultsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Забирает попытки с сервера: студент мог пройти тест в вебе или на другом
-     * устройстве, и в локальной базе таких строк ещё нет. Ошибки сети молчаливые.
-     */
+    // Забирает попытки с сервера: студент мог пройти тест в вебе или на другом
+    // устройстве, в локальной базе таких строк ещё нет. Ошибки сети молчаливые.
     private suspend fun pullFromServer() {
         if (!mobileSync.hasSession()) return
 
@@ -107,17 +103,15 @@ class AdminResultsViewModel @Inject constructor(
         }
     }
 
+    // Список направлений из попыток.
     private fun directionsOf(attempts: List<AttemptResult>): List<String> = attempts
         .map { it.userDirection?.takeIf { direction -> direction.isNotBlank() } }
         .map { it ?: ResultsAggregator.UNKNOWN_DIRECTION }
         .distinct()
         .sorted()
 
-    /**
-     * Перечитывает с сервера попытки, у которых уже может быть готовый разбор.
-     * Сервер проверяет ответы моделью несколько минут и сохраняет результат даже
-     * если клиент не дождался ответа — поэтому «Ожидает проверки» здесь не приговор.
-     */
+    // Перечитывает с сервера попытки, у которых уже может быть готовый разбор.
+    // Сервер проверяет ответы несколько минут, поэтому «Ожидает проверки» не приговор.
     private suspend fun refreshAttemptsNeedingReview() {
         if (!mobileSync.hasSession()) return
 
@@ -137,22 +131,27 @@ class AdminResultsViewModel @Inject constructor(
         if (changed) emitState()
     }
 
+    // Меняет группировку результатов.
     fun setGroupBy(groupBy: ResultsGroupBy) {
         _state.update { it.copy(groupBy = groupBy) }
     }
 
+    // Фильтр по предмету.
     fun setSubjectFilter(subjectId: String?) {
         _state.update { it.copy(subjectFilterId = subjectId) }
     }
 
+    // Фильтр по направлению.
     fun setDirectionFilter(direction: String?) {
         _state.update { it.copy(directionFilter = direction) }
     }
 
+    // Сбрасывает фильтры.
     fun resetFilters() {
         _state.update { it.copy(subjectFilterId = null, directionFilter = null) }
     }
 
+    // Открывает окно с ответами студента.
     fun openAnswers(userId: String, subjectId: String, studentName: String, subjectTitle: String) {
         _state.update {
             it.copy(
@@ -168,10 +167,8 @@ class AdminResultsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Обновляет разбор по серверу: у попыток, проверенных после таймаута загрузки,
-     * локально остались заглушки «Ожидает проверки» и балл 0/1.
-     */
+    // Обновляет разбор по серверу: у попыток, проверенных после таймаута загрузки,
+    // локально остались заглушки «Ожидает проверки».
     private suspend fun refreshAnswersFromServer(userId: String, subjectId: String) {
         if (!mobileSync.hasSession()) return
 
@@ -225,6 +222,7 @@ class AdminResultsViewModel @Inject constructor(
         }
     }
 
+    // Закрывает окно с ответами.
     fun closeAnswers() {
         _state.update {
             it.copy(
@@ -237,7 +235,7 @@ class AdminResultsViewModel @Inject constructor(
     }
 
     private companion object {
-        /** Сколько попыток обновляем за один заход: защита от лавины запросов. */
+        // Сколько попыток обновляем за один заход, чтобы не устроить лавину запросов.
         const val MAX_REFRESHED_ATTEMPTS = 20
     }
 }

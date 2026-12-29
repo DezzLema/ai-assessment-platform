@@ -6,8 +6,8 @@ data class User(
     val id: String,
     val fullName: String,
     val email: String,
-    val role: String, // "student" (Пользак), "teacher" (Препод), "admin" (Админ)
-    val direction: String = "" // Направление (для пользака)
+    val role: String, // "student", "teacher" или "admin"
+    val direction: String = "" // направление, только для студента
 )
 
 data class SubjectFolder(
@@ -27,7 +27,7 @@ data class Discipline(
     val bestScore: Int?,
     val status: String,
     val materials: List<Material>,
-    /** Дедлайн как UTC-момент: по нему экран решает, доступен ли тест. */
+    // Дедлайн в UTC: по нему экран решает, доступен ли тест.
     val availableUntil: Long? = null
 )
 
@@ -45,7 +45,7 @@ data class Question(
     val points: List<QuestionPoint> = emptyList()
 )
 
-/** Ключевой пункт эталонного ответа с дословной цитатой из материала. */
+// Ключевой пункт эталонного ответа с цитатой из материала.
 @Serializable
 data class QuestionPoint(
     val id: Int = 0,
@@ -53,7 +53,7 @@ data class QuestionPoint(
     val quote: String = ""
 )
 
-/** Как модель оценила один ключевой пункт ответа студента. */
+// Как модель оценила один ключевой пункт ответа студента.
 @Serializable
 data class PointEvaluation(
     val id: Int = 0,

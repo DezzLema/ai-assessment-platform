@@ -1,14 +1,14 @@
 import Foundation
 import SwiftData
 
+// Старт, завершение и синхронизация попыток.
 final class RemoteTestSessionService: TestSessionServiceProtocol {
     static let shared = RemoteTestSessionService()
     private let api = APIClient.shared
     private let subjectService = RemoteSubjectService.shared
     private let localDB = LocalDatabaseManager.shared
 
-    // MARK: - Локальный старт и восстановление попытки
-
+    // Начинает или возобновляет попытку по предмету.
     func startTest(subject: Subject) async throws -> StartedTestSession {
         guard let cachedSubject = localDB.fetchCachedSubject(withId: subject.id) else {
             throw Self.error("Тест не найден")
@@ -17,10 +17,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             throw Self.error("Пользователь не найден")
         }
         let cachedDomain = cachedSubject.toDomain()
-        // Выбранный тест мог прийти из свежего bootstrap, а кэш мог быть
-        // сохранён до появления assessments. Объединяем оба источника:
-        // описание из свежего bootstrap важнее, а тесты, которых там нет,
-        // остаются доступными из кэша.
+        // Тесты из свежего bootstrap важнее кэша, остальные берём из кэша.
         let freshByID = Dictionary(
             subject.assessments.map { ($0.id, $0) },
             uniquingKeysWith: { _, fresh in fresh }
@@ -35,14 +32,12 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         let selectedAssessment = requestedAssessmentID.flatMap { selectedId in
             assessments.first(where: { $0.id == selectedId })
         }
-        // Если сервер уже прислал список тестов, но выбранного в нём нет,
-        // это устаревший выбор. Не подменяем его молча первым тестом.
+        // Выбранного теста нет в списке сервера — выбор устарел.
         if let requestedAssessmentID, !assessments.isEmpty, selectedAssessment == nil {
             throw Self.error("Тест не найден")
         }
         let assessment = selectedAssessment.map { cachedDomain.scoped(to: $0) } ?? cachedDomain
-        // Старые попытки без assessment_id относятся к тесту по умолчанию
-        // (так же, как legacy-вопросы и legacy-материалы на сервере).
+        // Старые попытки без assessment_id относим к тесту по умолчанию.
         let selectedIsDefault = selectedAssessment?.isDefault
             ?? (assessment.assessments.isEmpty || assessment.assessmentId == nil)
         let includeLegacyAttempts = selectedIsDefault
@@ -52,9 +47,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         let inProgress = localDB.fetchInProgressAttempts(userId: userID)
 
 
-        // Возобновляем только последнюю незавершённую попытку пользователя и
-        // только если она относится к этому тесту. Более старые попытки не
-        // просматриваем: их закроет следующий шаг.
+        // Возобновляем только последнюю незавершённую попытку этого теста.
         if let resumable = inProgress.first,
            (resumable.assessmentId ?? resumable.subjectId) == assessmentID {
             if resumable.expiresAt > now {
@@ -66,15 +59,13 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             localDB.closeExpiredAttempt(attemptId: resumable.id, at: resumable.expiresAt)
         }
 
-        // Незавершённые попытки по другим тестам закрываем, чтобы они не висели
-        // активными и не считались в лимите попыток.
+        // Попытки по другим тестам закрываем, чтобы не занимали лимит.
         for stale in inProgress
         where (stale.assessmentId ?? stale.subjectId) != assessmentID {
             localDB.abandonAttempt(attemptId: stale.id, at: now)
         }
 
-        // Проверки доступа выполняются после возобновления и закрытия чужих
-        // попыток — так же, как в Android-приложении.
+        // Проверки доступа идут после возобновления и закрытия чужих попыток.
         guard assessment.status == .published else {
             throw Self.error("Тест ещё не опубликован")
         }
@@ -124,14 +115,14 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         return session
     }
 
+    // Берёт банк вопросов с сервера или из кэша.
     private func selectQuestionBank(
         for subject: Subject,
         fallbackToSubjectCache: Bool
     ) async -> [TestQuestion] {
         var bank: [TestQuestion]
         do {
-            // Серверный список имеет приоритет и используется как есть, даже если
-            // он пуст: локальный кэш подмешивается только при ошибке запроса.
+            // Серверный список используем как есть, кэш только при ошибке запроса.
             bank = try await subjectService.fetchSubjectQuestions(
                 for: subject.id,
                 assessmentId: subject.assessmentId
@@ -141,8 +132,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
                 for: subject.id,
                 assessmentId: subject.assessmentId
             ) ?? []
-            // Bootstrap-вопросы не содержат assessment_id. Они подходят только
-            // как офлайн-fallback для legacy-предмета или теста по умолчанию.
+            // Вопросы bootstrap без теста годятся только для legacy-попыток.
             if bank.isEmpty, fallbackToSubjectCache {
                 bank = subjectService.cachedQuestions(for: subject.id) ?? []
             }
@@ -173,6 +163,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         }
     }
 
+    // Собирает сессию из сохранённой попытки.
     private func makeStartedSession(attempt: CachedAttemptEntity) -> StartedTestSession? {
         let rows = attempt.questions.sorted { $0.position < $1.position }
         guard !rows.isEmpty else { return nil }
@@ -195,8 +186,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         return StartedTestSession(attemptId: attempt.id, questions: questions, expiresAt: attempt.expiresAt)
     }
 
-    // MARK: - Завершение, локальный расчёт и синхронизация
-
+    // Завершает попытку и пытается отправить её на сервер.
     func finishTest(attemptId: UUID, expired: Bool) async throws -> TestResult {
         _ = expired
         guard let attempt = localDB.fetchAttempt(withId: attemptId) else {
@@ -223,9 +213,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
             || attempt.statusRaw == AttemptStatus.grading.rawValue else {
             throw Self.error("Попытка уже завершена")
         }
-        // Прерванная прошлая отправка могла оставить статус GRADING и старый
-        // журнал. Чистим его до проверок теста/вопросов, как на Android, чтобы
-        // повторное завершение не задвоило сообщения.
+        // Прошлая отправка могла оставить GRADING и старый журнал, чистим его.
         if attempt.statusRaw == AttemptStatus.grading.rawValue {
             _ = localDB.beginAttemptGrading(attemptId: attemptId)
         }
@@ -244,8 +232,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
 
         var uploadedAttempt: AttemptDto?
         if let finalized = localDB.fetchAttempt(withId: attemptId), finalized.syncedAt == nil {
-            // Без сети снимок остаётся pending. Следующий запуск или повторное
-            // завершение отправит его без повторного расчёта.
+            // Без сети снимок останется pending и уйдёт позже.
             do {
                 uploadedAttempt = try await uploadAttempt(finalized, subject: subject)
                 localDB.recordGradedEvent(attemptId: attemptId)
@@ -261,6 +248,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         return enriching(result, with: uploadedAttempt, fallbackAttempt: refreshed)
     }
 
+    // Отправляет все незавершённые снимки.
     func uploadPendingAttempts() async {
         for attempt in localDB.fetchPendingAttempts() {
             guard attempt.statusRaw != AttemptStatus.inProgress.rawValue,
@@ -272,6 +260,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         }
     }
 
+    // Отправляет попытку и применяет ответ сервера.
     @discardableResult
     private func uploadAttempt(_ attempt: CachedAttemptEntity, subject: CachedSubjectEntity) async throws -> AttemptDto {
         let payload = makeSubmitPayload(attempt, subject: subject)
@@ -286,6 +275,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         return response.data
     }
 
+    // Собирает тело запроса со снимком попытки.
     private func makeSubmitPayload(
         _ attempt: CachedAttemptEntity,
         subject: CachedSubjectEntity
@@ -364,6 +354,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         )
     }
 
+    // Собирает результат из локальной попытки.
     private func makeResult(_ attempt: CachedAttemptEntity) -> TestResult {
         let rows = attempt.questions.sorted { $0.position < $1.position }
         let breakdowns = rows.map { row in
@@ -392,13 +383,12 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         )
     }
 
+    // Ошибка с текстом для интерфейса.
     private static func error(_ message: String) -> APIError {
         APIError.serverError(statusCode: 422, code: nil, message: message)
     }
     
-    /// Переносит проверку ключевых пунктов из ответа сервера в разбор попытки.
-    /// Если сервер не прислал пункты для вопроса, используется локальная
-    /// конфигурация с неизвестным статусом: клиент не выдумывает зачёт.
+    // Добавляет к разбору проверку ключевых пунктов.
     private func enriching(
         _ result: TestResult,
         with serverAttempt: AttemptDto?,
@@ -437,7 +427,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         )
     }
     
-    /// Адаптер DTO → доменная модель проверки ключевых пунктов.
+    // Превращает пункты и результаты проверки в нормализованный вид.
     static func mapPointReviews(
         points: [QuestionPointDto]?,
         results: [PointResultSnapshotDto]?
@@ -452,7 +442,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         )
     }
     
-    /// Пункты из локальной конфигурации вопроса без результатов проверки.
+    // Пункты вопроса без результатов проверки.
     static func mapConfiguredPointReviews(_ points: [QuestionPoint]) -> [QuestionPointReview] {
         QuestionPointReview.normalize(
             points: points.map {
@@ -466,8 +456,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         )
     }
 
-    // MARK: - История попыток пользователя (GET /api/mobile/attempts)
-
+    // История попыток пользователя.
     func fetchUserAttempts(subjectId: UUID? = nil) async throws -> [StudentAttemptRecord] {
         var query: [URLQueryItem]? = nil
         if let subjectId {
@@ -483,10 +472,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         return response.data.map { $0.toStudentAttemptRecord() }
     }
 
-    // MARK: - Карточка попытки с логом диалога (GET /api/mobile/attempts/{id})
-
-    /// Преподаватель/админ открывает попытку и видит ответы, баллы и лог диалога,
-    /// сохранённые сервером (включая снимок, присланный iOS).
+    // Карточка попытки с ответами и логом диалога для преподавателя или админа.
     func fetchAttemptDetail(attemptId: UUID) async throws -> AttemptDetail {
         let response: APIEnvelope<AttemptDto> = try await api.request(
             endpoint: "/api/mobile/attempts/\(attemptId.uuidString.lowercased())",
@@ -505,6 +491,7 @@ final class RemoteTestSessionService: TestSessionServiceProtocol {
         )
     }
 
+    // Превращает снимки вопросов сервера в разбор.
     private func mapBreakdowns(_ snapshots: [AttemptQuestionSnapshotDto]) -> [QuestionResultBreakdown] {
         snapshots.map { qSnap in
             QuestionResultBreakdown(

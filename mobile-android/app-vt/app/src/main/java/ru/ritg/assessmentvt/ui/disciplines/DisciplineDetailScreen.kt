@@ -28,6 +28,7 @@ import ru.ritg.assessmentvt.utils.materialTypeLabel
 import ru.ritg.assessmentvt.utils.openMaterial
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Экран дисциплины: описание, материалы, условия теста и запуск.
 @Composable
 fun DisciplineDetailScreen(
     disciplineId: String,
@@ -268,6 +269,7 @@ fun DisciplineDetailScreen(
     }
 }
 
+// Пара подпись-значение в карточке условий.
 @Composable
 fun InfoItem(title: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {

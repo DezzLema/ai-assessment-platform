@@ -30,6 +30,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.utils.initialsOf
 
+// Экран профиля: данные пользователя, статистика и выход.
 @Composable
 fun ProfileScreen(
     onLogoutClick: () -> Unit,
@@ -130,6 +131,7 @@ fun ProfileScreen(
     }
 }
 
+// Заглушка для удалённого аккаунта.
 @Composable
 private fun DeletedProfile() {
     Card(
@@ -158,6 +160,7 @@ private fun DeletedProfile() {
     }
 }
 
+// Заглушка загрузки профиля.
 @Composable
 private fun LoadingProfile() {
     Box(
@@ -170,6 +173,7 @@ private fun LoadingProfile() {
     }
 }
 
+// Ошибка загрузки профиля с кнопкой повтора.
 @Composable
 private fun ErrorProfile(
     message: String,
@@ -202,6 +206,7 @@ private fun ErrorProfile(
     }
 }
 
+// Содержимое профиля: карточка с данными и статистика.
 @Composable
 private fun ProfileContent(
     user: UserEntity,
@@ -275,6 +280,7 @@ private fun ProfileContent(
     StatsCard(stats = stats)
 }
 
+// Строка подпись-значение.
 @Composable
 private fun InfoRow(
     icon: ImageVector,
@@ -307,6 +313,7 @@ private fun InfoRow(
     }
 }
 
+// Карточка со статистикой студента.
 @Composable
 private fun StatsCard(stats: ProfileStats) {
     Card(
@@ -349,6 +356,7 @@ private fun StatsCard(stats: ProfileStats) {
     }
 }
 
+// Одно число в статистике с подписью.
 @Composable
 fun StatItem(title: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -366,6 +374,7 @@ fun StatItem(title: String, value: String) {
     }
 }
 
+// Русское название роли.
 private fun roleLabel(role: String): String = when (role.lowercase()) {
     "admin" -> "Администратор"
     "teacher" -> "Преподаватель"

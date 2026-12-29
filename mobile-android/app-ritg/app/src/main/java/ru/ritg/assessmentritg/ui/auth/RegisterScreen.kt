@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ritg.assessmentritg.data.local.DirectionEntity
 
+// Экран регистрации с выбором направления.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RegisterScreen(

@@ -6,8 +6,8 @@ data class User(
     val id: String,
     val fullName: String,
     val email: String,
-    val role: String, // "student" (Пользак), "teacher" (Препод), "admin" (Админ)
-    val direction: String = "" // Направление (для пользака)
+    val role: String, // student, teacher или admin
+    val direction: String = "" // Направление, заполняется только у студента
 )
 
 data class SubjectFolder(

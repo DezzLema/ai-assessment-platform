@@ -9,6 +9,7 @@ use Tests\TestCase;
 
 class AiAgentClientTest extends TestCase
 {
+    // Адрес и токен ai-agent для всех тестов
     protected function setUp(): void
     {
         parent::setUp();
@@ -20,6 +21,7 @@ class AiAgentClientTest extends TestCase
         ]);
     }
 
+    // Проверка живости идёт в /health
     public function test_health_uses_agent_health_endpoint(): void
     {
         Http::fake([
@@ -42,6 +44,7 @@ class AiAgentClientTest extends TestCase
         );
     }
 
+    // Нарезка материала уходит multipart-запросом с токеном
     public function test_material_preparation_sends_authenticated_multipart_request(): void
     {
         Http::fake([
@@ -78,6 +81,7 @@ class AiAgentClientTest extends TestCase
         );
     }
 
+    // Генерация вопроса передаёт фрагмент и внутренний токен
     public function test_question_generation_sends_payload_and_internal_token(): void
     {
         Http::fake([
@@ -108,6 +112,7 @@ class AiAgentClientTest extends TestCase
         );
     }
 
+    // Проверка ответа передаёт вопрос, ответ и токен
     public function test_answer_grading_sends_payload_and_internal_token(): void
     {
         Http::fake([

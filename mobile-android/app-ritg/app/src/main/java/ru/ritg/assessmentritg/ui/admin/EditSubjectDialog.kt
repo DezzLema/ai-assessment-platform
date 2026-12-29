@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import ru.ritg.assessmentritg.data.local.SubjectCard
 import ru.ritg.assessmentritg.utils.deadlineInput
 
+// Диалог редактирования названия и описания предмета.
 @Composable
 fun EditSubjectDialog(
     subject: SubjectCard,

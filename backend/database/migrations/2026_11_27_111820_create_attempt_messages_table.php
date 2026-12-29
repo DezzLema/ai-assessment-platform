@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Сообщения диалога внутри попытки: вопрос, ответ, комментарий модели
     public function up(): void
     {
         Schema::create('attempt_messages', function (Blueprint $table) {
@@ -22,6 +23,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::dropIfExists('attempt_messages');

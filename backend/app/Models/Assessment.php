@@ -9,11 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
- * Тест (assessment) — конкретное проведение по предмету.
- *
- * У предмета может быть несколько тестов, но всегда есть один тест по
- * умолчанию (`is_default`), который используют старые клиенты: они присылают
- * только `subject_id`, а сервер сам подставляет default-тест.
+ * Тест по предмету. Тестов может быть несколько, но один всегда дефолтный:
+ * старые клиенты присылают только subject_id, и сервер подставляет его сам.
  */
 class Assessment extends Model
 {
@@ -75,6 +72,8 @@ class Assessment extends Model
     }
 
     /**
+     * Предмет теста.
+     *
      * @return BelongsTo<Subject, $this>
      */
     public function subject(): BelongsTo
@@ -83,6 +82,8 @@ class Assessment extends Model
     }
 
     /**
+     * Автор теста.
+     *
      * @return BelongsTo<User, $this>
      */
     public function author(): BelongsTo
@@ -91,6 +92,8 @@ class Assessment extends Model
     }
 
     /**
+     * Вопросы теста.
+     *
      * @return HasMany<Question, $this>
      */
     public function questions(): HasMany
@@ -99,6 +102,8 @@ class Assessment extends Model
     }
 
     /**
+     * Материалы теста.
+     *
      * @return HasMany<Material, $this>
      */
     public function materials(): HasMany
@@ -107,6 +112,8 @@ class Assessment extends Model
     }
 
     /**
+     * Кусочки материалов в порядке появления в файле.
+     *
      * @return HasMany<MaterialChunk, $this>
      */
     public function chunks(): HasMany
@@ -115,6 +122,8 @@ class Assessment extends Model
     }
 
     /**
+     * Попытки по этому тесту.
+     *
      * @return HasMany<AssessmentAttempt, $this>
      */
     public function attempts(): HasMany
@@ -123,6 +132,8 @@ class Assessment extends Model
     }
 
     /**
+     * Задачи генерации вопросов.
+     *
      * @return HasMany<GenerationJob, $this>
      */
     public function generationJobs(): HasMany
@@ -135,15 +146,14 @@ class Assessment extends Model
         return $this->status === self::STATUS_PUBLISHED;
     }
 
+    // Тест опубликован и предмет не выключен.
     public function isAvailable(): bool
     {
         return $this->isPublished() && $this->subject?->is_active !== false;
     }
 
     /**
-     * Настройки проведения в camelCase — тот же формат, что отдают клиентам
-     * (`MobilePresenter`), чтобы мобильные приложения могли переиспользовать
-     * разбор ответа.
+     * Настройки в camelCase, как в ответах API.
      */
     public function settings(): array
     {

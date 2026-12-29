@@ -16,10 +16,8 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
 
-/**
- * Контракт мобильного API (docs/integration-api.md в веб-ветке).
- * Все защищённые вызовы используют Bearer-токен, который подставляет interceptor.
- */
+// Контракт мобильного API (docs/integration-api.md).
+// Bearer-токен подставляет interceptor.
 interface MobileApi {
 
     @POST("api/mobile/auth/login")
@@ -37,55 +35,45 @@ interface MobileApi {
     @POST("api/mobile/auth/logout")
     suspend fun logout(): MessageResponse
 
-    /**
-     * Удаление своего аккаунта (требование Google Play). Сервер скрывает учётную запись
-     * и запускает удаление данных; клиент очищает локальный кэш только после успеха.
-     */
+    // Удаление своего аккаунта (требование Google Play). Сервер скрывает запись
+    // и запускает удаление данных, клиент чистит кэш только после успеха.
     @POST("api/mobile/auth/delete-account")
     suspend fun deleteAccount(@Body body: JsonObject): MessageResponse
 
     @GET("api/mobile/bootstrap")
     suspend fun bootstrap(): BootstrapResponse
 
-    /**
-     * Банк вопросов предмета для прохождения теста (`GET /api/mobile/subjects/{id}/questions`).
-     * Вопросы приходят с сервера: локальная генерация в приложении не выполняется.
-     */
+    // Банк вопросов предмета для теста. Вопросы приходят с сервера,
+    // локальной генерации в приложении нет.
     @GET("api/mobile/subjects/{id}/questions")
     suspend fun subjectQuestions(
         @Path("id") subjectId: String,
         @Query("assessment_id") assessmentId: String? = null
     ): QuestionsResponse
 
-    /** Материалы предмета, доступные студенту (только опубликованный активный предмет). */
+    // Материалы предмета, доступные студенту (предмет опубликован и активен).
     @GET("api/mobile/subjects/{id}/materials")
     suspend fun subjectMaterials(
         @Path("id") subjectId: String,
         @Query("assessment_id") assessmentId: String? = null
     ): MaterialsResponse
 
-    /** Скачивание файла материала: студенту — только материалы доступных предметов. */
+    // Скачивание файла материала, студенту только по доступным предметам.
     @Streaming
     @GET("api/mobile/materials/{id}/download")
     suspend fun downloadMaterial(@Path("id") materialId: String): ResponseBody
 
-    /** Лог диалога попытки с сервера (вопрос → ответ → комментарий модели). */
+    // Лог диалога попытки: вопрос, ответ и комментарий модели.
     @GET("api/mobile/attempts/{id}/messages")
     suspend fun attemptMessages(@Path("id") attemptId: String): MessagesResponse
 
-    /**
-     * Серверный снимок попытки: повторно читаем баллы и комментарии проверенных ответов.
-     *
-     * Нужно для попыток, которые сервер оценил уже после обрыва загрузки: клиент остался
-     * с локальной заглушкой «Ожидает проверки», а на сервере разбор уже готов.
-     */
+    // Серверный снимок попытки: перечитываем баллы и комментарии.
+    // Нужен, когда сервер оценил попытку уже после обрыва загрузки.
     @GET("api/mobile/attempts/{id}")
     suspend fun attempt(@Path("id") attemptId: String): AttemptResponse
 
-    /**
-     * Попытки с сервера: менеджеру — все, студенту — свои. Список нужен админке,
-     * чтобы показывать попытки, пройденные на другом устройстве или в вебе.
-     */
+    // Попытки с сервера: менеджеру все, студенту свои. Админке нужны, чтобы
+    // показывать попытки с другого устройства или из веба.
     @GET("api/mobile/attempts")
     suspend fun attempts(@Query("limit") limit: Int = 500): AttemptsResponse
 
@@ -137,18 +125,15 @@ interface MobileApi {
         @Body body: JsonObject
     ): QuestionResponse
 
-    /**
-     * Запуск генерации вопросов по материалам предмета в облаке на сервере (ai-agent).
-     * Сервер отвечает 202 и `jobId`: вопросы создаются в фоне, запрос не ждёт модель.
-     * Доступно администратору и преподавателю.
-     */
+    // Запуск генерации вопросов по материалам предмета на сервере.
+    // Сервер отвечает 202 и jobId, вопросы создаются в фоне. Доступно админу и преподу.
     @POST("api/mobile/admin/subjects/{id}/questions/generate")
     suspend fun startQuestionGeneration(
         @Path("id") subjectId: String,
         @Body body: JsonObject
     ): GenerationJobResponse
 
-    /** Прогресс фоновой генерации; опрашивается каждые ~2 с до `done`/`failed`. */
+    // Прогресс генерации, опрашиваем каждые ~2 с до done или failed.
     @GET("api/mobile/admin/questions/generate/{jobId}")
     suspend fun generationStatus(@Path("jobId") jobId: String): GenerationJobResponse
 

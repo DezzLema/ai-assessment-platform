@@ -38,6 +38,8 @@ class Question extends Model
     }
 
     /**
+     * Предмет вопроса.
+     *
      * @return BelongsTo<Subject, $this>
      */
     public function subject(): BelongsTo
@@ -46,6 +48,8 @@ class Question extends Model
     }
 
     /**
+     * Тест, к которому относится вопрос.
+     *
      * @return BelongsTo<Assessment, $this>
      */
     public function assessment(): BelongsTo
@@ -54,6 +58,8 @@ class Question extends Model
     }
 
     /**
+     * Ключевые пункты ответа по порядку.
+     *
      * @return HasMany<QuestionPoint, $this>
      */
     public function points(): HasMany

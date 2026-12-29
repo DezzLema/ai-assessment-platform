@@ -37,6 +37,7 @@ import ru.ritg.assessmentvt.ui.viewmodels.AdminViewModel
 import ru.ritg.assessmentvt.utils.deadlineInput
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Панель администратора и преподавателя с вкладками.
 @Composable
 fun AdminPanelScreen(
     onLogout: () -> Unit,
@@ -150,6 +151,7 @@ fun AdminPanelScreen(
     }
 }
 
+// Вкладка пользователей: список и форма добавления.
 @Composable
 fun UsersTab(
     users: List<UserRow>,
@@ -212,6 +214,7 @@ fun UsersTab(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Форма создания пользователя.
 @Composable
 fun AddUserForm(
     directions: List<DirectionEntity>,
@@ -298,6 +301,7 @@ fun AddUserForm(
     }
 }
 
+// Вкладка предметов: список, создание и удаление.
 @Composable
 fun SubjectsTab(
     subjects: List<SubjectCard>,
@@ -413,6 +417,7 @@ fun SubjectsTab(
     }
 }
 
+// Форма создания предмета.
 @Composable
 fun AddSubjectForm(onAdd: (String, String) -> Unit) {
     var title by remember { mutableStateOf("") }
@@ -449,6 +454,7 @@ fun AddSubjectForm(onAdd: (String, String) -> Unit) {
     }
 }
 
+// Вкладка вопросов: банк предмета и генерация.
 @Composable
 fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
     var selectedSubject by remember { mutableStateOf<SubjectCard?>(null) }
@@ -745,6 +751,7 @@ fun QuestionsTab(subjects: List<SubjectCard>, viewModel: AdminViewModel) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Диалог управления тестами предмета.
 @Composable
 fun AssessmentManagerDialog(
     subject: SubjectCard,
@@ -935,6 +942,7 @@ fun AssessmentManagerDialog(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Форма создания и правки теста.
 @Composable
 fun AssessmentForm(
     initial: AssessmentEntity?,

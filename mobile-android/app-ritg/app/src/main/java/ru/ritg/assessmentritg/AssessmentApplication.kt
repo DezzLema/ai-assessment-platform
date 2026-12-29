@@ -16,6 +16,7 @@ class AssessmentApplication : Application() {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // Запускает наполнение БД при старте приложения.
     override fun onCreate() {
         super.onCreate()
         databaseBootstrap.start(applicationScope)

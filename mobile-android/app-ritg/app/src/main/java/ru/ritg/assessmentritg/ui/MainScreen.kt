@@ -26,6 +26,7 @@ data class BottomNavItem(
     val route: String
 )
 
+// Главный экран с вкладками предметов и профиля.
 @Composable
 fun MainScreen(
     onSubjectClick: (String) -> Unit,

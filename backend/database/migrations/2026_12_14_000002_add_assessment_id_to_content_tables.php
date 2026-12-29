@@ -4,14 +4,9 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Привязка контента к тестам.
- *
- * Вопросы, материалы, фрагменты, попытки и задачи генерации получают
- * `assessment_id`. Материалы и фрагменты дополнительно связываются между
- * собой через `material_id`, чтобы фрагменты одного файла нельзя было
- * случайно удалить при загрузке другого материала того же предмета.
- */
+// Привязка контента к тестам. Материалы и фрагменты дополнительно связаны
+// через material_id, чтобы фрагменты одного файла не удалялись при загрузке
+// другого материала того же предмета.
 return new class extends Migration
 {
     /** @var array<int, string> */
@@ -23,6 +18,7 @@ return new class extends Migration
         'generation_jobs',
     ];
 
+    // Проставляем assessment_id во всех контентных таблицах
     public function up(): void
     {
         foreach ($this->contentTables as $tableName) {
@@ -38,6 +34,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::table('material_chunks', function (Blueprint $table) {

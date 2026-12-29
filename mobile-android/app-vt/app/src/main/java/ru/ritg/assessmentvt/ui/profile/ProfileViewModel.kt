@@ -32,7 +32,7 @@ sealed interface ProfileUiState {
 
     data class Error(val message: String) : ProfileUiState
 
-    /** Аккаунт удалён по запросу пользователя. */
+    // Аккаунт удалён по запросу пользователя.
     data object Deleted : ProfileUiState
 }
 
@@ -46,6 +46,7 @@ class ProfileViewModel @Inject constructor(
     private val _state = MutableStateFlow<ProfileUiState>(ProfileUiState.Loading)
     val state: StateFlow<ProfileUiState> = _state.asStateFlow()
 
+    // Загружает профиль и статистику.
     fun loadProfile() {
         viewModelScope.launch {
             _state.value = ProfileUiState.Loading
@@ -71,6 +72,7 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    // Удаляет аккаунт: сначала сервер, потом локальная очистка.
     fun deleteAccount(onDeleted: () -> Unit) {
         viewModelScope.launch {
             val user = authRepository.currentUser() ?: return@launch

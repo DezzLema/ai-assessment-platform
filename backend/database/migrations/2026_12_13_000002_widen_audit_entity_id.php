@@ -6,11 +6,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * entity_id в журнале аудита может быть кодом («cloud-generator»,
-     * «question_generation»), а не UUID: в Postgres колонка uuid падала на таких
-     * значениях (500 при сохранении модели ИИ и промпта).
-     */
+    // entity_id в журнале аудита бывает кодом, а не UUID: тип uuid падал
+    // на таких значениях в Postgres, поэтому меняем на строку
     public function up(): void
     {
         Schema::table('audit_logs', function (Blueprint $table): void {
@@ -18,6 +15,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::table('audit_logs', function (Blueprint $table): void {

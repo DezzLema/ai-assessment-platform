@@ -13,14 +13,13 @@ use Illuminate\Http\Request;
 
 /**
  * Снимок данных для Android: справочники, предметы, банк вопросов и
- * (только для администраторов) настройки ИИ. Один запрос — один атомарный кэш.
+ * настройки ИИ для админа.
  */
 class MobileBootstrapController extends Controller
 {
     /**
      * Справочник направлений для экрана регистрации. Публичный: до входа
-     * клиент не может прочитать bootstrap, а `direction_id` в мобильном API —
-     * это UUID, а не целочисленный id веб-маршрута `/api/directions`.
+     * bootstrap недоступен, а в мобильном API direction_id — это UUID.
      */
     public function directions(): JsonResponse
     {
@@ -37,6 +36,7 @@ class MobileBootstrapController extends Controller
         ]);
     }
 
+    // Отдаёт все данные для старта приложения одним запросом.
     public function __invoke(Request $request, AiConfigService $aiConfig): JsonResponse
     {
         /** @var User $user */
@@ -74,8 +74,7 @@ class MobileBootstrapController extends Controller
                 'subjects' => $subjects
                     ->map(fn (Subject $subject): array => MobilePresenter::subject($subject, true))
                     ->all(),
-                // Настройки ИИ — администраторский раздел. Преподаватель
-                // получает null, но остальные данные bootstrap не меняются.
+                // Настройки ИИ отдаём только админу.
                 'ai' => $user->isAdmin() ? $aiConfig->payload() : null,
             ],
         ]);

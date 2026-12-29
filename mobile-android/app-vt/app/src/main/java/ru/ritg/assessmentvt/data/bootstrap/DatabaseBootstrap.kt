@@ -10,12 +10,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Гарантирует, что БД наполнена до первого обращения интерфейса.
- *
- * Экран входа ждёт [ready]: иначе на первом запуске пользователь успел бы
- * нажать «Войти» до появления администратора и настроек.
- */
+// Держит заполнение БД до первого обращения экрана.
+// Экран входа ждёт ready, иначе на первом запуске можно нажать "Войти" раньше,
+// чем появятся администратор и настройки.
 @Singleton
 class DatabaseBootstrap @Inject constructor(
     private val seeder: DatabaseSeeder
@@ -26,6 +23,7 @@ class DatabaseBootstrap @Inject constructor(
 
     val ready: Deferred<Unit> get() = readyDeferred
 
+    // Запускает наполнение БД в фоне, повторный вызов ничего не делает.
     fun start(scope: CoroutineScope) {
         if (!started.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {

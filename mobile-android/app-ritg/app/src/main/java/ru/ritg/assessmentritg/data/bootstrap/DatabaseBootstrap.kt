@@ -11,10 +11,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Гарантирует, что БД наполнена до первого обращения интерфейса.
- *
- * Экран входа ждёт [ready]: иначе на первом запуске пользователь успел бы
- * нажать «Войти» до появления администратора и настроек.
+ * Наполняет БД до первого обращения интерфейса.
+ * Экран входа ждёт [ready], иначе можно войти раньше появления администратора.
  */
 @Singleton
 class DatabaseBootstrap @Inject constructor(
@@ -26,6 +24,7 @@ class DatabaseBootstrap @Inject constructor(
 
     val ready: Deferred<Unit> get() = readyDeferred
 
+    // Запускает наполнение БД один раз, повторные вызовы игнорируются.
     fun start(scope: CoroutineScope) {
         if (!started.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {

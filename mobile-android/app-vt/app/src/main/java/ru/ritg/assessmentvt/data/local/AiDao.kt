@@ -7,11 +7,11 @@ import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
 
-/** Модели, выбранные модели и промпты — раздел 4.3. Журнал вызовов — ai_runs. */
+// Модели, выбранные модели, промпты и журнал вызовов (ai_runs).
 @Dao
 interface AiDao {
 
-    // --- Модели ---
+    // Модели.
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertModel(model: AiModelEntity)
@@ -28,17 +28,15 @@ interface AiDao {
     @Query("SELECT * FROM ai_models WHERE isActive = 1 ORDER BY displayName")
     suspend fun activeModels(): List<AiModelEntity>
 
-    /**
-     * Выключает модель, которой больше нет в ответе сервера.
-     * Нужно, чтобы установки с прежней локальной моделью не показывали её в списке.
-     */
+    // Гасит модель, которой больше нет в ответе сервера,
+    // чтобы старые установки не показывали её в списке.
     @Query("UPDATE ai_models SET isActive = 0, updatedAt = :at WHERE code = :code")
     suspend fun deactivateModel(code: String, at: Long)
 
     @Query("SELECT COUNT(*) FROM ai_models")
     suspend fun countModels(): Int
 
-    // --- Выбранная модель под задачу ---
+    // Выбранная модель под задачу.
 
     @Insert
     suspend fun insertSetting(setting: AiModelSettingEntity)
@@ -78,7 +76,7 @@ interface AiDao {
     @Query("SELECT COUNT(*) FROM ai_model_settings")
     suspend fun countSettings(): Int
 
-    // --- Промпты ---
+    // Промпты.
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTemplate(template: PromptTemplateEntity)
@@ -122,7 +120,7 @@ interface AiDao {
     @Query("SELECT COUNT(*) FROM prompt_templates")
     suspend fun countTemplates(): Int
 
-    // --- Журнал вызовов ---
+    // Журнал вызовов.
 
     @Insert
     suspend fun insertRun(run: AiRunEntity)

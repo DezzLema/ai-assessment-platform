@@ -10,15 +10,14 @@ use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
-/**
- * Ключ облачной модели задаётся только в .env (LLM_API_KEY): в интерфейсе
- * админки его больше не вводят. Старые записи ai_credentials игнорируются,
- * а удалённый эндпоинт смены ключа отвечает 404.
- */
+// Ключ облачной модели задаётся только в .env (LLM_API_KEY), в админке его
+// больше не вводят. Старые записи ai_credentials игнорируются, а эндпоинт
+// смены ключа удалён и отвечает 404.
 class AiEnvKeyFallbackTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Троттлинг в тестах не нужен
     protected function setUp(): void
     {
         parent::setUp();
@@ -26,6 +25,7 @@ class AiEnvKeyFallbackTest extends TestCase
         $this->withoutMiddleware(ThrottleRequests::class);
     }
 
+    // Ключ из env показывается как настроенный
     public function test_env_key_is_reported_when_configured(): void
     {
         config(['services.llm.api_key' => 'sk-env-key']);
@@ -40,6 +40,7 @@ class AiEnvKeyFallbackTest extends TestCase
         $this->assertSame('sk-env-key', app(AiConfigService::class)->apiKey());
     }
 
+    // Без ключа в env API сообщает, что ключа нет
     public function test_missing_env_key_is_reported_as_missing(): void
     {
         config(['services.llm.api_key' => '']);
@@ -54,10 +55,9 @@ class AiEnvKeyFallbackTest extends TestCase
         $this->assertNull(app(AiConfigService::class)->apiKey());
     }
 
+    // Ключ, сохранённый старой версией через админку, не используется
     public function test_legacy_admin_stored_key_is_ignored(): void
     {
-        // Ключ, сохранённый старой версией через админку, не должен
-        // перекрывать ключ из .env и не должен подхватываться, если env пуст.
         AiCredential::create(['provider' => 'llm', 'api_key' => 'sk-old-admin']);
 
         config(['services.llm.api_key' => 'sk-env-key']);
@@ -67,6 +67,7 @@ class AiEnvKeyFallbackTest extends TestCase
         $this->assertNull(app(AiConfigService::class)->apiKey());
     }
 
+    // Эндпоинта смены ключа больше нет
     public function test_api_key_endpoint_is_removed(): void
     {
         $admin = $this->createAdmin();
@@ -76,6 +77,7 @@ class AiEnvKeyFallbackTest extends TestCase
             ->assertNotFound();
     }
 
+    // Администратор с известным паролем
     private function createAdmin(): User
     {
         $user = User::factory()->create([

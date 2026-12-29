@@ -41,9 +41,10 @@ class MainActivity : ComponentActivity() {
 
     private val mainViewModel: MainViewModel by viewModels()
 
-    /** Периодическое обновление, пока экран виден пользователю. */
+    // Периодическое обновление, пока экран виден пользователю.
     private var syncJob: Job? = null
 
+    // Включает обновление данных, пока экран виден.
     override fun onStart() {
         super.onStart()
         syncJob?.cancel()
@@ -55,12 +56,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Останавливает обновление в фоне.
     override fun onStop() {
         syncJob?.cancel()
         syncJob = null
         super.onStop()
     }
 
+    // Ставит навигацию и выбирает стартовый экран по роли пользователя.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -240,7 +243,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        /** Как часто подтягивать серверные изменения, пока приложение на экране. */
+        // Как часто подтягивать серверные изменения, пока приложение на экране.
         const val FOREGROUND_SYNC_INTERVAL_MS = 60_000L
     }
 }

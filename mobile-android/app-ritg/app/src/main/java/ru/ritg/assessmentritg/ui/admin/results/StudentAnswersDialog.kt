@@ -29,10 +29,8 @@ import ru.ritg.assessmentritg.utils.formatDateTime
 import ru.ritg.assessmentritg.utils.formatScore
 import ru.ritg.assessmentritg.utils.initialsOf
 
-/**
- * Окно администратора: что ответил студент и как на это ответила модель.
- * Показаны все попытки студента по дисциплине — от новых к старым.
- */
+// Окно администратора: что ответил студент и как ответила модель.
+// Показаны все попытки студента по дисциплине, от новых к старым.
 @Composable
 fun StudentAnswersDialog(
     target: AnswersTarget,
@@ -141,6 +139,7 @@ fun StudentAnswersDialog(
     }
 }
 
+// Плашка «ответов нет».
 @Composable
 private fun NoSavedAnswersBanner() {
     Surface(
@@ -158,6 +157,7 @@ private fun NoSavedAnswersBanner() {
     }
 }
 
+// Пустое состояние без ответов.
 @Composable
 private fun ColumnScope.NoAnswersState() {
     Column(
@@ -186,6 +186,7 @@ private fun ColumnScope.NoAnswersState() {
     }
 }
 
+// Карточка попытки с оценкой.
 @Composable
 private fun AttemptAnswersCard(
     attempt: AttemptAnswers,
@@ -274,10 +275,7 @@ private fun AttemptAnswersCard(
     }
 }
 
-/**
- * Строка журнала диалога попытки: вопрос ассистента, ответ студента, комментарий модели.
- * Только чтение — журнал формируется при проверке попытки.
- */
+// Строка журнала диалога попытки, только чтение.
 @Composable
 private fun DialogMessageLine(message: DialogMessageEntity) {
     val label = when {
@@ -309,6 +307,7 @@ private fun DialogMessageLine(message: DialogMessageEntity) {
     }
 }
 
+// Блок разбора ответа.
 @Composable
 private fun ReviewedAnswerBlock(number: Int, answer: ReviewedAnswer) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -365,6 +364,7 @@ private fun ReviewedAnswerBlock(number: Int, answer: ReviewedAnswer) {
     }
 }
 
+// Секция ответа с заголовком и текстом.
 @Composable
 private fun AnswerSection(
     title: String,
@@ -407,6 +407,7 @@ private fun AnswerSection(
     }
 }
 
+// Пункты разбора с вердиктами.
 @Composable
 private fun ReviewedPointsBlock(points: List<ReviewedPoint>) {
     val matched = points.count { it.verdict == PointVerdict.FULL }
@@ -460,6 +461,7 @@ private fun ReviewedPointsBlock(points: List<ReviewedPoint>) {
     }
 }
 
+// Цвет вердикта по пункту.
 private fun verdictColor(verdict: PointVerdict): Color = when (verdict) {
     PointVerdict.FULL -> Color(0xFF2E7D32)
     PointVerdict.PARTIAL -> Color(0xFFEF6C00)

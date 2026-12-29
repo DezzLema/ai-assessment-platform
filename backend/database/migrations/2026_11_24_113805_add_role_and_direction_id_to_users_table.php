@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Добавляем пользователю роль и направление
     public function up(): void
     {
         Schema::table('users', function (Blueprint $table) {
@@ -17,6 +18,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::table('users', function (Blueprint $table) {

@@ -7,8 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Вопрос конкретной попытки: снимок формулировки, ключевых пунктов и балла.
- * Статусы: not_answered / answered / skipped.
+ * Вопрос внутри попытки: снимок формулировки, ключевых пунктов и балла.
+ * Статусы: not_answered, answered, skipped.
  */
 class AttemptQuestion extends Model
 {
@@ -60,6 +60,8 @@ class AttemptQuestion extends Model
     }
 
     /**
+     * Попытка, к которой относится вопрос.
+     *
      * @return BelongsTo<AssessmentAttempt, $this>
      */
     public function attempt(): BelongsTo
@@ -68,6 +70,8 @@ class AttemptQuestion extends Model
     }
 
     /**
+     * Вопрос из банка, если он есть.
+     *
      * @return BelongsTo<Question, $this>
      */
     public function question(): BelongsTo
@@ -85,13 +89,14 @@ class AttemptQuestion extends Model
         return $this->status === self::STATUS_SKIPPED;
     }
 
+    // Ответ отправлен, но балла пока нет — нужна проверка.
     public function needsReview(): bool
     {
         return $this->status === self::STATUS_ANSWERED && $this->score === null;
     }
 
     /**
-     * Снимок ключевых пунктов в формате `[{position,text,quote,weight}]`.
+     * Снимок ключевых пунктов: position, text, quote, weight.
      *
      * @return list<array{position:int,text:string,quote:?string,weight:float}>
      */

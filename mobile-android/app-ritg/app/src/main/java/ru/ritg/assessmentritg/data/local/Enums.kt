@@ -2,18 +2,15 @@ package ru.ritg.assessmentritg.data.local
 
 import java.util.UUID
 
-/** Новый идентификатор строки. В БД все ID — UUID (строкой), см. docs/database-schema.md §1. */
+/** Новый идентификатор строки. В БД все id — UUID строкой. */
 fun newId(): String = UUID.randomUUID().toString()
 
 /** Текущее время в UTC, миллисекунды от эпохи. Все даты в БД — UTC. */
 fun nowMillis(): Long = System.currentTimeMillis()
 
 /**
- * Значения enum-ов из docs/database-schema.md §3.
- *
- * В PostgreSQL на сервере они хранятся как `varchar + CHECK`, здесь — как Kotlin enum
- * и TypeConverter: недопустимое значение нельзя ни записать, ни прочитать.
- * [wire] — то же строковое значение, что и в API, поэтому БД можно выгружать на сервер.
+ * Значения enum-ов из схемы БД.
+ * [wire] — то же строковое значение, что и в API, поэтому данные можно выгружать на сервер.
  */
 enum class UserRole(val wire: String, val label: String) {
     STUDENT("student", "Сотрудник"),
@@ -195,7 +192,7 @@ enum class PointStatus(val wire: String) {
         fun fromWire(value: String): PointStatus =
             entries.firstOrNull { it.wire == value } ?: NONE
 
-        /** Вес пункта при расчёте балла: full — 1.0, partial — 0.5, none — 0.0 (§7.4). */
+        // Вес пункта при расчёте балла: full — 1.0, partial — 0.5, none — 0.0.
         fun weight(status: PointStatus): Double = when (status) {
             FULL -> 1.0
             PARTIAL -> 0.5

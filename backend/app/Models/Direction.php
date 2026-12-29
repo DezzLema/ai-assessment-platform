@@ -27,6 +27,8 @@ class Direction extends Model
     }
 
     /**
+     * Пользователи направления.
+     *
      * @return HasMany<User, $this>
      */
     public function users(): HasMany

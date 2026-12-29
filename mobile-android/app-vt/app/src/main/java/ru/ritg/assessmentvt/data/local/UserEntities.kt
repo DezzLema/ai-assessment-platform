@@ -5,12 +5,8 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/**
- * Пользователи и доступ — раздел 4.1 docs/database-schema.md.
- *
- * Мягкое удаление: строки не удаляются физически, у них заполняется `deletedAt`.
- * Пароль хранится только в виде хеша (см. PasswordHasher).
- */
+// Пользователи и доступ. Строки физически не удаляем, ставим deletedAt.
+// Пароль хранится только хешем, см. PasswordHasher.
 
 @Entity(
     tableName = "directions",
@@ -119,7 +115,7 @@ data class VerificationCodeEntity(
     val userId: String? = null,
     val email: String,
     val purpose: VerificationPurpose,
-    /** SHA-256 от кода: сам код в БД не хранится. */
+    // SHA-256 от кода: сам код в БД не хранится.
     val codeHash: String,
     val expiresAt: Long,
     val consumedAt: Long? = null,
@@ -188,7 +184,7 @@ data class LegalDocumentEntity(
     val type: LegalDocumentType,
     val version: String,
     val title: String,
-    /** Публичная страница документа; не ссылка на файл материала. */
+    // Публичная страница документа, а не ссылка на файл.
     val url: String,
     val contentHash: String? = null,
     val effectiveAt: Long,

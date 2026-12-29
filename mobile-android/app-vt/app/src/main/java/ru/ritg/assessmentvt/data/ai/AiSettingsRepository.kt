@@ -6,32 +6,29 @@ import ru.ritg.assessmentvt.data.local.AiModelSettingEntity
 import ru.ritg.assessmentvt.data.local.AiPurpose
 import ru.ritg.assessmentvt.data.local.nowMillis
 
-/**
- * Выбранная модель под каждую задачу.
- *
- * Приложение не хранит параметров подключения к модели: ни адреса, ни ключа.
- * Модель работает в облаке за сервером (ai-agent), а ключ API есть только на сервере.
- * Здесь остаётся лишь зеркало серверной настройки: выбранная модель помечается
- * активной в `ai_model_settings`, чтобы экран настроек и офлайн-кэш показывали то же,
- * что и веб-админка. Сама смена модели уходит на сервер (`PATCH /api/mobile/ai/settings`).
- */
+// Какая модель выбрана под каждую задачу.
+// Приложение не хранит параметров подключения: ни адреса, ни ключа, они есть только
+// на сервере. Локально лежит зеркало серверной настройки, чтобы экран настроек
+// и офлайн-кэш показывали то же, что веб-админка. Смена модели уходит на сервер.
 class AiSettingsRepository(private val aiDao: AiDao) {
 
     val generationModelId: Flow<String?> = aiDao.observeActiveModelCode(AiPurpose.GENERATION)
 
     val evaluationModelId: Flow<String?> = aiDao.observeActiveModelCode(AiPurpose.EVALUATION)
 
+    // Выбирает модель для генерации вопросов.
     suspend fun setGenerationModel(modelCode: String) {
         selectModel(AiPurpose.GENERATION, modelCode)
     }
 
+    // Выбирает модель для проверки ответов.
     suspend fun setEvaluationModel(modelCode: String) {
         selectModel(AiPurpose.EVALUATION, modelCode)
     }
 
-    /** Выбор модели на задачу: прежняя активная настройка выключается. */
+    // Переключает модель на задачу, прежнюю активную настройку выключает.
     private suspend fun selectModel(purpose: AiPurpose, modelCode: String) {
-        // Модель появляется в локальной таблице после bootstrap/`/api/mobile/ai`.
+        // Модель попадает в локальную таблицу только после bootstrap.
         val model = aiDao.modelByCode(modelCode) ?: return
         val now = nowMillis()
         aiDao.deactivateSettings(purpose, now)

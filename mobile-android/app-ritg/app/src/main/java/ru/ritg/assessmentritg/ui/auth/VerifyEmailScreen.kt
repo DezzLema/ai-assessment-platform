@@ -20,12 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ritg.assessmentritg.ui.viewmodels.UiState
 
-/**
- * Подтверждение почты кодом из письма.
- *
- * Пока почтовый сервер не подключён, код показывается на экране как
- * демонстрационный — в рабочем контуре это поле заполняется из письма.
- */
+// Подтверждение почты кодом из письма.
+// Пока почтовый сервер не подключён, код показывается на экране.
 @Composable
 fun VerifyEmailScreen(
     email: String,

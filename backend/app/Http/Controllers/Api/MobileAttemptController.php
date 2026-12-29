@@ -24,14 +24,12 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Попытки мобильных клиентов (docs/exam-flow.md §5).
- *
- * Предпочтительный путь — серверный экзамен: вопросы выбирает сервер,
- * баллы считает сервер. Старый офлайн-снимок сохранён, но полностью
- * пересчитывается на сервере: клиентские баллы игнорируются.
+ * Попытки мобильных клиентов. Вопросы выбирает и баллы считает сервер,
+ * старый офлайн-снимок пересчитывается заново.
  */
 class MobileAttemptController extends Controller
 {
+    // Список попыток с фильтрами, студенту только свои.
     public function index(Request $request): JsonResponse
     {
         /** @var User $user */
@@ -109,6 +107,7 @@ class MobileAttemptController extends Controller
         ]);
     }
 
+    // Одна попытка целиком.
     public function show(
         Request $request,
         string $externalId,
@@ -121,7 +120,7 @@ class MobileAttemptController extends Controller
     }
 
     /**
-     * Серверный старт попытки: вопросы выбирает сервер (docs/exam-flow.md §5.1).
+     * Серверный старт попытки: вопросы подбирает сервер.
      */
     public function start(
         Request $request,
@@ -151,7 +150,7 @@ class MobileAttemptController extends Controller
     }
 
     /**
-     * Ответ / пропуск вопроса в серверной попытке (docs/exam-flow.md §5.1).
+     * Ответ или пропуск вопроса в серверной попытке.
      */
     public function answer(
         Request $request,
@@ -188,6 +187,7 @@ class MobileAttemptController extends Controller
         ]);
     }
 
+    // Завершает попытку.
     public function complete(
         Request $request,
         string $externalId,
@@ -201,7 +201,7 @@ class MobileAttemptController extends Controller
     }
 
     /**
-     * Лог диалога попытки.
+     * Сообщения диалога попытки.
      */
     public function messages(Request $request, string $externalId): JsonResponse
     {
@@ -216,9 +216,8 @@ class MobileAttemptController extends Controller
     }
 
     /**
-     * Офлайн-снимок попытки: сервер сам проверяет каждый ответ
-     * (docs/exam-flow.md §5.2). Клиентские earned_points/percent/grade_code
-     * не используются.
+     * Загружает офлайн-снимок попытки и пересчитывает всё на сервере.
+     * Клиентские баллы и процент игнорируются.
      */
     public function store(
         Request $request,
@@ -294,13 +293,8 @@ class MobileAttemptController extends Controller
             try {
                 $assessment = $assessments->resolve($subject, $validated['assessment_id'] ?? null);
             } catch (ValidationException) {
-                /*
-                 * Старые сборки Android держат в локальной базе свой идентификатор
-                 * теста (он появился до серверных assessments). Такой id серверу
-                 * неизвестен, и раньше это давало 422: попытка навсегда оставалась
-                 * «Ожидает проверки». Принимаем её в тест по умолчанию — баллы и
-                 * ключевые пункты всё равно считает сервер.
-                 */
+                // Старые сборки присылают свой id теста, которого сервер не
+                // знает. Кладём попытку в тест по умолчанию.
                 $assessment = $subject->ensureDefaultAssessment();
             }
         }
@@ -399,8 +393,8 @@ class MobileAttemptController extends Controller
             }
         });
 
-        // Проверка ответов — вне транзакции: ИИ-сервис может отвечать долго,
-        // и держать на это блокировку БД нельзя.
+        // Проверяем ответы вне транзакции: ИИ отвечает долго, блокировку
+        // базы на это время держать нельзя.
         $stored = $attempt->questions()->orderBy('position')->get();
 
         foreach ($stored as $index => $question) {
@@ -428,10 +422,8 @@ class MobileAttemptController extends Controller
             $attempt->status !== 'in_progress'
         );
 
-        /*
-         * Заменяем «Ожидает проверки» в журнале диалога на настоящий
-         * комментарий модели: запись создаётся до проверки, когда балла ещё нет.
-         */
+        // В журнале осталось «Ожидает проверки», подменяем настоящим
+        // комментарием модели.
         $graded = $attempt->questions()->orderBy('position')->get();
         $feedbackMessages = $attempt->messages()
             ->where('message_type', 'feedback')
@@ -468,8 +460,8 @@ class MobileAttemptController extends Controller
     }
 
     /**
-     * Удаление: админ — любую, автор — только незавершённую.
-     * Преподаватель чужие результаты не удаляет (docs/exam-flow.md §6).
+     * Удаление: админ удаляет любую, автор только незавершённую.
+     * Преподаватель чужие результаты не трогает.
      */
     public function destroy(Request $request, string $externalId): JsonResponse
     {
@@ -493,6 +485,7 @@ class MobileAttemptController extends Controller
         return response()->json(['message' => 'Попытка удалена.']);
     }
 
+    // Находит попытку по id или UUID с учётом прав.
     private function findAttempt(
         Request $request,
         string $externalId,
@@ -517,6 +510,7 @@ class MobileAttemptController extends Controller
             ->firstOrFail();
     }
 
+    // id пользователя по UUID или числу, 0 если не нашли.
     private function resolveUserId(string $value): int
     {
         $user = User::query()
@@ -528,11 +522,8 @@ class MobileAttemptController extends Controller
     }
 
     /**
-     * Восстановить вопросы попытки из снимка клиента.
-     *
-     * Новые клиенты присылают `questions`; старые — `result.questions`
-     * и/или пары сообщений «вопрос ассистента → ответ пользователя».
-     * Сервер принимает только формулировку, пункты и ответы, но не баллы.
+     * Собирает вопросы из снимка клиента: новые присылают questions,
+     * старые — result.questions и сообщения. Баллы клиента не берём.
      *
      * @param  array<string, mixed>  $validated
      * @return list<array{text:string, points:list<array{position:int,text:string,quote:?string,weight:float}>,
@@ -641,10 +632,8 @@ class MobileAttemptController extends Controller
     }
 
     /**
-     * Клиент присылает снимок вопросов, но в старых сборках у вопросов нет
-     * ключевых пунктов. Тогда ИИ нечего проверять: попытка получает
-     * needs_review, а в разборе нет пунктов. Подставляем пункты из банка
-     * по тексту вопроса — сервер остаётся авторитетным источником.
+     * Подставляет пункты из банка по тексту вопроса: старые сборки их
+     * не присылают, а без пунктов ИИ нечего проверять.
      *
      * @param  list<array<string, mixed>>  $questions
      * @return list<array<string, mixed>>
@@ -707,6 +696,8 @@ class MobileAttemptController extends Controller
     }
 
     /**
+     * Приводит пункты к единому виду.
+     *
      * @return list<array{position:int,text:string,quote:?string,weight:float}>
      */
     private function normalizePoints(mixed $points): array

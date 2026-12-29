@@ -5,15 +5,8 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
 /**
- * Локальная БД приложения кафедры ВТ.
- *
- * Полностью повторяет каноническую серверную схему из docs/database-schema.md
- * (разделы 4.1–4.6): 32 таблицы, UUID-идентификаторы, UTC-время, мягкое удаление,
- * снимки вопросов в попытках, нормализованные ключевые пункты и оценки.
- *
- * Приложение работает офлайн, поэтому БД — единственный источник истины на устройстве.
- * Это не отменяет правил схемы: те же имена таблиц, колонок и значений enum-ов, что
- * на сервере, чтобы данные можно было выгрузить в общую БД без переименований.
+ * Локальная БД приложения.
+ * Схема совпадает с серверной: те же таблицы, колонки и значения enum-ов.
  */
 @Database(
     entities = [
@@ -62,6 +55,7 @@ import androidx.room.TypeConverters
 @TypeConverters(DatabaseConverters::class)
 abstract class AppDatabase : RoomDatabase() {
 
+    // Доступ к таблицам.
     abstract fun directionDao(): DirectionDao
     abstract fun userDao(): UserDao
     abstract fun settingsDao(): SettingsDao
@@ -76,7 +70,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun auditDao(): AuditDao
 
     companion object {
-        /** v11 — отметка отправки попытки на сервер (syncedAt). */
+        // v11 — отметка отправки попытки на сервер (syncedAt).
         const val VERSION = 13
         const val NAME = "assessment_ritg_database"
     }

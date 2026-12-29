@@ -24,11 +24,8 @@ sealed interface CodeCheck {
 }
 
 /**
- * Коды подтверждения почты (docs/database-schema.md, `verification_codes`).
- *
+ * Коды подтверждения почты.
  * В БД лежит только SHA-256 от кода, у кода есть срок жизни и лимит попыток.
- * Сам код передаётся в [VerificationCodeSender]; в офлайн-сборке это локальный
- * отправитель, на сервере — SMTP/провайдер.
  */
 class EmailVerificationService(
     private val accessDao: AccessDao,
@@ -37,6 +34,7 @@ class EmailVerificationService(
 
     private val random = SecureRandom()
 
+    // Выдаёт новый код и сохраняет его хеш.
     suspend fun issue(
         userId: String?,
         email: String,
@@ -57,10 +55,7 @@ class EmailVerificationService(
         return IssuedCode(code = code, expiresAt = expiresAt, ttlMinutes = ttlMinutes)
     }
 
-    /**
-     * Проверяет код и, если он верный, помечает его использованным.
-     * Код одноразовый: повторная проверка того же кода не пройдёт.
-     */
+    // Проверяет код и помечает использованным, код одноразовый.
     suspend fun consume(email: String, purpose: VerificationPurpose, code: String): CodeCheck {
         val normalized = email.trim().lowercase()
         val row = accessDao.latestCode(normalized, purpose) ?: return CodeCheck.NotFound
@@ -83,6 +78,7 @@ class EmailVerificationService(
         return CodeCheck.Ok
     }
 
+    // SHA-256 от почты, назначения и кода.
     private fun hashCode(email: String, purpose: VerificationPurpose, code: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val bytes = digest.digest("$email|${purpose.wire}|$code".toByteArray())
@@ -96,13 +92,13 @@ class EmailVerificationService(
 
 /** Доставка кода пользователю. */
 interface VerificationCodeSender {
+    // Отправляет код пользователю.
     suspend fun send(email: String, code: String, purpose: VerificationPurpose)
 }
 
 /**
- * Офлайн-реализация: почтовый сервер не подключён, поэтому код пишется в лог
- * и возвращается экрану подтверждения как демонстрационный.
- * Заменяется на SMTP-отправитель без изменений в БД и репозитории.
+ * Офлайн-отправитель: почтовый сервер не подключён, код пишется в лог и показывается
+ * на экране подтверждения. Заменяется на SMTP без изменений в БД и репозитории.
  */
 class LocalVerificationCodeSender : VerificationCodeSender {
 

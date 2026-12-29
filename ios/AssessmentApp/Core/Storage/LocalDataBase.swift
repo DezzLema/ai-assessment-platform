@@ -1,8 +1,9 @@
 import Foundation
 import SwiftData
 
-// MARK: - SwiftData-сущности локального кэша (Раздел 10 database-schema.md)
+// Сущности локального кэша.
 
+// Кэш профиля пользователя.
 @Model
 final class CachedUserEntity {
     @Attribute(.unique) var id: UUID
@@ -15,6 +16,7 @@ final class CachedUserEntity {
     var isEmailVerified: Bool
     var updatedAt: Date
     
+    // Создаёт запись из профиля.
     init(from profile: UserProfile) {
         self.id = profile.id
         self.email = profile.email.lowercased()
@@ -27,6 +29,7 @@ final class CachedUserEntity {
         self.updatedAt = Date()
     }
     
+    // Возвращает профиль для работы в приложении.
     func toDomain() -> UserProfile {
         UserProfile(
             id: id,
@@ -41,6 +44,7 @@ final class CachedUserEntity {
     }
 }
 
+// Кэш направления.
 @Model
 final class CachedDirectionEntity {
     @Attribute(.unique) var id: UUID
@@ -50,6 +54,7 @@ final class CachedDirectionEntity {
     var sortOrder: Int
     var isActive: Bool
     
+    // Создаёт запись из направления.
     init(from dir: Direction) {
         self.id = dir.id
         self.code = dir.code
@@ -59,11 +64,13 @@ final class CachedDirectionEntity {
         self.isActive = dir.isActive
     }
     
+    // Возвращает направление.
     func toDomain() -> Direction {
         Direction(id: id, code: code, title: title, description: desc, sortOrder: sortOrder, isActive: isActive)
     }
 }
 
+// Кэш предмета.
 @Model
 final class CachedSubjectEntity {
     @Attribute(.unique) var id: UUID
@@ -85,11 +92,11 @@ final class CachedSubjectEntity {
     var bestScore: Int?
     var selectedModel: String
     var systemPrompt: String
-    /// Список тестов предмета в JSON. Отдельная колонка, а не массив SwiftData,
-    /// чтобы старые базы мигрировали без ручной схемы.
+    // Список тестов в JSON: так старые базы мигрируют без ручной схемы.
     var assessmentsData: Data?
     var updatedAt: Date
     
+    // Создаёт запись из предмета.
     init(from subject: Subject) {
         self.id = subject.id
         self.assessmentId = subject.assessmentId
@@ -114,6 +121,7 @@ final class CachedSubjectEntity {
         self.updatedAt = Date()
     }
     
+    // Возвращает предмет вместе со списком тестов.
     func toDomain() -> Subject {
         let assessments = assessmentsData
             .flatMap { try? JSONDecoder().decode([Assessment].self, from: $0) } ?? []
@@ -142,7 +150,7 @@ final class CachedSubjectEntity {
     }
 }
 
-// Локальная попытка с поддержкой офлайн-синхронизации (Раздел 10.1 и 10.3)
+// Локальная попытка с офлайн-синхронизацией.
 @Model
 final class CachedAttemptEntity {
     @Attribute(.unique) var id: UUID
@@ -177,6 +185,7 @@ final class CachedAttemptEntity {
     @Relationship(deleteRule: .cascade, inverse: \CachedAttemptEventEntity.attempt)
     var events: [CachedAttemptEventEntity] = []
 
+    // Начинает новую попытку в статусе "в процессе".
     init(
         id: UUID = UUID(),
         userId: UUID,
@@ -204,7 +213,7 @@ final class CachedAttemptEntity {
     }
 }
 
-// Снимок вопроса и черновик ответа в попытке (attempt_questions + attempt_answers)
+// Снимок вопроса и черновик ответа.
 @Model
 final class CachedAttemptQuestionEntity {
     @Attribute(.unique) var id: UUID
@@ -215,7 +224,7 @@ final class CachedAttemptQuestionEntity {
     var maxScoreSnapshot: Decimal
     var pointsSnapshotJSON: Data?   // JSON-снимок [QuestionPoint]
     
-    // Поля ответа (attempt_answers)
+    // Поля ответа.
     var answerText: String
     var answerFormatRaw: String
     var answerStatusRaw: String
@@ -231,6 +240,7 @@ final class CachedAttemptQuestionEntity {
     
     var attempt: CachedAttemptEntity?
     
+    // Создаёт снимок вопроса с пустым ответом.
     init(
         id: UUID = UUID(),
         questionId: UUID,
@@ -258,6 +268,7 @@ final class CachedAttemptQuestionEntity {
         self.localUpdatedAt = Date()
     }
     
+    // Возвращает баллы вопроса из JSON.
     var decodedPoints: [QuestionPoint] {
         guard let data = pointsSnapshotJSON,
               let decoded = try? JSONDecoder().decode([QuestionPoint].self, from: data) else {
@@ -267,7 +278,7 @@ final class CachedAttemptQuestionEntity {
     }
 }
 
-// Outbox-очередь сообщений диалога для отправки на сервер (Раздел 10.1 / 10.3)
+// Очередь сообщений диалога для отправки на сервер.
 @Model
 final class OutboxDialogMessageEntity {
     @Attribute(.unique) var id: UUID
@@ -284,6 +295,7 @@ final class OutboxDialogMessageEntity {
     
     var attempt: CachedAttemptEntity?
     
+    // Создаёт сообщение в статусе "ждёт отправки".
     init(
         id: UUID = UUID(),
         userId: UUID,
@@ -309,7 +321,7 @@ final class OutboxDialogMessageEntity {
     }
 }
 
-// Локальный журнал событий попытки. Он никогда не отправляется на сервер.
+// Локальный журнал событий попытки, на сервер не отправляется.
 @Model
 final class CachedAttemptEventEntity {
     @Attribute(.unique) var id: UUID
@@ -322,6 +334,7 @@ final class CachedAttemptEventEntity {
 
     var attempt: CachedAttemptEntity?
 
+    // Создаёт событие попытки.
     init(
         id: UUID = UUID(),
         attemptId: UUID,
@@ -341,7 +354,7 @@ final class CachedAttemptEventEntity {
     }
 }
 
-// MARK: - Менеджер локальной БД (изолирован по бренду VT / RITG)
+// Менеджер локальной БД, отдельная база на каждый бренд.
 
 @MainActor
 final class LocalDatabaseManager {
@@ -350,6 +363,7 @@ final class LocalDatabaseManager {
     let container: ModelContainer
     var context: ModelContext { container.mainContext }
     
+    // Открывает базу для текущего бренда.
     private init() {
         let schema = Schema([
             CachedUserEntity.self,
@@ -361,7 +375,7 @@ final class LocalDatabaseManager {
             CachedAttemptEventEntity.self
         ])
         
-        // Раздельные файлы SQLite для ВТ и РИТГ, чтобы данные брендов никогда не пересекались
+        // Отдельный файл SQLite на бренд, чтобы данные не пересекались.
         let storeName = "AssessmentCache_\(OrganizationBrand.current.rawValue)"
         let config = ModelConfiguration(storeName, schema: schema, isStoredInMemoryOnly: false)
         
@@ -372,8 +386,7 @@ final class LocalDatabaseManager {
         }
     }
     
-    // MARK: - Текущий пользователь и создание попытки
-    
+    // Профиль текущего пользователя и создание попытки.
     func fetchCurrentUserProfile() -> UserProfile? {
         let descriptor = FetchDescriptor<CachedUserEntity>(
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
@@ -381,10 +394,12 @@ final class LocalDatabaseManager {
         return (try? context.fetch(descriptor).first)?.toDomain()
     }
 
+    // ID текущего пользователя, новый UUID, если профиля нет.
     func fetchCurrentUserId() -> UUID {
         fetchCurrentUserProfile()?.id ?? UUID()
     }
 
+    // Предмет из кэша по ID.
     func fetchCachedSubject(withId subjectId: UUID) -> CachedSubjectEntity? {
         let descriptor = FetchDescriptor<CachedSubjectEntity>(
             predicate: #Predicate { $0.id == subjectId }
@@ -392,6 +407,7 @@ final class LocalDatabaseManager {
         return try? context.fetch(descriptor).first
     }
     
+    // Создаёт локальную попытку и снимки вопросов.
     func createAttempt(
         userId: UUID,
         subject: Subject,
@@ -446,6 +462,7 @@ final class LocalDatabaseManager {
         return attempt.id
     }
     
+    // Добавляет событие в журнал попытки.
     func recordEvent(
         attempt: CachedAttemptEntity,
         type: AttemptEventType,
@@ -465,14 +482,14 @@ final class LocalDatabaseManager {
         attempt.events.append(event)
     }
 
-    // MARK: - Операции с активной попыткой и черновиками
-    
+    // Дата в формате ISO8601 с долями секунды.
     static func iso8601(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
     }
 
+    // Незавершённые попытки пользователя.
     func fetchInProgressAttempts(userId: UUID) -> [CachedAttemptEntity] {
         let inProgress = AttemptStatus.inProgress.rawValue
         let descriptor = FetchDescriptor<CachedAttemptEntity>(
@@ -482,6 +499,7 @@ final class LocalDatabaseManager {
         return (try? context.fetch(descriptor)) ?? []
     }
 
+    // Сколько попыток по предмету, с учётом привязки к тесту.
     func countAttempts(
         subjectId: UUID,
         userId: UUID,
@@ -498,6 +516,7 @@ final class LocalDatabaseManager {
         }.count
     }
 
+    // Наибольший номер попытки по предмету.
     func maxAttemptNumber(
         subjectId: UUID,
         userId: UUID,
@@ -516,6 +535,7 @@ final class LocalDatabaseManager {
         return scoped.map(\.attemptNumber).max() ?? 0
     }
 
+    // Закрывает попытку с истёкшим временем.
     func closeExpiredAttempt(attemptId: UUID, at: Date = Date()) {
         guard let attempt = fetchAttempt(withId: attemptId), attempt.statusRaw == AttemptStatus.inProgress.rawValue else { return }
         attempt.statusRaw = AttemptStatus.expired.rawValue
@@ -529,6 +549,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
 
+    // Помечает заброшенными все другие активные попытки пользователя.
     func abandonOtherAttempts(userId: UUID, excluding attemptId: UUID? = nil) {
         for attempt in fetchInProgressAttempts(userId: userId) {
             if let attemptId, attempt.id == attemptId { continue }
@@ -542,6 +563,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
 
+    // Помечает попытку заброшенной.
     func abandonAttempt(attemptId: UUID, at now: Date = Date()) {
         guard let attempt = fetchAttempt(withId: attemptId),
               attempt.statusRaw == AttemptStatus.inProgress.rawValue else { return }
@@ -553,6 +575,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
 
+    // Активная попытка по предмету.
     func fetchActiveAttempt(subjectId: UUID, userId: UUID) -> CachedAttemptEntity? {
         let inProgress = AttemptStatus.inProgress.rawValue
         let descriptor = FetchDescriptor<CachedAttemptEntity>(
@@ -564,6 +587,7 @@ final class LocalDatabaseManager {
         return try? context.fetch(descriptor).first
     }
     
+    // Попытка по ID.
     func fetchAttempt(withId attemptId: UUID) -> CachedAttemptEntity? {
         let descriptor = FetchDescriptor<CachedAttemptEntity>(
             predicate: #Predicate { $0.id == attemptId }
@@ -571,9 +595,7 @@ final class LocalDatabaseManager {
         return try? context.fetch(descriptor).first
     }
     
-    /// Лог диалога попытки из локальной очереди. Нужен, чтобы после перезапуска
-    /// приложения (или возврата на экран теста) вопросы/ответы/комментарии ИИ
-    /// снова показывались студенту и попадали в снимок попытки.
+    // Сообщения диалога попытки в порядке очереди.
     func fetchDialogMessages(attemptId: UUID) -> [ChatLogMessage] {
         guard let attempt = fetchAttempt(withId: attemptId) else { return [] }
         return attempt.messages
@@ -593,6 +615,7 @@ final class LocalDatabaseManager {
             }
     }
     
+    // Сохраняет черновик ответа на вопрос.
     func saveAnswerDraft(
         attemptId: UUID,
         attemptQuestionId: UUID,
@@ -626,6 +649,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
 
+    // Помечает вопрос пропущенным, если ответа нет.
     func skipAttemptQuestion(
         attemptId: UUID,
         attemptQuestionId: UUID
@@ -649,6 +673,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
 
+    // Отмечает просмотр вопроса.
     func markAttemptQuestionViewed(
         attemptId: UUID,
         attemptQuestionId: UUID
@@ -672,6 +697,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
     
+    // Добавляет сообщение диалога в очередь отправки.
     func appendDialogMessage(attemptId: UUID, userId: UUID, message: ChatLogMessage) {
         let descriptor = FetchDescriptor<CachedAttemptEntity>(
             predicate: #Predicate { $0.id == attemptId }
@@ -694,6 +720,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
     
+    // Попытки, которые ждут синхронизации.
     func fetchPendingAttempts() -> [CachedAttemptEntity] {
         let pending = SyncState.pending.rawValue
         let descriptor = FetchDescriptor<CachedAttemptEntity>(
@@ -702,8 +729,7 @@ final class LocalDatabaseManager {
         return (try? context.fetch(descriptor)) ?? []
     }
 
-    /// Локальный взгляд на попытку. Оценка здесь не вычисляется: пока сервер не
-    /// ответил, процент, баллы и оценка остаются пустыми.
+    // Локальный результат попытки. Оценку до синхронизации не считаем.
     func makeTestResult(attemptId: UUID) -> TestResult? {
         guard let attempt = fetchAttempt(withId: attemptId) else { return nil }
         let questions = attempt.questions.sorted { $0.position < $1.position }
@@ -744,6 +770,7 @@ final class LocalDatabaseManager {
         )
     }
     
+    // Отмечает попытку и её сообщения как синхронизированные.
     func markAttemptSynced(attemptId: UUID) {
         guard let attempt = fetchAttempt(withId: attemptId), attempt.syncedAt != nil else { return }
         attempt.syncStateRaw = SyncState.synced.rawValue
@@ -753,8 +780,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
     
-    /// Перед локальным расчётом фиксируем GRADING и убираем старые
-    /// сообщения/оценки, как это делает Android при повторном завершении.
+    // Переводит попытку в проверку и чистит старые сообщения.
     func beginAttemptGrading(attemptId: UUID) -> Bool {
         guard let attempt = fetchAttempt(withId: attemptId),
               attempt.statusRaw == AttemptStatus.inProgress.rawValue
@@ -769,9 +795,7 @@ final class LocalDatabaseManager {
         return true
     }
 
-    /// Локальное завершение попытки без вычисления итоговой оценки: баллы,
-    /// процент и оценку выставляет только сервер. Здесь фиксируются снимок
-    /// ответов, placeholder-оценки и ровно три сообщения на вопрос.
+    // Завершает попытку локально. Оценку после синхронизации выставит сервер.
     @discardableResult
     func finalizeAttempt(
         attemptId: UUID,
@@ -872,8 +896,7 @@ final class LocalDatabaseManager {
         return true
     }
 
-    /// Применяет авторитетный ответ сервера, не удаляя локальную историю и не
-    /// подменяя отсутствующие серверные вопросы локальными оценками.
+    // Применяет ответ сервера, не стирая локальную историю.
     func applyServerAttempt(attemptId: UUID, server: AttemptDto) {
         guard let attempt = fetchAttempt(withId: attemptId) else { return }
         let now = Date()
@@ -882,11 +905,9 @@ final class LocalDatabaseManager {
         attempt.percent = server.percent.map { Decimal($0) } ?? attempt.percent
         attempt.gradeCode = server.gradeCode ?? attempt.gradeCode
         let serverQuestions = server.attemptQuestions
-        // Сервер авторитетно решает, нужна ли ручная проверка. Если он прислал
-        // только итог без разбора, вопрос остаётся «ожидает проверки».
+        // Нужна ли ручная проверка, решает сервер.
         attempt.needsReview = (server.needsReview ?? false) || server.percent == nil
-        // Разбор ответов: позиция вопроса в ответе сервера совпадает с позицией
-        // в снимке попытки. Статус и текст ответа остаются локальными.
+        // Сопоставляем вопросы по позиции, ответы остаются локальными.
         let byPosition = Dictionary(serverQuestions.map { ($0.position, $0) }, uniquingKeysWith: { _, last in last })
         if !byPosition.isEmpty {
             for q in attempt.questions {
@@ -908,8 +929,7 @@ final class LocalDatabaseManager {
                 }
                 let maxScore = NSDecimalNumber(decimal: q.maxScoreSnapshot).doubleValue
                 let serverScore = item.score.map { min(max($0, 0), maxScore) }
-                // Как в Android: при наличии ответа без серверного балла оценка
-                // остаётся «ожидает проверки», а не подменяется локальной.
+                // Без серверного балла ответ остаётся на проверке.
                 q.earnedScore = serverScore.map { Decimal($0) } ?? (hasAnswer ? nil : 0)
                 q.feedback = feedback
                 q.needsReview = hasAnswer && (serverScore == nil || serverFeedback == nil)
@@ -930,7 +950,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
 
-    /// Фиксирует успешную загрузку завершённой попытки на сервер.
+    // Отмечает событие проверки после загрузки на сервер.
     func recordGradedEvent(attemptId: UUID, at: Date = Date()) {
         guard let attempt = fetchAttempt(withId: attemptId) else { return }
         recordEvent(
@@ -946,7 +966,7 @@ final class LocalDatabaseManager {
         try? context.save()
     }
 
-    /// Очистка локального кэша при выходе из аккаунта или удалении профиля (Раздел 10.2)
+    // Очищает локальный кэш при выходе из аккаунта.
     func clearAllUserData() {
         try? context.delete(model: CachedUserEntity.self)
         try? context.delete(model: CachedAttemptEntity.self)

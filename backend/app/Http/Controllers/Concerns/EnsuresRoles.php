@@ -5,19 +5,19 @@ namespace App\Http\Controllers\Concerns;
 use Illuminate\Http\Request;
 
 /**
- * Проверки ролей для API-контроллеров (docs/exam-flow.md §6).
- *
- * Роли проверяются на сервере: интерфейс лишь скрывает недоступное.
+ * Проверки ролей для API-контроллеров.
+ * Роли проверяются на сервере, интерфейс лишь скрывает недоступное.
  */
 trait EnsuresRoles
 {
+    // Требует авторизации.
     protected function ensureAuthenticated(Request $request): void
     {
         abort_if($request->user() === null, 401);
     }
 
     /**
-     * admin + teacher (staff).
+     * Только сотрудник или админ.
      */
     protected function ensureManager(Request $request): void
     {
@@ -27,7 +27,7 @@ trait EnsuresRoles
     }
 
     /**
-     * Только admin.
+     * Только админ.
      */
     protected function ensureAdmin(Request $request): void
     {

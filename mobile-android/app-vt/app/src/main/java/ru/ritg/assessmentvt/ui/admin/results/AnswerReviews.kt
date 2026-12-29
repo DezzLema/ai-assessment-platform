@@ -6,7 +6,7 @@ import ru.ritg.assessmentvt.data.local.EvaluationPointRow
 import ru.ritg.assessmentvt.data.local.PointStatus
 import kotlin.math.roundToInt
 
-/** Кого и по какой дисциплине сейчас смотрим в окне ответов. */
+// Кого и по какой дисциплине смотрим в окне ответов.
 data class AnswersTarget(
     val userId: String,
     val subjectId: String,
@@ -14,7 +14,7 @@ data class AnswersTarget(
     val subjectTitle: String
 )
 
-/** Вердикт модели по одному ключевому пункту эталонного ответа. */
+// Вердикт модели по одному ключевому пункту.
 enum class PointVerdict(val label: String) {
     FULL("Засчитано"),
     PARTIAL("Частично"),
@@ -29,14 +29,14 @@ enum class PointVerdict(val label: String) {
     }
 }
 
-/** Ключевой пункт вопроса и то, как его закрыл студент. */
+// Ключевой пункт вопроса и то, как его закрыл студент.
 data class ReviewedPoint(
     val title: String,
     val verdict: PointVerdict,
     val evidence: String
 )
 
-/** Один ответ студента вместе с разбором модели. */
+// Один ответ студента вместе с разбором модели.
 data class ReviewedAnswer(
     val questionText: String,
     val userAnswer: String,
@@ -50,11 +50,11 @@ data class ReviewedAnswer(
     val matchedPoints: Int get() = points.count { it.verdict == PointVerdict.FULL }
 }
 
-/** Сохранённые ответы одной попытки (вместе с итогом самой попытки). */
+// Сохранённые ответы одной попытки вместе с её итогом.
 data class AttemptAnswers(
     val attemptId: String,
     val finishedAt: Long,
-    /** null — сервер ещё не выставил балл: попытка ожидает ручной проверки. */
+    // null - сервер ещё не выставил балл, попытка ожидает ручной проверки.
     val score: Int?,
     val questionsTotal: Int,
     val answers: List<ReviewedAnswer>
@@ -62,17 +62,11 @@ data class AttemptAnswers(
     val hasSavedAnswers: Boolean get() = answers.isNotEmpty()
 }
 
-/**
- * Собирает сохранённые ответы студента в разрезе попыток.
- * Чистая логика без обращения к БД — покрыта unit-тестами.
- */
+// Собирает сохранённые ответы студента по попыткам. Чистая логика без БД, покрыта тестами.
 object AnswerReviewsAggregator {
 
-    /**
-     * @param reviews финальные оценки ответов (answer_evaluations) студента по дисциплине
-     * @param attempts попытки этого же студента по этой же дисциплине
-     * @param points оценки ключевых пунктов: evaluationId -> список пунктов
-     */
+    // reviews - финальные оценки ответов студента по дисциплине, attempts - его попытки,
+    // points - оценки ключевых пунктов по evaluationId.
     fun byAttempts(
         reviews: List<AnswerReviewRow>,
         attempts: List<AttemptResult>,
@@ -117,7 +111,8 @@ object AnswerReviewsAggregator {
             )
     }
 
-    /** Процент по сохранённым ответам — запасной вариант, если попытка не найдена. */
+    // Процент по сохранённым ответам, если попытка не найдена.
+    // Процент по сохранённым ответам.
     private fun percentOf(rows: List<AnswerReviewRow>): Int {
         if (rows.isEmpty()) return 0
         val maxScore = rows.sumOf { it.maxScore }.coerceAtLeast(1.0)
@@ -125,6 +120,7 @@ object AnswerReviewsAggregator {
         return ((earned / maxScore) * 100.0).roundToInt()
     }
 
+    // Раскладывает оценки пунктов по вопросам.
     private fun reviewedPoints(rows: List<EvaluationPointRow>): List<ReviewedPoint> =
         rows.sortedBy { it.position }.map { point ->
             ReviewedPoint(

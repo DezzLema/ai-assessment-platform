@@ -55,10 +55,10 @@ class Subject extends Model
         ];
     }
 
+    // Новому предмету сразу создаём тест по умолчанию: старые клиенты
+    // присылают только предмет.
     protected static function booted(): void
     {
-        // У каждого предмета обязан быть тест по умолчанию: старые клиенты
-        // передают только предмет и не знают про тесты.
         static::created(function (self $subject): void {
             if ($subject->assessments()->where('is_default', true)->exists()) {
                 return;
@@ -69,6 +69,8 @@ class Subject extends Model
     }
 
     /**
+     * Попытки по предмету.
+     *
      * @return HasMany<AssessmentAttempt, $this>
      */
     public function attempts(): HasMany
@@ -77,6 +79,8 @@ class Subject extends Model
     }
 
     /**
+     * Кусочки материалов в порядке появления в файле.
+     *
      * @return HasMany<MaterialChunk, $this>
      */
     public function materialChunks(): HasMany
@@ -86,6 +90,8 @@ class Subject extends Model
     }
 
     /**
+     * Вопросы предмета.
+     *
      * @return HasMany<Question, $this>
      */
     public function questions(): HasMany
@@ -94,6 +100,8 @@ class Subject extends Model
     }
 
     /**
+     * Загруженные материалы.
+     *
      * @return HasMany<Material, $this>
      */
     public function materials(): HasMany
@@ -102,6 +110,8 @@ class Subject extends Model
     }
 
     /**
+     * Тесты по предмету.
+     *
      * @return HasMany<Assessment, $this>
      */
     public function assessments(): HasMany
@@ -110,6 +120,8 @@ class Subject extends Model
     }
 
     /**
+     * Тест по умолчанию.
+     *
      * @return HasOne<Assessment, $this>
      */
     public function defaultAssessment(): HasOne
@@ -118,6 +130,8 @@ class Subject extends Model
     }
 
     /**
+     * Автор предмета.
+     *
      * @return BelongsTo<User, $this>
      */
     public function author(): BelongsTo
@@ -126,8 +140,7 @@ class Subject extends Model
     }
 
     /**
-     * Тест по умолчанию предмета. Создаёт его при необходимости и подхватывает
-     * «наследный» контент (вопросы/материалы/попытки без привязки к тесту).
+     * Тест по умолчанию: создаёт его, если теста ещё нет.
      */
     public function ensureDefaultAssessment(array $attributes = []): Assessment
     {
@@ -162,7 +175,7 @@ class Subject extends Model
     }
 
     /**
-     * Настройки предмета, которые копируются в тест по умолчанию.
+     * Настройки предмета, которые переносятся в тест по умолчанию.
      */
     public function defaultAssessmentAttributes(): array
     {
@@ -186,7 +199,7 @@ class Subject extends Model
     }
 
     /**
-     * Привязывает контент, созданный до появления тестов (assessment_id = null).
+     * Привязывает контент, созданный до появления тестов.
      */
     public function adoptLegacyContent(Assessment $assessment): void
     {
@@ -223,6 +236,7 @@ class Subject extends Model
             ]);
     }
 
+    // Настройки в camelCase, как их ждут клиенты.
     public function assessmentSettings(): array
     {
         return [

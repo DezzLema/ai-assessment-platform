@@ -36,6 +36,7 @@ sealed interface ProfileUiState {
     data object Deleted : ProfileUiState
 }
 
+// Профиль пользователя: данные, статистика и удаление аккаунта.
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val authRepository: AuthRepository,
@@ -46,6 +47,7 @@ class ProfileViewModel @Inject constructor(
     private val _state = MutableStateFlow<ProfileUiState>(ProfileUiState.Loading)
     val state: StateFlow<ProfileUiState> = _state.asStateFlow()
 
+    // Загружает профиль и статистику.
     fun loadProfile() {
         viewModelScope.launch {
             _state.value = ProfileUiState.Loading
@@ -71,6 +73,7 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    // Удаляет аккаунт и отдаёт управление навигации.
     fun deleteAccount(onDeleted: () -> Unit) {
         viewModelScope.launch {
             val user = authRepository.currentUser() ?: return@launch

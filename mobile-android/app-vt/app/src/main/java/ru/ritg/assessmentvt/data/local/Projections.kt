@@ -1,11 +1,9 @@
 package ru.ritg.assessmentvt.data.local
 
-/**
- * Проекции для экранов: JOIN-запросы возвращают не сущности, а готовые строки.
- * Имена полей совпадают с алиасами в DAO.
- */
+// Проекции для экранов: JOIN-запросы возвращают готовые строки, а не сущности.
+// Имена полей совпадают с алиасами в DAO.
 
-/** Пользователь вместе с названием направления (список админа, профиль). */
+// Пользователь вместе с названием направления (список админа, профиль).
 data class UserRow(
     val id: String,
     val fullName: String,
@@ -19,7 +17,7 @@ data class UserRow(
     val lastLoginAt: Long?
 )
 
-/** Тест, доступный студенту: тест + предмет + лучший результат. */
+// Тест, доступный студенту: тест, предмет и лучший результат.
 data class AssessmentCard(
     val assessmentId: String,
     val subjectId: String,
@@ -33,7 +31,7 @@ data class AssessmentCard(
     val bestPercent: Int?
 )
 
-/** Предмет глазами студента: папка с названием и количеством доступных тестов. */
+// Предмет глазами студента: название и число доступных тестов.
 data class StudentSubjectCard(
     val subjectId: String,
     val title: String,
@@ -41,7 +39,7 @@ data class StudentSubjectCard(
     val testsCount: Int
 )
 
-/** Предмет вместе с его основным тестом (панель администратора). */
+// Предмет вместе с основным тестом, для панели администратора.
 data class SubjectCard(
     val subjectId: String,
     val assessmentId: String,
@@ -54,14 +52,14 @@ data class SubjectCard(
     val isSubjectActive: Boolean
 )
 
-/** Финальная оценка ответа вместе со снимком вопроса — для разбора в админке. */
+// Финальная оценка ответа со снимком вопроса, для разбора в админке.
 data class AnswerReviewRow(
     val evaluationId: String,
     val attemptId: String,
     val userId: String,
     val assessmentId: String,
     val questionId: String?,
-    /** Позиция вопроса в попытке: разбор показываем в порядке теста, а не проверки. */
+    // Позиция вопроса в попытке: разбор идёт в порядке теста, а не проверки.
     val position: Int = 0,
     val questionText: String,
     val userAnswer: String,
@@ -72,7 +70,7 @@ data class AnswerReviewRow(
     val createdAt: Long
 )
 
-/** Оценка одного ключевого пункта (evaluation_points) для разбора ответа. */
+// Оценка одного ключевого пункта (evaluation_points) для разбора ответа.
 data class EvaluationPointRow(
     val evaluationId: String,
     val position: Int,
@@ -81,7 +79,7 @@ data class EvaluationPointRow(
     val evidence: String?
 )
 
-/** Агрегаты профиля студента. */
+// Сводка для профиля студента.
 data class StudentStats(
     val attempts: Int,
     val passedAssessments: Int,

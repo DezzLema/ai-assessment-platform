@@ -12,6 +12,7 @@ class AssessmentAttemptTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Попытка связана с пользователем, предметом и сообщениями
     public function test_user_attempt_and_messages_are_related(): void
     {
         $user = User::factory()->create();
@@ -48,6 +49,7 @@ class AssessmentAttemptTest extends TestCase
         );
     }
 
+    // В каталоге только активные предметы
     public function test_authenticated_user_sees_only_active_subjects(): void
     {
         $user = User::factory()->create();
@@ -69,6 +71,7 @@ class AssessmentAttemptTest extends TestCase
             ->assertJsonPath('data.0.name', 'Активный предмет');
     }
 
+    // Архивный предмет не виден и не запускается
     public function test_archived_subject_is_hidden_from_catalog_and_cannot_be_started(): void
     {
         $user = User::factory()->create();
@@ -79,10 +82,7 @@ class AssessmentAttemptTest extends TestCase
             'status' => 'archived',
         ]);
 
-        /*
-         * Веб-каталог и мобильный bootstrap должны показывать одно и то же:
-         * предмет, отправленный в архив, пропадает у всех клиентов.
-         */
+        // Архивный предмет пропадает у всех клиентов: и в вебе, и в мобильном bootstrap
         $this->actingAs($user)
             ->getJson('/api/subjects')
             ->assertOk()
@@ -93,6 +93,7 @@ class AssessmentAttemptTest extends TestCase
             ->assertNotFound();
     }
 
+    // Запуск попытки создаёт вопросы из банка
     public function test_authenticated_user_can_start_attempt(): void
     {
         $user = User::factory()->create();
@@ -137,6 +138,7 @@ class AssessmentAttemptTest extends TestCase
         $this->assertDatabaseCount('attempt_questions', 1);
     }
 
+    // Студент видит только свои попытки
     public function test_user_sees_only_their_own_attempts(): void
     {
         $firstUser = User::factory()->create();
@@ -166,6 +168,7 @@ class AssessmentAttemptTest extends TestCase
             ->assertJsonPath('data.0.id', $ownAttempt->id);
     }
 
+    // Админ и преподаватель видят все попытки
     public function test_admin_and_staff_can_list_all_attempts(): void
     {
         $owner = User::factory()->create();
@@ -204,6 +207,7 @@ class AssessmentAttemptTest extends TestCase
         }
     }
 
+    // Преподаватель смотрит чужую попытку с результатом
     public function test_staff_can_view_another_users_attempt_and_result(): void
     {
         $owner = User::factory()->create();
@@ -227,6 +231,7 @@ class AssessmentAttemptTest extends TestCase
             ->assertJsonPath('data.user.email', $owner->email);
     }
 
+    // Сообщения своей попытки доступны
     public function test_user_can_view_messages_in_their_attempt(): void
     {
         $user = User::factory()->create();
@@ -250,6 +255,7 @@ class AssessmentAttemptTest extends TestCase
             ->assertJsonPath('data.messages.0.content', 'Мой ответ');
     }
 
+    // Чужая попытка отвечает 404
     public function test_user_cannot_access_another_users_attempt(): void
     {
         $owner = User::factory()->create();
@@ -273,6 +279,7 @@ class AssessmentAttemptTest extends TestCase
             ->assertNotFound();
     }
 
+    // Сообщение добавляется в начатую попытку
     public function test_user_can_add_a_message_to_an_in_progress_attempt(): void
     {
         $user = User::factory()->create();
@@ -300,6 +307,7 @@ class AssessmentAttemptTest extends TestCase
         ]);
     }
 
+    // Завершить попытку можно один раз
     public function test_user_can_complete_an_attempt_only_once(): void
     {
         $user = User::factory()->create();
@@ -323,6 +331,7 @@ class AssessmentAttemptTest extends TestCase
             ->assertUnprocessable();
     }
 
+    // После завершения сообщения не принимаются
     public function test_cannot_add_message_after_attempt_is_completed(): void
     {
         $user = User::factory()->create();

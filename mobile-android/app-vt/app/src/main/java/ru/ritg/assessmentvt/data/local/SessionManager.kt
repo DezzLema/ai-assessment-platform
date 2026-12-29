@@ -10,23 +10,20 @@ import kotlinx.coroutines.flow.map
 
 val Context.dataStore by preferencesDataStore(name = "user_session")
 
-/**
- * Сессия пользователя на устройстве.
- *
- * Хранится только UUID пользователя и его отображаемые данные. Пароль,
- * хеш пароля и код подтверждения здесь не лежат.
- */
+// Сессия пользователя на устройстве: UUID и данные для отображения.
+// Пароль, его хеш и код подтверждения здесь не хранятся.
 class SessionManager(private val context: Context) {
 
     companion object {
         val IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
 
-        /** Ключ переименован при переходе на UUID: старый INT-ключ не читается как строка. */
+        // Ключ переименован при переходе на UUID: старый INT-ключ не читается как строка.
         val USER_ID = stringPreferencesKey("user_uuid")
         val USER_EMAIL = stringPreferencesKey("user_email")
         val USER_NAME = stringPreferencesKey("user_name")
     }
 
+    // Сохраняет сессию после входа.
     suspend fun saveSession(userId: String, email: String, name: String) {
         context.dataStore.edit { prefs ->
             prefs[IS_LOGGED_IN] = true
@@ -36,6 +33,7 @@ class SessionManager(private val context: Context) {
         }
     }
 
+    // Чистит сессию при выходе.
     suspend fun clearSession() {
         context.dataStore.edit { prefs -> prefs.clear() }
     }

@@ -14,10 +14,14 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
+/**
+ * Управление пользователями в мобильной админке.
+ */
 class MobileUserController extends Controller
 {
     use EnsuresRoles;
 
+    // Список пользователей.
     public function index(Request $request): JsonResponse
     {
         $this->ensureManager($request);
@@ -35,6 +39,7 @@ class MobileUserController extends Controller
         ]);
     }
 
+    // Создаёт пользователя, id можно прислать с клиента для офлайна.
     public function store(Request $request, AuditLogger $audit): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -88,6 +93,7 @@ class MobileUserController extends Controller
         return response()->json(['data' => MobilePresenter::user($user->refresh())], 201);
     }
 
+    // Обновляет пользователя и пишет аудит.
     public function update(Request $request, string $externalId, AuditLogger $audit): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -170,6 +176,7 @@ class MobileUserController extends Controller
         return response()->json(['data' => MobilePresenter::user($user->refresh())]);
     }
 
+    // Мягко удаляет пользователя: блокирует и снимает токены.
     public function destroy(Request $request, string $externalId, AuditLogger $audit): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -205,6 +212,7 @@ class MobileUserController extends Controller
         return response()->json(['message' => 'Пользователь удалён.']);
     }
 
+    // Направление по UUID или коду.
     private function resolveDirection(?string $externalId, ?string $code): ?Direction
     {
         if ($externalId !== null) {
@@ -224,6 +232,7 @@ class MobileUserController extends Controller
         return $direction;
     }
 
+    // Ошибка в формате мобильного API.
     private function error(string $code, string $message): JsonResponse
     {
         return response()->json(['code' => $code, 'message' => $message, 'details' => null], 422);

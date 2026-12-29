@@ -23,6 +23,7 @@ MAX_MATERIAL_BYTES = 50 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".txt", ".md", ".doc", ".docx", ".rtf", ".pdf"}
 
 
+# Запрос генерации одного вопроса.
 class GenerateQuestionRequest(BaseModel):
     chunk: str = Field(min_length=1, max_length=100000)
     existing: list[str] = Field(default_factory=list, max_length=100)
@@ -32,12 +33,14 @@ class GenerateQuestionRequest(BaseModel):
     prompt_version: int | None = Field(default=None, ge=1)
 
 
+# Фрагмент для пакетной генерации.
 class BatchChunkRequest(BaseModel):
     chunk: str = Field(min_length=1, max_length=100000)
     existing: list[str] = Field(default_factory=list, max_length=100)
     count: int = Field(default=1, ge=1, le=10)
 
 
+# Запрос генерации по нескольким фрагментам.
 class BatchGenerateRequest(BaseModel):
     items: list[BatchChunkRequest] = Field(min_length=1, max_length=50)
     model: str | None = Field(default=None, max_length=150)
@@ -45,6 +48,7 @@ class BatchGenerateRequest(BaseModel):
     prompt_version: int | None = Field(default=None, ge=1)
 
 
+# Запрос проверки ответа студента.
 class GradeAnswerRequest(BaseModel):
     question: dict[str, Any]
     answer: str = Field(max_length=20000)
@@ -53,6 +57,7 @@ class GradeAnswerRequest(BaseModel):
     prompt_version: int | None = Field(default=None, ge=1)
 
 
+# Проверяет общий токен сервиса из заголовка X-Internal-Token.
 def require_internal_token(
     x_internal_token: str | None = Header(default=None),
 ) -> None:
@@ -62,6 +67,7 @@ def require_internal_token(
         raise HTTPException(status_code=401, detail="Недействительный токен сервиса.")
 
 
+# Проверка живости сервиса.
 @app.get("/health")
 def health() -> dict[str, Any]:
     return {
@@ -73,6 +79,7 @@ def health() -> dict[str, Any]:
     }
 
 
+# Загружает материал, чистит текст и режет его на фрагменты.
 @app.post("/materials/prepare", dependencies=[Depends(require_internal_token)])
 async def prepare_material(
     material: UploadFile = File(...),
@@ -139,6 +146,7 @@ async def prepare_material(
     "/questions/generate",
     dependencies=[Depends(require_internal_token)],
 )
+# Генерирует один вопрос по фрагменту.
 def generate_question_endpoint(
     request: GenerateQuestionRequest,
 ) -> dict[str, Any]:
@@ -201,10 +209,11 @@ def generate_question_endpoint(
     "/questions/batch_generate",
     dependencies=[Depends(require_internal_token)],
 )
+# Генерирует вопросы для нескольких фрагментов.
 def batch_generate_endpoint(
     request: BatchGenerateRequest,
 ) -> dict[str, Any]:
-    """Несколько фрагментов параллельно: воркеры внутри ai-agent (config.WORKERS)."""
+    """Несколько фрагментов параллельно, воркеры внутри ai-agent."""
     items = [
         {
             "chunk": item.chunk,
@@ -229,6 +238,7 @@ def batch_generate_endpoint(
     "/answers/grade",
     dependencies=[Depends(require_internal_token)],
 )
+# Проверяет ответ студента по пунктам вопроса.
 def grade_answer_endpoint(
     request: GradeAnswerRequest,
 ) -> dict[str, Any]:

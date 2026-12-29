@@ -203,6 +203,7 @@ data class AttemptPointResultDto(
     val evidence: String? = null
 )
 
+// Попытка целиком: итог проверки и разбор по вопросам.
 @Serializable
 data class AttemptDto(
     val id: String,
@@ -264,13 +265,8 @@ data class QuestionResponse(val data: QuestionDto)
 @Serializable
 data class QuestionsResponse(val data: List<QuestionDto> = emptyList())
 
-/**
- * Задание фоновой генерации вопросов: `jobId` приходит из ответа 202 на старт,
- * дальше по нему опрашивается прогресс (`status`, `requested`, `created`, `skipped`, `error`).
- *
- * `created` — новые вопросы, `skipped` — повторы, уже имевшиеся в банке.
- * Все счётчики необязательны: старые сборки сервера могут не присылать `skipped`.
- */
+// Задание фоновой генерации вопросов.
+// jobId приходит из ответа 202, по нему опрашивается прогресс; счётчики необязательны.
 @Serializable
 data class GenerationJobDto(
     val jobId: String,

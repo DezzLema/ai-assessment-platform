@@ -6,14 +6,11 @@ import ru.ritg.assessmentvt.data.local.AuditDao
 import ru.ritg.assessmentvt.data.local.AuditLogEntity
 import ru.ritg.assessmentvt.data.local.nowMillis
 
-/**
- * Аудит действий администраторов и преподавателей (docs §8).
- *
- * Пишется на создание/удаление пользователей и предметов, смену ролей,
- * изменение тестов, вопросов, промптов и моделей, публикацию, ручную оценку.
- */
+// Аудит действий админов и преподавателей. Пишем на создание и удаление пользователей
+// и предметов, смену ролей, правку тестов, вопросов, промптов и моделей.
 class AuditRepository(private val auditDao: AuditDao) {
 
+    // Пишет запись в журнал аудита.
     suspend fun log(
         actorId: String?,
         action: String,
@@ -34,7 +31,7 @@ class AuditRepository(private val auditDao: AuditDao) {
         )
     }
 
-    /** Небольшой JSON-снимок состояния объекта для аудита. */
+    // Небольшой JSON-снимок состояния объекта.
     fun snapshot(vararg pairs: Pair<String, Any?>): String = buildJsonObject {
         pairs.forEach { (key, value) ->
             val primitive = when (value) {
@@ -50,9 +47,10 @@ class AuditRepository(private val auditDao: AuditDao) {
         }
     }.toString()
 
+    // Последние записи журнала.
     suspend fun recent(limit: Int = 200): List<AuditLogEntity> = auditDao.recent(limit)
 
-    /** Retention: старые записи удаляются по расписанию (по умолчанию — год). */
+    // Чистка старых записей по расписанию, по умолчанию храним год.
     suspend fun purgeOlderThan(days: Int) {
         auditDao.deleteCreatedBefore(nowMillis() - days * 24L * 60L * 60L * 1000L)
     }

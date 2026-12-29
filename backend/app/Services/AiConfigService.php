@@ -12,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 class AiConfigService
 {
     /**
-     * Полная конфигурация ИИ для админки/Android.
+     * Конфигурация ИИ для админки и мобильного клиента.
      */
     public function payload(): array
     {
@@ -30,8 +30,8 @@ class AiConfigService
         return [
             'models' => $models,
             'settings' => $settings,
-            // Промпты задаются в ai-agent. Пустой массив оставлен для
-            // совместимости со старыми сборками мобильных клиентов.
+            // Промпты живут в ai-agent; пустой массив оставлен для старых
+            // сборок мобильного клиента.
             'prompts' => [],
             'hasApiKey' => $this->apiKey() !== null,
             'apiKeyHint' => $this->apiKeyHint(),
@@ -39,9 +39,7 @@ class AiConfigService
     }
 
     /**
-     * Ключ облачной модели для ai-agent. Единственный источник — переменная
-     * окружения `LLM_API_KEY`: ключ задаётся в .env при развёртывании и не
-     * вводится через интерфейс. Старые записи `ai_credentials` не читаются.
+     * Ключ модели берём только из LLM_API_KEY, в базе он не хранится.
      */
     public function apiKey(): ?string
     {
@@ -54,7 +52,7 @@ class AiConfigService
         return null;
     }
 
-    /** Подсказка для админки: не раскрывает ключ, только последние 4 символа. */
+    /** Подсказка для админки: только последние 4 символа ключа. */
     public function apiKeyHint(): ?string
     {
         $key = $this->apiKey();
@@ -69,7 +67,7 @@ class AiConfigService
     }
 
     /**
-     * Активная модель для назначения (`generation` / `evaluation`).
+     * Активная модель для назначения: generation или evaluation.
      */
     public function activeModel(string $purpose): ?AiModel
     {
@@ -90,11 +88,7 @@ class AiConfigService
     }
 
     /**
-     * Параметры вызова ai-agent: выбранная в админке модель.
-     *
-     * Ключи попадают в тело запроса `/questions/generate` и `/answers/grade`.
-     * Если ничего не настроено, возвращается пустой массив — ИИ-сервис
-     * использует значения по умолчанию из окружения.
+     * Параметры вызова ai-agent: модель, выбранная в админке.
      *
      * @return array{model?: string}
      */
@@ -111,6 +105,7 @@ class AiConfigService
         return $options;
     }
 
+    // Переключает модель для назначения, старую настройку гасит.
     public function setModel(string $purpose, string $modelCode, ?User $actor = null): AiModelSetting
     {
         if (! in_array($purpose, ['generation', 'evaluation'], true)) {

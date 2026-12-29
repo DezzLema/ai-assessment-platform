@@ -23,13 +23,8 @@ import ru.ritg.assessmentritg.data.local.SubjectCard
 import ru.ritg.assessmentritg.data.model.GenerationJob
 import ru.ritg.assessmentritg.ui.viewmodels.AdminViewModel
 
-/**
- * Диалог запуска генерации и просмотра её прогресса.
- *
- * Генерация выполняется на сервере: сервер отвечает 202 и `jobId`, а диалог лишь
- * показывает прогресс из [AdminViewModel.generationStates]. Закрытие диалога
- * (`onClose`) не отменяет задание — опрос продолжается в ViewModel.
- */
+// Диалог запуска генерации вопросов и её прогресса.
+// Генерация идёт на сервере, закрытие диалога задание не отменяет.
 @Composable
 fun GenerateQuestionsDialog(
     subject: SubjectCard,
@@ -132,7 +127,7 @@ fun GenerateQuestionsDialog(
     )
 }
 
-/** Прогресс-бар по `created / requested`; пока счётчик не сдвинулся — неопределённый. */
+// Прогресс по числу созданных вопросов; пока счётчик не сдвинулся, он неопределённый.
 @Composable
 private fun GenerationProgressBlock(job: GenerationJob) {
     val progress = job.progress

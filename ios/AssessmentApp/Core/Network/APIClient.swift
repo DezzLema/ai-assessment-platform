@@ -7,6 +7,7 @@ extension Notification.Name {
     static let apiSessionExpired = Notification.Name("apiSessionExpired")
 }
 
+// Ошибки сетевых запросов.
 enum APIError: LocalizedError {
     case invalidURL
     case unauthorized
@@ -21,8 +22,7 @@ enum APIError: LocalizedError {
         case .unauthorized:
             return "Сессия истекла. Пожалуйста, войдите заново."
         case .serverError(let statusCode, _, let message):
-            // Текст сервера показываем, только если он на русском; иначе —
-            // понятное сообщение по HTTP-статусу. Технические детали уже в логе.
+            // Текст сервера показываем, только если он на русском, иначе сообщение по статусу.
             if let message, APIError.isRussian(message) {
                 return message
             }
@@ -34,12 +34,14 @@ enum APIError: LocalizedError {
         }
     }
 
+    // Есть ли в строке русские буквы.
     static func isRussian(_ text: String) -> Bool {
         text.unicodeScalars.contains {
             (0x0410...0x044F).contains($0.value) || $0.value == 0x0401 || $0.value == 0x0451
         }
     }
 
+    // Сообщение по HTTP-статусу, если сервер не прислал понятный текст.
     static func statusMessage(for statusCode: Int) -> String {
         switch statusCode {
         case 400: return "Некорректный запрос. Проверьте введённые данные."
@@ -58,6 +60,7 @@ enum APIError: LocalizedError {
     }
 }
 
+// Методы HTTP.
 enum HTTPMethod: String {
     case get = "GET"
     case post = "POST"
@@ -66,6 +69,7 @@ enum HTTPMethod: String {
     case delete = "DELETE"
 }
 
+// Запросы к API, загрузка и скачивание файлов.
 final class APIClient {
     static let shared = APIClient()
     
@@ -84,8 +88,7 @@ final class APIClient {
         self.encoder = JSONEncoder()
     }
     
-    // MARK: - Основной JSON-запрос
-    
+    // Выполняет JSON-запрос и декодирует ответ. GET повторяется при ошибке сети.
     func request<T: Decodable>(
         endpoint: String,
         method: HTTPMethod = .get,
@@ -137,8 +140,7 @@ final class APIClient {
         throw APIError.networkFailure(failure)
     }
     
-    // MARK: - Запрос без тела ответа (204 No Content / пустой 200)
-    
+    // Запрос без тела ответа (204 или пустой 200).
     func requestVoid(
         endpoint: String,
         method: HTTPMethod = .post,
@@ -187,8 +189,7 @@ final class APIClient {
         }
     }
     
-    // MARK: - Multipart Upload (загрузка учебных материалов)
-    
+    // Загружает файл через multipart/form-data.
     func uploadMultipart<T: Decodable>(
         endpoint: String,
         fileURL: URL,
@@ -242,8 +243,7 @@ final class APIClient {
         return try handleResponse(data: data, response: response, decodeAs: T.self)
     }
     
-    // MARK: - Скачивание файла материала
-    
+    // Скачивает файл и возвращает данные вместе с именем из заголовка.
     func downloadFile(endpoint: String) async throws -> (Data, String?) {
         let url = try buildURL(endpoint: endpoint, queryItems: nil)
         
@@ -277,8 +277,7 @@ final class APIClient {
         return (data, httpResponse.suggestedFilename)
     }
     
-    // MARK: - Вспомогательные методы
-    
+    // Собирает URL из базового адреса, пути и query-параметров.
     private func buildURL(endpoint: String, queryItems: [URLQueryItem]?) throws -> URL {
         let baseURL = OrganizationBrand.current.baseURL
         let cleanEndpoint = endpoint.hasPrefix("/") ? String(endpoint.dropFirst()) : endpoint
@@ -295,6 +294,7 @@ final class APIClient {
         return url
     }
     
+    // Проверяет статус ответа и декодирует тело.
     private func handleResponse<T: Decodable>(
         data: Data,
         response: URLResponse,
@@ -325,6 +325,7 @@ final class APIClient {
         }
     }
     
+    // Разбирает ошибку сервера в формате JSON.
     private func parseServerError(statusCode: Int, data: Data) -> APIError {
         if let payload = try? decoder.decode(APIErrorPayload.self, from: data) {
             let message = payload.formattedDescription
@@ -340,6 +341,7 @@ final class APIClient {
         return .serverError(statusCode: statusCode, code: nil, message: nil)
     }
     
+    // Сбрасывает токены и сообщает об истёкшей сессии.
     private func handleUnauthorized() {
         KeychainManager.shared.clearAllTokens()
         DispatchQueue.main.async {
@@ -347,6 +349,7 @@ final class APIClient {
         }
     }
     
+    // MIME-тип по расширению файла.
     private func detectMimeType(for ext: String) -> String {
         switch ext.lowercased() {
         case "pdf": return "application/pdf"
@@ -361,6 +364,7 @@ final class APIClient {
     }
 }
 
+// Оборачивает любой Encodable, чтобы передать его как тело запроса.
 private struct AnyEncodable: Encodable {
     private let encodeClosure: (Encoder) throws -> Void
 

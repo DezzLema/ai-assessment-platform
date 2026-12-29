@@ -27,6 +27,8 @@ class PromptVersion extends Model
     }
 
     /**
+     * Шаблон, к которому относится версия.
+     *
      * @return BelongsTo<PromptTemplate, $this>
      */
     public function template(): BelongsTo

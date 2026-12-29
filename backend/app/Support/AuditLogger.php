@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 
 class AuditLogger
 {
+    // Пишет действие в журнал аудита вместе с состоянием до и после.
     public function log(
         ?User $actor,
         string $action,

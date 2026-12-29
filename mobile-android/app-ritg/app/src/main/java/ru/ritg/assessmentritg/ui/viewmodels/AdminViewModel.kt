@@ -56,12 +56,8 @@ data class MaterialsUiState(
     val error: String? = null
 )
 
-/**
- * Панель администратора/преподавателя.
- *
- * Все действия проходят через канонические таблицы: мягкое удаление пользователей
- * и предметов, аудит изменений, промпты и модели — из БД.
- */
+// Панель администратора и преподавателя.
+// Пользователи, предметы, тесты, вопросы, материалы и генерация.
 @HiltViewModel
 class AdminViewModel @Inject constructor(
     private val userDao: UserDao,
@@ -96,13 +92,8 @@ class AdminViewModel @Inject constructor(
     private val _materialsState = MutableStateFlow(MaterialsUiState())
     val materialsState: StateFlow<MaterialsUiState> = _materialsState.asStateFlow()
 
-    /**
-     * Фоновая генерация по предметам: `subjectId -> задание`.
-     *
-     * Опрос статуса живёт в [viewModelScope], а не в диалоге, поэтому закрытие диалога
-     * или уход в фон не останавливают прогресс. Задание сохраняется в SharedPreferences,
-     * поэтому после перезапуска процесса опрос восстанавливается с того же `jobId`.
-     */
+    // Фоновая генерация по предметам: id теста -> задание.
+    // Опрос живёт в viewModelScope, задание переживает перезапуск процесса.
     private val _generationStates = MutableStateFlow<Map<String, GenerationJob>>(emptyMap())
     val generationStates: StateFlow<Map<String, GenerationJob>> = _generationStates.asStateFlow()
 
@@ -125,6 +116,7 @@ class AdminViewModel @Inject constructor(
         restoreGenerationJobs()
     }
 
+    // Роль текущего пользователя, чтобы скрыть недоступные действия.
     private suspend fun resolveCurrentRole(): UserRole? {
         val id = sessionManager.userId.first()
         val email = sessionManager.userEmail.first()
@@ -136,6 +128,7 @@ class AdminViewModel @Inject constructor(
         return user?.role
     }
 
+    // Сбрасывает сообщение.
     fun clearMessage() {
         _message.value = null
     }
@@ -155,14 +148,17 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Загружает пользователей.
     fun loadUsers() {
         viewModelScope.launch { _users.value = userDao.listRows() }
     }
 
+    // Загружает направления.
     fun loadDirections() {
         viewModelScope.launch { _directions.value = directionDao.listActive() }
     }
 
+    // Добавляет пользователя.
     fun addUser(
         fullName: String,
         email: String,
@@ -183,6 +179,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Удаляет пользователя.
     fun deleteUser(id: String) {
         viewModelScope.launch {
             val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
@@ -200,10 +197,12 @@ class AdminViewModel @Inject constructor(
     private val _assessments = MutableStateFlow<Map<String, List<AssessmentEntity>>>(emptyMap())
     val assessments: StateFlow<Map<String, List<AssessmentEntity>>> = _assessments.asStateFlow()
 
+    // Загружает предметы.
     fun loadSubjects() {
         viewModelScope.launch { _subjects.value = subjectDao.subjectCards() }
     }
 
+    // Загружает тесты предмета.
     fun loadAssessments(subjectId: String) {
         viewModelScope.launch {
             when (val remote = mobileSync.pullAssessments(subjectId)) {
@@ -215,6 +214,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Создаёт тест предмета.
     fun createAssessment(
         subjectId: String,
         title: String,
@@ -268,6 +268,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Обновляет тест.
     fun updateAssessment(
         subjectId: String,
         assessment: AssessmentEntity,
@@ -315,6 +316,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Удаляет тест.
     fun deleteAssessment(subjectId: String, assessment: AssessmentEntity) {
         viewModelScope.launch {
             when (val remote = mobileSync.deleteAssessment(assessment.id)) {
@@ -336,6 +338,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Загружает материал к тесту.
     fun uploadAssessmentMaterial(subjectId: String, assessmentId: String, uri: Uri) {
         viewModelScope.launch {
             val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
@@ -361,6 +364,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Материалы теста.
     fun loadAssessmentMaterials(subjectId: String, assessmentId: String) {
         viewModelScope.launch {
             when (val remote = mobileSync.assessmentMaterials(subjectId, assessmentId)) {
@@ -373,6 +377,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Удаляет материал теста.
     fun deleteAssessmentMaterial(subjectId: String, assessmentId: String, materialId: String) {
         viewModelScope.launch {
             when (val remote = mobileSync.deleteMaterial(materialId)) {
@@ -388,6 +393,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Сохраняет тест с сервера в БД.
     private suspend fun upsertAssessment(dto: AssessmentDto) {
         val existing = subjectDao.assessmentById(dto.id)
         val now = nowMillis()
@@ -421,6 +427,7 @@ class AdminViewModel @Inject constructor(
         )
     }
 
+    // Создаёт предмет с тестом по умолчанию.
     fun addSubject(
         title: String,
         description: String,
@@ -493,6 +500,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Обновляет предмет и его тест.
     fun updateSubject(
         card: SubjectCard,
         title: String,
@@ -567,6 +575,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Удаляет предмет вместе с тестами.
     fun deleteSubject(card: SubjectCard) {
         viewModelScope.launch {
             val now = nowMillis()
@@ -604,6 +613,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Загружает банк вопросов предмета.
     fun loadQuestionsForSubject(subjectId: String, assessmentId: String? = null) {
         viewModelScope.launch {
             if (assessmentId == null) {
@@ -622,6 +632,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Добавляет вопрос.
     fun addQuestion(subjectId: String, assessmentId: String, text: String) {
         viewModelScope.launch {
             val clean = text.trim()
@@ -654,6 +665,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Обновляет вопрос и его пункты.
     fun updateQuestion(question: QuestionEntity) {
         viewModelScope.launch {
             val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
@@ -682,6 +694,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Удаляет вопрос.
     fun deleteQuestion(question: QuestionEntity) {
         viewModelScope.launch {
             val actorId = sessionManager.userId.first().takeIf { it.isNotBlank() }
@@ -713,15 +726,10 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    // --- Фоновая генерация вопросов ---
+    // Фоновая генерация вопросов
 
-    /**
-     * Запускает генерацию на сервере (`POST .../questions/generate`, HTTP 202).
-     *
-     * Запрос больше не ждёт модель: сервер сразу возвращает `jobId`, а прогресс
-     * приходит отдельными опросами. Пока задание активно, повторный запуск по тому же
-     * предмету игнорируется, чтобы не создавать дубли.
-     */
+    // Запускает генерацию вопросов на сервере.
+    // Сервер сразу отдаёт jobId, прогресс приходит опросом; повторный запуск на активном задании игнорируется.
     fun generateQuestions(subjectId: String, assessmentId: String, count: Int) {
         viewModelScope.launch {
             val jobKey = assessmentId
@@ -782,10 +790,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Возобновляет опрос сохранённого задания предмета: вызывается при открытии вкладки
-     * «Вопросы», выборе предмета и возвращении приложения на экран.
-     */
+    // Возобновляет опрос сохранённого задания предмета.
     fun resumeGeneration(subjectId: String) {
         // Старые задания были привязаны к предмету; новая генерация идёт по тесту,
         // поэтому восстановление по предмету больше не используется.
@@ -799,8 +804,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    /** Скрывает из UI завершённое или упавшее задание (кнопка «Скрыть» у баннера). */
-    /** Отменяет задание на сервере; созданные вопросы остаются и подтягиваются. */
+    // Отменяет задание на сервере, созданные вопросы остаются.
     fun cancelGeneration(subjectId: String, assessmentId: String) {
         val job = _generationStates.value[assessmentId] ?: return
         if (!job.isActive || job.jobId.isBlank()) return
@@ -824,6 +828,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Убирает завершённое задание из интерфейса.
     fun dismissGeneration(subjectId: String) {
         val job = _generationStates.value[subjectId] ?: return
         // Активное задание не сбрасываем: генерация на сервере ещё идёт.
@@ -832,20 +837,8 @@ class AdminViewModel @Inject constructor(
         clearGeneration(subjectId)
     }
 
-    /**
-     * Цикл опроса статуса в [viewModelScope] с шагом `2 с`.
-     *
-     * Генерация выполняется на сервере, поэтому обрыв связи или ошибка одного запроса
-     * не считаются провалом: опрос продолжается, а пока запросы не проходят, диалог
-     * и баннер показывают спокойную подпись «Связь нестабильна…». Останавливаемся
-     * только когда сервер вернул `done`/`failed` (или если сервер молчит 10 минут /
-     * задание ждём дольше 30 минут — предела самой очереди на сервере).
-     *
-     * На `done` (в том числе частичном: `created < requested` + пояснение в `error`)
-     * подтягиваем свежий банк вопросов и снимаем задание с хранения; на `failed`
-     * показываем серверный текст ошибки. Если время ожидания вышло, `jobId` остаётся
-     * в хранилище, и опрос возобновится при возврате на вкладку.
-     */
+    // Опрашивает статус задания раз в две секунды.
+    // Обрыв связи не считается провалом; на done подтягивает вопросы, на failed показывает ошибку.
     private fun startGenerationPolling(
         jobKey: String,
         subjectId: String,
@@ -935,16 +928,19 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Публикует состояние задания.
     private fun publishGeneration(subjectId: String, job: GenerationJob) {
         _generationStates.update { states -> states + (subjectId to job) }
     }
 
+    // Убирает задание из состояния.
     private fun clearGeneration(subjectId: String) {
         _generationStates.update { states -> states - subjectId }
     }
 
-    // --- Материалы предмета ---
+    // Материалы предмета
 
+    // Открывает список материалов предмета.
     fun openMaterials(subjectId: String) {
         _materialsState.value = MaterialsUiState(subjectId = subjectId, isLoading = true)
         viewModelScope.launch {
@@ -973,10 +969,12 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Закрывает список материалов.
     fun closeMaterials() {
         _materialsState.value = MaterialsUiState()
     }
 
+    // Загружает материал и отправляет его на сервер.
     fun addMaterial(uri: Uri) {
         val subjectId = _materialsState.value.subjectId ?: return
         viewModelScope.launch {
@@ -1029,6 +1027,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    // Удаляет материал.
     fun deleteMaterial(material: MaterialEntity) {
         viewModelScope.launch {
             try {
@@ -1065,10 +1064,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Скачивает материал (в том числе загруженный через веб-админку) и отдаёт его в UI
-     * для открытия через FileProvider.
-     */
+    // Скачивает материал и отдаёт файл в UI для открытия.
     fun downloadMaterial(material: MaterialEntity, onReady: (MaterialEntity) -> Unit) {
         viewModelScope.launch {
             _materialsState.update { it.copy(error = null) }

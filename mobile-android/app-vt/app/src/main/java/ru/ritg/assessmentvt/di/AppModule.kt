@@ -34,7 +34,7 @@ import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.UserAdminRepository
 import javax.inject.Singleton
 
-/** Коды моделей по умолчанию: локальных реализаций у них нет (см. provideAiModelRegistry). */
+// Коды моделей по умолчанию: локальных реализаций у них нет.
 private const val SERVER_GENERATION_MODEL = "server-generator"
 private const val SERVER_EVALUATION_MODEL = "server-evaluator"
 
@@ -42,10 +42,8 @@ private const val SERVER_EVALUATION_MODEL = "server-evaluator"
 @InstallIn(SingletonComponent::class)
 object AppModule {
 
-    /**
-     * Миграции 4 → 9 относятся к старым локальным таблицам. Они оставлены,
-     * чтобы устройства с любой прежней версией дошли до v10 без потери данных.
-     */
+    // Миграции 4 → 9 относятся к старым локальным таблицам. Оставлены,
+    // чтобы устройства с любой прежней версией дошли до v10 без потери данных.
 
     private val MIGRATION_4_5 = object : Migration(4, 5) {
         override fun migrate(db: SupportSQLiteDatabase) {
@@ -139,13 +137,12 @@ object AppModule {
                 MIGRATION_11_12,
                 MIGRATION_12_13
             )
-            // Защита от «кирпича» на устройствах с очень старой версией БД:
-            // вместо падения приложение пересоздаст локальный кэш.
+            // Страховка на очень старых версиях БД: вместо падения пересоздаём кэш.
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
 
-    // --- DAO ---
+    // DAO.
 
     @Provides
     fun provideDirectionDao(db: AppDatabase): DirectionDao = db.directionDao()
@@ -183,7 +180,7 @@ object AppModule {
     @Provides
     fun provideAuditDao(db: AppDatabase): AuditDao = db.auditDao()
 
-    // --- Инфраструктура ---
+    // Инфраструктура.
 
     @Provides
     @Singleton
@@ -261,7 +258,7 @@ object AppModule {
         generationJobStore = generationJobStore
     )
 
-    // --- Репозитории ---
+    // Репозитории.
 
     @Provides
     @Singleton
@@ -346,16 +343,10 @@ object AppModule {
     fun provideDatabaseBootstrap(seeder: DatabaseSeeder): DatabaseBootstrap =
         DatabaseBootstrap(seeder)
 
-    // --- ИИ ---
+    // ИИ.
 
-    /**
-     * Модели для экрана настроек.
-     *
-     * Генерация вопросов и проверка ответов выполняются в облаке на сервере (ai-agent),
-     * поэтому локальных реализаций нет: в реестре только описания моделей. Рабочий список
-     * моделей приходит с сервера (`GET /api/mobile/ai`, bootstrap) и показывается на экране;
-     * реестр даёт подписи по умолчанию, пока сервер не ответил.
-     */
+    // Описания моделей для экрана настроек: работают на сервере, локальных реализаций нет.
+    // Рабочий список приходит с сервера, реестр даёт подписи, пока ответа нет.
     @Provides
     @Singleton
     fun provideAiModelRegistry(): AiModelRegistry = AiModelRegistry(

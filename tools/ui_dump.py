@@ -12,6 +12,7 @@ xml = path.read_text(encoding="utf-8")
 nodes = re.findall(r"<node[^>]*>", xml)
 print("nodes:", len(nodes))
 
+# Печатаем только узлы, у которых есть текст или описание.
 for node in nodes:
     text = re.search(r'text="([^"]*)"', node)
     desc = re.search(r'content-desc="([^"]*)"', node)

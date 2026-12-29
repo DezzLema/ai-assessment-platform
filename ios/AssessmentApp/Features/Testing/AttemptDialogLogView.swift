@@ -1,17 +1,18 @@
 import Foundation
 import SwiftUI
 
-// Журнал диалога попытки: вопрос → ответ студента → комментарий ИИ.
-// Один и тот же вид используется на экране результата студента и в карточке
-// попытки у преподавателя/администратора (docs/exam-flow.md §5.4).
+// Журнал диалога попытки: вопрос, ответ студента, комментарий ИИ.
+// Тот же вид используется у студента и в карточке попытки у преподавателя.
 
+// Журнал сообщений попытки.
 struct DialogLogView: View {
     @EnvironmentObject var themeManager: ThemeManager
     
     let messages: [ChatLogMessage]
-    /// Тексты вопросов по id — чтобы в журнале был виден сам вопрос, а не только ответ.
+    // Тексты вопросов по id, чтобы в журнале был виден сам вопрос.
     var questionTitles: [UUID: String] = [:]
     
+    // Заглушка или список сообщений.
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if messages.isEmpty {
@@ -50,6 +51,7 @@ struct DialogLogView: View {
         }
     }
     
+    // Подпись автора сообщения.
     private func authorTitle(for log: ChatLogMessage) -> String {
         if log.role == .user {
             return "Ваш ответ"
@@ -65,12 +67,11 @@ struct DialogLogView: View {
     }
 }
 
-// Проверка ключевых пунктов ответа: зачёт ставит только сервер, поэтому
-// неизвестный или отсутствующий статус показывается нейтрально и не считается
-// зачтённым.
+// Ключевые пункты ответа. Зачёт ставит только сервер.
 struct PointReviewListView: View {
     let points: [QuestionPointReview]
     
+    // Список пунктов или ничего.
     var body: some View {
         if !points.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
@@ -109,6 +110,7 @@ struct PointReviewListView: View {
         }
     }
     
+    // Текст статуса.
     private func statusTitle(for status: PointReviewStatus) -> String {
         switch status {
         case .full:
@@ -122,6 +124,7 @@ struct PointReviewListView: View {
         }
     }
     
+    // Иконка статуса.
     private func icon(for status: PointReviewStatus) -> String {
         switch status {
         case .full:
@@ -135,6 +138,7 @@ struct PointReviewListView: View {
         }
     }
     
+    // Цвет статуса.
     private func color(for status: PointReviewStatus) -> Color {
         switch status {
         case .full:
@@ -149,8 +153,7 @@ struct PointReviewListView: View {
     }
 }
 
-// Карточка попытки для преподавателя и администратора: авторитетные баллы
-// с сервера + снимок ответов + лог диалога (GET /api/mobile/attempts/{id}).
+// Карточка попытки для преподавателя: баллы с сервера, ответы и лог.
 
 struct AdminAttemptDetailView: View {
     @EnvironmentObject var themeManager: ThemeManager
@@ -163,10 +166,12 @@ struct AdminAttemptDetailView: View {
     
     private let sessionService = RemoteTestSessionService.shared
     
+    // Запись из загруженной попытки или из списка.
     private var displayedRecord: StudentAttemptRecord {
         detail?.record ?? record
     }
     
+    // Тексты вопросов для журнала.
     private var questionTitles: [UUID: String] {
         guard let detail else { return [:] }
         return detail.breakdowns.reduce(into: [UUID: String]()) { result, item in
@@ -174,10 +179,12 @@ struct AdminAttemptDetailView: View {
         }
     }
     
+    // Разбор или пустой список.
     private var breakdowns: [QuestionResultBreakdown] {
         detail?.breakdowns ?? []
     }
     
+    // Сводка, ответы и журнал.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -264,6 +271,7 @@ struct AdminAttemptDetailView: View {
         }
     }
     
+    // Сводная карточка попытки.
     private var summaryCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(displayedRecord.studentName)
@@ -316,6 +324,7 @@ struct AdminAttemptDetailView: View {
         .brandCardStyle()
     }
     
+    // Процент или пометка об ожидании.
     private var percentText: String {
         guard let score = displayedRecord.score else {
             return "Ожидает проверки"
@@ -323,6 +332,7 @@ struct AdminAttemptDetailView: View {
         return "\(score)%"
     }
     
+    // Балл по вопросу.
     private func scoreText(for item: QuestionResultBreakdown) -> String {
         guard let earned = item.earnedScore else {
             return "не проверено / \(String(format: "%.1f", item.maxScore)) б."
@@ -330,10 +340,12 @@ struct AdminAttemptDetailView: View {
         return String(format: "%.1f / %.1f б.", earned, item.maxScore)
     }
     
+    // Балл с одним знаком после запятой.
     private func formatDecimal(_ value: Decimal) -> String {
         String(format: "%.1f", NSDecimalNumber(decimal: value).doubleValue)
     }
     
+    // Загружает карточку с сервера.
     private func load() async {
         isLoading = true
         errorMessage = nil

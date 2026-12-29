@@ -39,6 +39,7 @@ import ru.ritg.assessmentritg.ui.viewmodels.ExamViewModel
 import ru.ritg.assessmentritg.utils.VoiceManager
 import ru.ritg.assessmentritg.utils.formatScore
 
+// Экран прохождения теста: вопрос, ответ, таймер и навигация.
 @Composable
 fun ExamScreen(
     disciplineId: String,
@@ -50,7 +51,7 @@ fun ExamScreen(
     val context = LocalContext.current
     val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
 
-    // --- ЦВЕТА ---
+    // Цвета
     val backgroundColor = if (isDarkTheme) MaterialTheme.colorScheme.background else Color(0xFFF5F5F5)
     val cardBackgroundColor = if (isDarkTheme) MaterialTheme.colorScheme.surfaceVariant else Color(0xFFF0F4F8)
     val textColor = if (isDarkTheme) MaterialTheme.colorScheme.onSurface else Color.Black
@@ -463,7 +464,7 @@ fun ExamScreen(
             .background(backgroundColor)
             .padding(16.dp)
     ) {
-        // --- ШАПКА ---
+        // Шапка
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -496,13 +497,13 @@ fun ExamScreen(
             }
         }
 
-        // --- ПРОКРУЧИВАЕМАЯ ЧАСТЬ: ВОПРОС И ОТВЕТ ---
+        // Прокручиваемая часть: вопрос и ответ
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
         ) {
-            // --- ВЕРХНЯЯ КАРТОЧКА ---
+            // Верхняя карточка
             Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = cardBackgroundColor),
@@ -531,7 +532,7 @@ fun ExamScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // --- НИЖНЯЯ КАРТОЧКА ---
+        // Нижняя карточка
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = cardBackgroundColor),
@@ -633,7 +634,7 @@ fun ExamScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // --- НАВИГАЦИЯ ПО ТЕСТУ (СЛАЙДЕР) ---
+        // Навигация по тесту (слайдер)
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else Color.White),
@@ -652,7 +653,7 @@ fun ExamScreen(
                 Text("Навигация по аттестации", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textColor)
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // ИСПОЛЬЗУЕМ LazyRow ВМЕСТО Row
+                // LazyRow для прокрутки номеров вопросов
                 LazyRow(
                     state = listState,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),

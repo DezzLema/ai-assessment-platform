@@ -11,6 +11,7 @@ class UserProfileTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Роль по умолчанию user и её нельзя подставить через create
     public function test_role_defaults_to_user_and_cannot_be_mass_assigned(): void
     {
         $user = User::create([
@@ -23,6 +24,7 @@ class UserProfileTest extends TestCase
         $this->assertSame(User::ROLE_USER, $user->fresh()->role);
     }
 
+    // Пользователь связан с направлением в обе стороны
     public function test_user_can_belong_to_a_direction(): void
     {
         $direction = Direction::create([

@@ -15,12 +15,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ritg.assessmentritg.data.model.GenerationJob
 
-/**
- * Компактный баннер генерации на вкладке «Вопросы».
- *
- * Виден и после закрытия диалога: показывает, сколько вопросов уже создано, и даёт
- * вернуться к диалогу. Задание живёт на сервере, поэтому баннер не влияет на генерацию.
- */
+// Компактный баннер генерации на вкладке вопросов.
+// Виден и после закрытия диалога, задание живёт на сервере.
 @Composable
 fun GenerationBanner(
     job: GenerationJob,

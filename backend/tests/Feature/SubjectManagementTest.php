@@ -15,6 +15,7 @@ class SubjectManagementTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Админ видит все предметы, включая неактивные
     public function test_admin_can_list_all_subjects(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -35,6 +36,7 @@ class SubjectManagementTest extends TestCase
             ->assertJsonCount(2, 'data');
     }
 
+    // Создание предмета
     public function test_admin_can_create_subject(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -58,6 +60,7 @@ class SubjectManagementTest extends TestCase
         ]);
     }
 
+    // Изменение предмета
     public function test_admin_can_update_subject(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -83,6 +86,7 @@ class SubjectManagementTest extends TestCase
         ]);
     }
 
+    // Загрузка материала с нарезкой через ai-agent
     public function test_admin_can_upload_and_prepare_private_material(): void
     {
         Storage::fake('local');
@@ -147,6 +151,7 @@ class SubjectManagementTest extends TestCase
         $this->assertCount(1, $subject->materialChunks);
     }
 
+    // Лишние форматы файлов отклоняются
     public function test_admin_cannot_upload_unsupported_material(): void
     {
         Storage::fake('local');
@@ -172,6 +177,7 @@ class SubjectManagementTest extends TestCase
         $this->assertDatabaseCount('material_chunks', 0);
     }
 
+    // Материал из веба доступен мобильным клиентам
     public function test_web_material_upload_is_visible_to_mobile_clients(): void
     {
         Storage::fake('local');
@@ -216,10 +222,7 @@ class SubjectManagementTest extends TestCase
             ->where('subject_id', $subject->id)
             ->firstOrFail();
 
-        /*
-         * Материал, загруженный в веб-админке, должен появиться в общем банке
-         * материалов: именно его читают Android и iOS.
-         */
+        // Материал из веб-админки должен попасть в общий банк: его читают Android и iOS
         $this->actingAs($admin)
             ->getJson("/api/mobile/admin/subjects/{$subject->external_id}/materials")
             ->assertOk()
@@ -231,7 +234,7 @@ class SubjectManagementTest extends TestCase
             ->get("/api/mobile/materials/{$material->external_id}/download")
             ->assertOk();
 
-        // Повторная загрузка обновляет запись, а не создаёт дубль.
+        // Повторная загрузка обновляет запись, а не создаёт дубль
         $this->actingAs($admin)
             ->postJson("/api/admin/subjects/{$subject->id}/material", [
                 'material' => UploadedFile::fake()->create(
@@ -248,6 +251,7 @@ class SubjectManagementTest extends TestCase
         $this->assertSame('материал-2.txt', $material->fresh()->original_name);
     }
 
+    // Предмет без попыток удаляется
     public function test_admin_can_delete_subject_without_attempts(): void
     {
         Storage::fake('local');
@@ -265,6 +269,7 @@ class SubjectManagementTest extends TestCase
         $this->assertDatabaseMissing('subjects', ['id' => $subject->id]);
     }
 
+    // Предмет с попытками уходит в архив
     public function test_admin_archives_subject_with_attempts_instead_of_deleting(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -294,13 +299,14 @@ class SubjectManagementTest extends TestCase
         $this->assertFalse($subject->fresh()->is_active);
         $this->assertDatabaseHas('assessment_attempts', ['id' => $attempt->id]);
 
-        // Архивный предмет пропадает из списка предметов.
+        // Архивный предмет пропадает из списка
         $subjectIds = collect($this->getJson('/api/admin/subjects')->json('data'))
             ->pluck('id')
             ->all();
         $this->assertNotContains($subject->id, $subjectIds);
     }
 
+    // Обычный пользователь не управляет предметами
     public function test_regular_user_cannot_manage_subjects(): void
     {
         $subject = Subject::create([
@@ -345,6 +351,7 @@ class SubjectManagementTest extends TestCase
         ]);
     }
 
+    // Преподаватель смотрит и правит, но не создаёт и не удаляет
     public function test_staff_can_view_and_edit_subjects_but_not_create_or_delete(): void
     {
         $staff = $this->createUserWithRole(User::ROLE_STAFF);
@@ -384,6 +391,7 @@ class SubjectManagementTest extends TestCase
         ]);
     }
 
+    // Пользователь с ролью
     private function createUserWithRole(string $role): User
     {
         $user = User::factory()->create();

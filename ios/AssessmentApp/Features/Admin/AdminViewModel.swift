@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 
+// Ошибка валидации формы теста.
 enum AdminAssessmentValidationError: LocalizedError {
     case invalid(String)
 
@@ -12,6 +13,7 @@ enum AdminAssessmentValidationError: LocalizedError {
     }
 }
 
+// Состояние задачи генерации вопросов.
 struct QuestionGenerationJob: Equatable, Identifiable {
     let jobId: String
     let subjectId: UUID
@@ -145,6 +147,7 @@ struct QuestionGenerationJob: Equatable, Identifiable {
         error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
+    // Создаёт задачу из известных полей.
     init(
         jobId: String,
         subjectId: UUID,
@@ -169,6 +172,7 @@ struct QuestionGenerationJob: Equatable, Identifiable {
         self.isRestored = isRestored
     }
 
+    // Создаёт задачу из ответа сервера.
     init(
         dto: QuestionGenerationJobDto,
         subjectId: UUID,
@@ -188,6 +192,7 @@ struct QuestionGenerationJob: Equatable, Identifiable {
         )
     }
 
+    // Восстанавливает задачу после перезапуска.
     init(restoredJobId: String, subjectId: UUID, assessmentId: UUID? = nil) {
         self.init(
             jobId: restoredJobId,
@@ -199,6 +204,7 @@ struct QuestionGenerationJob: Equatable, Identifiable {
     }
 }
 
+// Состояние админки.
 @MainActor
 final class AdminViewModel: ObservableObject {
     @Published var subjects: [Subject] = []
@@ -252,6 +258,7 @@ final class AdminViewModel: ObservableObject {
         let task: Task<Void, Never>
     }
 
+    // Загружает предметы, результаты и пользователей.
     func loadAllData(includeUsers: Bool = true, includeAi: Bool = true) async {
         isLoading = true
         errorMessage = nil
@@ -279,11 +286,13 @@ final class AdminViewModel: ObservableObject {
         isLoading = false
     }
 
+    // Склеивает несколько ошибок в одну строку.
     private func mergeError(_ current: String?, with new: String) -> String {
         guard let current, !current.isEmpty else { return new }
         return "\(current)\n\(new)"
     }
 
+    // Загружает настройки ИИ, ошибку возвращает текстом.
     private func loadAiConfiguration() async -> String? {
         do {
             let aiConfig = try await adminService.fetchAiConfiguration()
@@ -294,8 +303,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
-    /// Ручное обновление списка моделей/настроек ИИ с сервера
-    /// (кнопка «Обновить список», как в Android).
+    // Ручное обновление настроек ИИ.
     func reloadAiModels() async {
         isLoadingAiModels = true
         if let aiError = await loadAiConfiguration() {
@@ -304,6 +312,7 @@ final class AdminViewModel: ObservableObject {
         isLoadingAiModels = false
     }
 
+    // Раскладывает настройки ИИ по полям.
     private func applyAiConfiguration(_ aiConfig: AiPayloadDto) {
         let modelInfos = (aiConfig.models ?? [])
             .filter { $0.isActive ?? true }
@@ -352,6 +361,7 @@ final class AdminViewModel: ObservableObject {
         loadedGradingPromptBody = activeGradingPromptBody
     }
 
+    // Промпт по коду или назначению.
     private func prompt(code: String, purpose: String) -> PromptDto? {
         if let exact = aiPrompts.first(where: { $0.code == code }) {
             return exact
@@ -359,11 +369,7 @@ final class AdminViewModel: ObservableObject {
         return aiPrompts.first(where: { $0.purpose == purpose })
     }
 
-    // MARK: - Результаты и статистика
-
-    /// Загружает статистику и попытки с текущими фильтрами. Если один из
-    /// запросов не удался, второй всё равно обновляется, а ошибка показывается
-    /// отдельно от общих ошибок админки.
+    // Загружает статистику и попытки, ошибки показывает отдельно.
     func loadResults() async {
         let filter = resultsFilter
         isLoadingResults = true
@@ -391,16 +397,13 @@ final class AdminViewModel: ObservableObject {
         isLoadingResults = false
     }
 
+    // Сбрасывает фильтры и перезагружает результаты.
     func resetResultsFilter() async {
         resultsFilter = AdminResultsFilter()
         await loadResults()
     }
 
-    // MARK: - Пользователи
-
-    /// Меняет роль существующего пользователя через PATCH. Ошибки сервера
-    /// (защищённый администратор, последний администратор, собственная роль)
-    /// возвращаются в UI без подмены локальным состоянием.
+    // Меняет роль, ошибки сервера возвращает текстом.
     func updateUserRole(_ user: UserProfile, to role: UserRole) async -> String? {
         guard role != user.role else { return nil }
         do {
@@ -416,8 +419,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Сохранение дисциплины и глобальных настроек ИИ
-
+    // Сохраняет настройки дисциплины.
     func saveSubjectSettings(_ updated: Subject) async -> String? {
         guard !isSavingSubjectSettings else {
             return "Сохранение уже выполняется."
@@ -434,23 +436,21 @@ final class AdminViewModel: ObservableObject {
 
         if let idx = subjects.firstIndex(where: { $0.id == updated.id }) {
             var merged = updated
-            // Тесты предмета сохраняются отдельными запросами. Не затираем
-            // локальный список (и его счётчики) устаревшей копией экрана.
+            // Тесты сохраняются отдельно, не затираем их устаревшей копией экрана.
             merged.assessments = subjects[idx].assessments
             subjects[idx] = merged
         }
         return nil
     }
 
-    // MARK: - CRUD тестов предмета
-
-    /// Загружает тесты предмета для админских форм и обновляет локальный список.
+    // Загружает тесты предмета и обновляет локальный список.
     func loadAssessments(for subjectId: UUID) async throws -> [Assessment] {
         let fetched = try await adminService.fetchAssessments(subjectId: subjectId)
         applyAssessments(fetched, for: subjectId)
         return subjects.first(where: { $0.id == subjectId })?.assessments ?? fetched
     }
 
+    // Создаёт тест.
     func createAssessment(for subjectId: UUID, from draft: Assessment) async throws -> Assessment {
         let request = try validatedAssessmentRequest(from: draft)
         let created = try await adminService.createAssessment(
@@ -478,6 +478,7 @@ final class AdminViewModel: ObservableObject {
             .assessments.first(where: { $0.id == created.id }) ?? created
     }
 
+    // Обновляет тест.
     func updateAssessment(_ assessment: Assessment) async throws -> Assessment {
         let request = try validatedAssessmentRequest(from: assessment)
         let updated = try await adminService.updateAssessment(
@@ -492,6 +493,7 @@ final class AdminViewModel: ObservableObject {
             .assessments.first(where: { $0.id == updated.id }) ?? updated
     }
 
+    // Удаляет тест, если это разрешено.
     func deleteAssessment(_ assessment: Assessment) async throws {
         if assessment.isDefault {
             throw AdminAssessmentValidationError.invalid(
@@ -517,6 +519,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Проверяет поля теста и собирает тело запроса.
     func validatedAssessmentRequest(
         from assessment: Assessment
     ) throws -> AdminAssessmentRequestDto {
@@ -566,12 +569,14 @@ final class AdminViewModel: ObservableObject {
         )
     }
 
+    // Пустую строку превращает в nil.
     private static func normalizedOptionalText(_ value: String?) -> String? {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    // Дата в ISO8601 без долей секунды.
     private static func isoString(_ date: Date?) -> String? {
         guard let date else { return nil }
         let formatter = ISO8601DateFormatter()
@@ -579,6 +584,7 @@ final class AdminViewModel: ObservableObject {
         return formatter.string(from: date)
     }
 
+    // Обновляет тест в списке или добавляет новый.
     private func upsertAssessment(_ assessment: Assessment, for subjectId: UUID) {
         guard let idx = subjects.firstIndex(where: { $0.id == subjectId }) else { return }
         if let assessmentIdx = subjects[idx].assessments.firstIndex(where: { $0.id == assessment.id }) {
@@ -592,6 +598,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Подменяет список тестов, сохраняя статистику.
     private func applyAssessments(_ fetched: [Assessment], for subjectId: UUID) {
         guard let idx = subjects.firstIndex(where: { $0.id == subjectId }) else { return }
         let existing = Dictionary(
@@ -607,7 +614,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
-    /// Глобальные настройки ИИ сохраняются отдельно от параметров дисциплины.
+    // Сохраняет глобальные настройки ИИ.
     func saveAiConfiguration() async -> String? {
         guard !isSavingSubjectSettings else {
             return "Сохранение уже выполняется."
@@ -696,13 +703,13 @@ final class AdminViewModel: ObservableObject {
         return nil
     }
 
+    // Запоминает ошибку и возвращает её.
     private func recordSaveError(_ message: String) -> String {
         errorMessage = message
         return message
     }
 
-    // MARK: - Генерация вопросов
-
+    // Запускает генерацию вопросов.
     func startGeneration(for subjectId: UUID, count: Int, assessmentId: UUID? = nil) async {
         guard (1...50).contains(count) else {
             generationErrors[subjectId] = "Укажите количество вопросов от 1 до 50."
@@ -780,6 +787,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Откатывает запуск, если сервер не ответил.
     private func rollbackStartingGeneration(for subjectId: UUID, previousJob: QuestionGenerationJob?) {
         if let previousJob {
             generationJobs[subjectId] = previousJob
@@ -788,6 +796,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Отменяет задачу генерации.
     func cancelGeneration(for subjectId: UUID) async {
         guard let currentJob = generationJobs[subjectId] else {
             generationErrors[subjectId] = "Задача генерации не найдена."
@@ -839,6 +848,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Убирает завершённую задачу.
     func dismissGeneration(for subjectId: UUID) {
         guard let job = generationJobs[subjectId], job.isTerminal else { return }
         stopGenerationPolling(for: subjectId)
@@ -847,6 +857,7 @@ final class AdminViewModel: ObservableObject {
         removePersistedGenerationJob(for: subjectId)
     }
 
+    // Возобновляет опрос задачи.
     func retryGenerationPolling(for subjectId: UUID) {
         guard subjects.contains(where: { $0.id == subjectId }),
               let job = generationJobs[subjectId],
@@ -864,6 +875,7 @@ final class AdminViewModel: ObservableObject {
         startGenerationPolling(for: subjectId, jobId: job.jobId, immediate: true)
     }
 
+    // Сбрасывает задачу с неизвестным статусом.
     func resetGeneration(for subjectId: UUID) {
         guard let job = generationJobs[subjectId],
               job.isUnknownStatus || job.pollingPausedReason != nil else {
@@ -875,6 +887,7 @@ final class AdminViewModel: ObservableObject {
         removePersistedGenerationJob(for: subjectId)
     }
 
+    // Запускает опрос статуса задачи.
     private func startGenerationPolling(for subjectId: UUID, jobId: String, immediate: Bool) {
         stopGenerationPolling(for: subjectId)
 
@@ -891,16 +904,19 @@ final class AdminViewModel: ObservableObject {
         generationPollingHandles[subjectId] = GenerationPollingHandle(token: token, task: task)
     }
 
+    // Останавливает опрос.
     private func stopGenerationPolling(for subjectId: UUID) {
         guard let handle = generationPollingHandles.removeValue(forKey: subjectId) else { return }
         handle.task.cancel()
     }
 
+    // Снимает обработчик опроса, если он тот же.
     private func finishGenerationPolling(for subjectId: UUID, token: UUID) {
         guard let handle = generationPollingHandles[subjectId], handle.token == token else { return }
         generationPollingHandles.removeValue(forKey: subjectId)
     }
 
+    // Опрашивает сервер, пока задача не завершится.
     private func pollGeneration(
         subjectId: UUID,
         jobId: String,
@@ -1002,6 +1018,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Временные ошибки сети и сервера, которые стоит пережить.
     private func isTransientPollingError(_ error: Error) -> Bool {
         guard let apiError = error as? APIError else {
             return true
@@ -1020,6 +1037,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Текст ошибки опроса.
     private func pollingErrorMessage(for error: Error) -> String {
         if let apiError = error as? APIError {
             return apiError.localizedDescription
@@ -1027,6 +1045,7 @@ final class AdminViewModel: ObservableObject {
         return error.localizedDescription
     }
 
+    // Ставит опрос на паузу при непонятном статусе.
     private func pauseUnknownGeneration(for subjectId: UUID, jobId: String, status: String) {
         pauseGeneration(
             for: subjectId,
@@ -1037,6 +1056,7 @@ final class AdminViewModel: ObservableObject {
         )
     }
 
+    // Ставит опрос на паузу с причиной.
     private func pauseGeneration(for subjectId: UUID, jobId: String, reason: String) {
         guard var job = generationJobs[subjectId], job.jobId == jobId else { return }
         job.connectionUnstable = false
@@ -1044,6 +1064,7 @@ final class AdminViewModel: ObservableObject {
         generationJobs[subjectId] = job
     }
 
+    // Применяет задачу и сохраняет её.
     private func applyGenerationJob(_ job: QuestionGenerationJob) {
         guard subjects.contains(where: { $0.id == job.subjectId }) else { return }
 
@@ -1060,8 +1081,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Хранение незавершённых задач
-
+    // Запоминает незавершённую задачу.
     private func persistGenerationJob(_ job: QuestionGenerationJob) {
         guard !job.jobId.isEmpty else { return }
         var stored = loadPersistedGenerationJobs()
@@ -1078,6 +1098,7 @@ final class AdminViewModel: ObservableObject {
         savePersistedGenerationAssessmentIds(scopes)
     }
 
+    // Удаляет задачу из хранилища.
     private func removePersistedGenerationJob(for subjectId: UUID) {
         let key = subjectId.uuidString
         var stored = loadPersistedGenerationJobs()
@@ -1092,11 +1113,13 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Загружает сохранённые задачи.
     private func loadPersistedGenerationJobs() -> [String: String] {
         let raw = UserDefaults.standard.dictionary(forKey: generationJobsDefaultsKey) ?? [:]
         return raw.compactMapValues { $0 as? String }
     }
 
+    // Сохраняет задачи.
     private func savePersistedGenerationJobs(_ stored: [String: String]) {
         if stored.isEmpty {
             UserDefaults.standard.removeObject(forKey: generationJobsDefaultsKey)
@@ -1105,11 +1128,13 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Загружает привязку задач к тестам.
     private func loadPersistedGenerationAssessmentIds() -> [String: String] {
         let raw = UserDefaults.standard.dictionary(forKey: generationAssessmentIdsDefaultsKey) ?? [:]
         return raw.compactMapValues { $0 as? String }
     }
 
+    // Сохраняет привязку задач к тестам.
     private func savePersistedGenerationAssessmentIds(_ stored: [String: String]) {
         if stored.isEmpty {
             UserDefaults.standard.removeObject(forKey: generationAssessmentIdsDefaultsKey)
@@ -1118,6 +1143,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Чистит задачи удалённых предметов.
     private func removeDeletedSubjectGenerationState() {
         let subjectIds = Set(subjects.map { $0.id })
 
@@ -1163,6 +1189,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Восстанавливает незавершённые задачи и опрос.
     private func restoreGenerationJobs() {
         let subjectIds = Set(subjects.map { $0.id })
         let stored = loadPersistedGenerationJobs()
@@ -1187,6 +1214,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Убирает всё состояние задачи предмета.
     private func discardGenerationState(for subjectId: UUID) {
         stopGenerationPolling(for: subjectId)
         generationJobs.removeValue(forKey: subjectId)
@@ -1196,8 +1224,7 @@ final class AdminViewModel: ObservableObject {
         removePersistedGenerationJob(for: subjectId)
     }
 
-    // MARK: - Дисциплины, материалы и пользователи
-
+    // Создаёт предмет.
     func createSubject(title: String, description: String) async {
         errorMessage = nil
         do {
@@ -1208,6 +1235,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Удаляет предметы по индексам.
     func deleteSubject(at offsets: IndexSet) async {
         for idx in offsets {
             let subj = subjects[idx]
@@ -1221,10 +1249,12 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Материалы предмета.
     func fetchMaterials(for subjectId: UUID, assessmentId: UUID? = nil) async -> [StudyMaterial] {
         (try? await subjectService.fetchMaterials(for: subjectId, assessmentId: assessmentId)) ?? []
     }
 
+    // Загружает файл материала.
     func uploadMaterialFile(
         subjectId: UUID,
         fileURL: URL,
@@ -1237,15 +1267,17 @@ final class AdminViewModel: ObservableObject {
         )
     }
 
+    // Удаляет материал.
     func deleteMaterial(materialId: UUID, assessmentId: UUID? = nil) async throws {
         try await adminService.deleteMaterial(materialId: materialId, assessmentId: assessmentId)
     }
 
-    /// Скачивание материала во временный файл для предпросмотра/шаринга.
+    // Скачивает материал во временный файл для предпросмотра и шаринга.
     func downloadMaterial(_ material: StudyMaterial) async throws -> URL {
         try await subjectService.downloadMaterialToTempFile(material)
     }
 
+    // Создаёт пользователя.
     func addUser(fullName: String, email: String, password: String, directionId: UUID?, role: UserRole) async {
         errorMessage = nil
         do {
@@ -1262,6 +1294,7 @@ final class AdminViewModel: ObservableObject {
         }
     }
 
+    // Удаляет пользователей по индексам.
     func deleteUser(at offsets: IndexSet) async {
         for idx in offsets {
             let user = users[idx]

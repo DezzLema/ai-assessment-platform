@@ -24,6 +24,8 @@ class QuestionPoint extends Model
     }
 
     /**
+     * Вопрос, к которому относится пункт.
+     *
      * @return BelongsTo<Question, $this>
      */
     public function question(): BelongsTo

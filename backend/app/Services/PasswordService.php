@@ -11,14 +11,14 @@ use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\PersonalAccessToken;
 
 /**
- * Смена собственного пароля с отзывом остальных сессий и токенов.
- *
- * Текущая сессия/токен остаются рабочими, чтобы пользователь не вылетел
- * из клиента сразу после смены пароля.
+ * Смена пароля с отзывом остальных сессий и токенов.
+ * Текущая сессия остаётся рабочей, чтобы клиент не вылетел сразу.
  */
 class PasswordService
 {
     /**
+     * Меняет пароль и разлогинивает остальные устройства.
+     *
      * @throws ValidationException неверный текущий пароль
      */
     public function change(
@@ -50,17 +50,18 @@ class PasswordService
         $this->revokeOtherSessions($user, $request);
     }
 
+    // Удаляет все токены, кроме текущего.
     private function revokeOtherTokens(User $user, ?Request $request): void
     {
         $currentToken = $request?->user()?->currentAccessToken();
-        // При входе через cookie Sanctum отдаёт TransientToken без id —
-        // в этом случае отзываются все токены пользователя.
+        // Через cookie Sanctum отдаёт TransientToken без id, тогда отзываем
+        // все токены пользователя.
         $currentTokenId = $currentToken instanceof PersonalAccessToken
             ? $currentToken->getKey()
             : null;
 
         if ($currentTokenId === null && is_string($request?->bearerToken())) {
-            // Страховка: определяем текущий токен по значению Bearer.
+            // На всякий случай ищем текущий токен по значению Bearer.
             $currentTokenId = PersonalAccessToken::findToken(
                 (string) $request->bearerToken()
             )?->getKey();
@@ -75,6 +76,7 @@ class PasswordService
         $query->delete();
     }
 
+    // Удаляет остальные сессии из таблицы sessions.
     private function revokeOtherSessions(User $user, ?Request $request): void
     {
         if (! Schema::hasTable('sessions')) {

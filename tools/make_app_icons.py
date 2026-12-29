@@ -1,7 +1,6 @@
-"""Генерация иконок приложений (iOS + store-ассеты).
+"""Генерация иконок приложений (iOS и store-ассеты).
 
-Требования App Store: 1024x1024 PNG без альфа-канала, без прозрачности,
-без скруглений (маску рисует система).
+Требования App Store: 1024x1024 PNG без альфа-канала и скруглений.
 """
 
 from pathlib import Path
@@ -17,6 +16,7 @@ SIZE = 1024
 SS = 4  # суперсэмплинг
 
 
+# Вертикальный градиент.
 def gradient(size: int, top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
     img = Image.new("RGB", (size, size), top)
     draw = ImageDraw.Draw(img)
@@ -40,12 +40,14 @@ def diagonal_glow(img: Image.Image, color: tuple[int, int, int], alpha: int = 40
     return Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
 
 
+# Полупрозрачная скруглённая панель.
 def rounded_panel(img: Image.Image, box: tuple[int, int, int, int], radius: int, color, alpha: int = 26):
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     ImageDraw.Draw(overlay).rounded_rectangle(box, radius=radius, fill=(*color, alpha))
     return Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
 
 
+# Подбирает размер шрифта под нужную ширину.
 def fit_font(path: Path, text: str, target_width: int, max_size: int = 600) -> ImageFont.FreeTypeFont:
     size = max_size
     while size > 10:
@@ -74,6 +76,7 @@ def draw_centered(draw: ImageDraw.ImageDraw, box, text, font, fill, spacing=0):
         x += w + spacing
 
 
+# Иконка РИТГ: синий градиент, шкала аттестации, подпись.
 def ritg_icon() -> Image.Image:
     size = SIZE * SS
     base = gradient(size, (24, 41, 54), (11, 111, 168))  # navy -> ритг-синий
@@ -114,6 +117,7 @@ def ritg_icon() -> Image.Image:
     return base.resize((SIZE, SIZE), Image.LANCZOS)
 
 
+# Иконка кафедры ВТ: синий градиент и сетка.
 def vt_icon() -> Image.Image:
     size = SIZE * SS
     base = gradient(size, (13, 71, 161), (21, 101, 192))  # тёмно-синий -> синий
@@ -163,12 +167,14 @@ def vt_icon() -> Image.Image:
     return base.resize((SIZE, SIZE), Image.LANCZOS)
 
 
+# Сохраняет PNG без альфа-канала.
 def save_flat(img: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     img.convert("RGB").save(path, format="PNG", optimize=True)
     print(f"  {path.relative_to(ROOT)} — {path.stat().st_size // 1024} KiB")
 
 
+# Пишет Contents.json для иконки.
 def update_contents(iconset: Path, filename: str) -> None:
     contents = iconset / "Contents.json"
     contents.write_text(
@@ -192,6 +198,7 @@ def update_contents(iconset: Path, filename: str) -> None:
     print(f"  {contents.relative_to(ROOT)}")
 
 
+# Собирает иконки iOS и store-ассеты Android.
 def main() -> None:
     print("iOS:")
     for iconset, name, maker in (

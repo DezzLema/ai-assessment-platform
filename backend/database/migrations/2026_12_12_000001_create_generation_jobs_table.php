@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Задачи фоновой генерации вопросов
     public function up(): void
     {
         Schema::create('generation_jobs', function (Blueprint $table): void {
@@ -23,6 +24,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::dropIfExists('generation_jobs');

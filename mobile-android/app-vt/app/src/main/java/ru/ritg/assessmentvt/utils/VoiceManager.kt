@@ -20,14 +20,14 @@ class VoiceManager(
     private var isTtsReady = false
 
     init {
-        // Инициализация TTS (озвучка)
+        // Инициализация синтеза речи.
         tts = TextToSpeech(context, this)
 
-        // Инициализация распознавания речи
+        // Инициализация распознавания речи.
         initSpeechRecognizer()
     }
 
-    // --- TTS (Text-to-Speech) ---
+    // Синтез речи.
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("ru", "RU"))
@@ -51,7 +51,7 @@ class VoiceManager(
         tts?.stop()
     }
 
-    // --- STT (Speech-to-Text) ---
+    // Распознавание речи.
     private fun initSpeechRecognizer() {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {

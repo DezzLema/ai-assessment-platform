@@ -20,10 +20,14 @@ use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use UnexpectedValueException;
 
+/**
+ * Предметы для веб-админки: список, правка, материал и удаление.
+ */
 class SubjectController extends Controller
 {
     use EnsuresRoles;
 
+    // Список предметов с тестами.
     public function index(Request $request, AssessmentService $assessments): JsonResponse
     {
         $this->ensureManager($request);
@@ -43,6 +47,7 @@ class SubjectController extends Controller
         ]);
     }
 
+    // Создаёт предмет и его тест по умолчанию.
     public function store(Request $request): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -74,6 +79,7 @@ class SubjectController extends Controller
         return response()->json(['data' => $subject], 201);
     }
 
+    // Обновляет предмет и его тест по умолчанию.
     public function update(
         Request $request,
         Subject $subject,
@@ -112,16 +118,14 @@ class SubjectController extends Controller
 
         $subject->update($validated);
 
-        /*
-         * В веб-админке предмет и его тест по умолчанию — одна сущность:
-         * правки через старую форму должны попадать в тест, иначе списки
-         * тестов покажут устаревшие настройки.
-         */
+        // В веб-админке предмет и его тест — одна сущность, поэтому правки
+        // переносим и в тест.
         $assessments->syncDefaultFromSubject($subject, $validated);
 
         return response()->json(['data' => $subject->refresh()]);
     }
 
+    // Удаляет материал предмета вместе с его фрагментами.
     public function destroyMaterial(Request $request, Subject $subject, AuditLogger $audit): JsonResponse
     {
         $this->ensureManager($request);
@@ -175,6 +179,7 @@ class SubjectController extends Controller
         return response()->json(['data' => MobilePresenter::subject($subject)]);
     }
 
+    // Загружает материал, режет его через ai-agent и пишет фрагменты.
     public function uploadMaterial(
         Request $request,
         Subject $subject,
@@ -262,13 +267,8 @@ class SubjectController extends Controller
                 $chunkRows,
                 $checksum
             ): void {
-                /*
-                 * Материал, загруженный из веб-админки, должен быть виден
-                 * мобильным клиентам: они читают таблицу `materials`, а не
-                 * поля предмета. Поэтому пишем обе стороны в одной транзакции.
-                 * Если у предмета уже был материал (свой или с телефона),
-                 * обновляем его запись, а не плодим дубликаты.
-                 */
+                // Материал из админки должен быть виден мобильным клиентам,
+                // поэтому пишем и в materials, и в поля предмета.
                 $material = $oldPath === null
                     ? null
                     : Material::query()
@@ -279,10 +279,8 @@ class SubjectController extends Controller
 
                 $material ??= new Material;
 
-                /*
-                 * Перезаливаемый материал принадлежит тесту по умолчанию:
-                 * чужие фрагменты (другие материалы и тесты предмета) не трогаем.
-                 */
+                // Перезаливаемый материал принадлежит тесту по умолчанию,
+                // чужие фрагменты не трогаем.
                 MaterialChunk::query()
                     ->where('subject_id', $subject->id)
                     ->where(function ($query) use ($material, $assessment): void {
@@ -321,8 +319,7 @@ class SubjectController extends Controller
                     ));
                 }
 
-                // Записи, чьи файлы уже удалены, больше не должны светиться
-                // в списках материалов.
+                // Записи без файлов не должны светиться в списках.
                 Material::query()
                     ->where('subject_id', $subject->id)
                     ->where('id', '!=', $material->id)
@@ -366,6 +363,7 @@ class SubjectController extends Controller
         ], 201);
     }
 
+    // Удаляет предмет или отправляет его в архив, если есть попытки.
     public function destroy(Request $request, Subject $subject, AuditLogger $audit): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -373,8 +371,7 @@ class SubjectController extends Controller
         $before = ['title' => $subject->name];
 
         if ($subject->attempts()->exists()) {
-            // Историю попыток нельзя терять: предмет уходит в архив и
-            // пропадает из списков, как это уже делает мобильный API.
+            // Историю попыток терять нельзя: предмет уходит в архив.
             $subject->forceFill([
                 'is_active' => false,
                 'status' => 'archived',
@@ -411,7 +408,7 @@ class SubjectController extends Controller
     }
 
     /**
-     * Предмет + его тесты: старые ключи не трогаем, новые добавляем рядом.
+     * Предмет вместе с его тестами.
      *
      * @return array<string, mixed>
      */

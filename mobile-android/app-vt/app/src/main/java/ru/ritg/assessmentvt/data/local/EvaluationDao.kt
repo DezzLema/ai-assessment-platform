@@ -5,7 +5,7 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
 
-/** Оценки ответов и разбор по ключевым пунктам (раздел 4.5). */
+// Оценки ответов и разбор по ключевым пунктам.
 @Dao
 interface EvaluationDao {
 
@@ -18,7 +18,7 @@ interface EvaluationDao {
     @Insert
     suspend fun insertPoints(points: List<EvaluationPointEntity>)
 
-    /** Снимает признак финальности с прежней оценки ответа: финальная оценка одна. */
+    // Снимает признак финальности с прежней оценки: финальная оценка ответа одна.
     @Query(
         """
         UPDATE answer_evaluations SET isFinal = 0, updatedAt = :at
@@ -56,6 +56,7 @@ interface EvaluationDao {
         ORDER BY a.startedAt DESC, aq.position
         """
     )
+    // Плоские строки для таблицы результатов у админа.
     suspend fun reviewRows(userId: String, assessmentId: String): List<AnswerReviewRow>
 
     @Query(
@@ -83,7 +84,7 @@ interface EvaluationDao {
     @Query("SELECT COUNT(*) FROM answer_evaluations WHERE attemptId = :attemptId AND needsReview = 1")
     suspend fun countNeedsReview(attemptId: String): Int
 
-    /** Удаляет оценки попытки вместе с пунктами (CASCADE) — для повторной проверки. */
+    // Удаляет оценки попытки вместе с пунктами (CASCADE), нужно для повторной проверки.
     @Query("DELETE FROM answer_evaluations WHERE attemptId = :attemptId")
     suspend fun deleteForAttempt(attemptId: String)
 }

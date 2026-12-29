@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import SwiftData
 
+// Состояние авторизации и профиля.
 @MainActor
 final class AuthViewModel: ObservableObject {
     @Published var currentUser: UserProfile? {
@@ -9,14 +10,13 @@ final class AuthViewModel: ObservableObject {
     }
     @Published var isLoading = false
     @Published var errorMessage: String?
-    /// Отдельные состояния форм редактирования профиля нужны для индикаторов
-    /// загрузки и защиты от повторной отправки. Смена направления в UI
-    /// блокируется на время запроса ФИО, чтобы не перезаписать `direction_id`.
+    // Флаги для индикаторов и защиты от повторной отправки.
+    // Смену направления блокируем, пока сохраняется ФИО.
     @Published var isSavingFullName = false
     @Published var isChangingPassword = false
     @Published var profileSuccessMessage: String?
     
-    // Состояние подтверждения регистрации (6-значный код)
+    // Регистрация: данные до подтверждения кода.
     @Published var isAwaitingVerification = false
     @Published var pendingFullName = ""
     @Published var pendingEmail = ""
@@ -30,11 +30,11 @@ final class AuthViewModel: ObservableObject {
     private let localDB = LocalDatabaseManager.shared
     private var sessionObserver: AnyCancellable?
     
+    // Восстанавливает сессию и подписывается на истёкшие сессии.
     init(authService: RemoteAuthCapable = RemoteAuthService.shared) {
         self.authService = authService
         #if DEBUG
-        // Детерминированный старт UI-тестов: без этого запуск после
-        // авторизованного сценария зависел бы от содержимого Keychain.
+        // Сброс для UI-тестов, иначе старт зависел бы от содержимого Keychain.
         if ProcessInfo.processInfo.environment["UITEST_RESET_SESSION"] == "1" {
             keychain.clearAllTokens()
             localDB.clearAllUserData()
@@ -48,6 +48,7 @@ final class AuthViewModel: ObservableObject {
         currentUser != nil
     }
     
+    // Ловит событие истёкшей сессии.
     private func observeUnauthorizedEvents() {
         sessionObserver = NotificationCenter.default.publisher(for: .apiSessionExpired)
             .receive(on: RunLoop.main)
@@ -56,6 +57,7 @@ final class AuthViewModel: ObservableObject {
             }
     }
     
+    // Восстанавливает пользователя из кэша и обновляет профиль с сервера.
     private func restoreSession() {
         guard keychain.read(for: .accessToken) != nil else { return }
         let descriptor = FetchDescriptor<CachedUserEntity>(
@@ -65,7 +67,7 @@ final class AuthViewModel: ObservableObject {
             self.currentUser = cached.toDomain()
         }
         
-        // Фоново обновляем профиль с сервера, чтобы подхватить смену роли или блокировку
+        // Фоново обновляем профиль, чтобы подхватить смену роли или блокировку.
         Task {
             if let freshUser = try? await authService.fetchCurrentUser() {
                 self.currentUser = freshUser
@@ -73,6 +75,7 @@ final class AuthViewModel: ObservableObject {
         }
     }
     
+    // Сохраняет профиль в локальный кэш.
     private func persistUserCache() {
         try? localDB.context.delete(model: CachedUserEntity.self)
         if let user = currentUser {
@@ -81,11 +84,7 @@ final class AuthViewModel: ObservableObject {
         try? localDB.context.save()
     }
     
-    // MARK: - Направления (публичный справочник сервера)
-
-    /// `GET /api/mobile/directions` — единственный источник UUID направлений.
-    /// При отсутствии сети возвращаем кэш прошлой сессии (его id тоже серверные),
-    /// но никогда не локальный список бренда: его id приводит к 422 на регистрации.
+    // Направления с сервера, без сети — из кэша.
     func fetchDirections() async -> [Direction] {
         if let fresh = try? await authService.fetchDirections(), !fresh.isEmpty {
             cacheDirections(fresh)
@@ -94,11 +93,13 @@ final class AuthViewModel: ObservableObject {
         return cachedDirections()
     }
 
+    // Направления из кэша.
     private func cachedDirections() -> [Direction] {
         let descriptor = FetchDescriptor<CachedDirectionEntity>(sortBy: [SortDescriptor(\.sortOrder)])
         return (try? localDB.context.fetch(descriptor).map { $0.toDomain() }) ?? []
     }
 
+    // Обновляет кэш направлений.
     private func cacheDirections(_ directions: [Direction]) {
         try? localDB.context.delete(model: CachedDirectionEntity.self)
         for dir in directions {
@@ -107,7 +108,7 @@ final class AuthViewModel: ObservableObject {
         try? localDB.context.save()
     }
 
-    /// `PATCH /api/mobile/me` с новым `direction_id`.
+    // Меняет направление.
     func updateDirection(_ directionId: UUID) async -> Bool {
         isLoading = true
         errorMessage = nil
@@ -122,10 +123,7 @@ final class AuthViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Редактирование профиля
-
-    /// `PATCH /api/mobile/me` с новым `full_name`.
-    /// Текущее направление передаётся явно, чтобы не сбросить его.
+    // Сохраняет ФИО, текущее направление передаём явно, чтобы не сбросить.
     func saveFullName(_ fullName: String) async -> Bool {
         let trimmed = ProfileEditingValidator.normalizedFullName(fullName)
         if let validationError = ProfileEditingValidator.fullNameValidationError(for: trimmed) {
@@ -153,7 +151,7 @@ final class AuthViewModel: ObservableObject {
         }
     }
 
-    /// `POST /api/mobile/me/password`. Пароли не логируются и не сохраняются.
+    // Меняет пароль. Пароли не логируются и не сохраняются.
     func changePassword(
         currentPassword: String,
         newPassword: String,
@@ -188,8 +186,7 @@ final class AuthViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Вход (без кода подтверждения)
-    
+    // Вход по email и паролю.
     func login(email: String, password: String) async {
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanEmail.isEmpty else {
@@ -213,8 +210,7 @@ final class AuthViewModel: ObservableObject {
         isLoading = false
     }
     
-    // MARK: - Регистрация (шаг 1: отправка 6-значного кода на почту)
-    
+    // Регистрация, шаг 1: запрос кода.
     func register(
         fullName: String,
         email: String,
@@ -255,8 +251,7 @@ final class AuthViewModel: ObservableObject {
             pendingEmail = cleanEmail
             pendingPassword = password
             pendingDirectionId = directionId
-            // Для ВТ согласие уже проверено выше; для РИТГ оно необязательно,
-            // но отмеченное пользователем согласие всё равно сохраняем локально.
+            // Для ВТ согласие уже проверено, для РИТГ оно необязательно.
             pendingConsent = consent
             debugVerificationCode = debugCode
             isAwaitingVerification = true
@@ -266,8 +261,7 @@ final class AuthViewModel: ObservableObject {
         isLoading = false
     }
     
-    // MARK: - Регистрация (шаг 2: проверка 6-значного кода)
-    
+    // Регистрация, шаг 2: проверка кода.
     func verifyCode(_ code: String) async {
         let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanCode.count == 6 else {
@@ -298,8 +292,7 @@ final class AuthViewModel: ObservableObject {
         isLoading = false
     }
 
-    /// Согласие на обработку ПДн хранится только на устройстве:
-    /// серверный контракт регистрации не содержит такого поля.
+    // Сохраняет согласие на ПДн только на устройстве.
     private func storePersonalDataConsent(for user: UserProfile) {
         let payload: [String: String] = [
             "acceptedAt": ISO8601DateFormatter().string(from: Date()),
@@ -311,6 +304,7 @@ final class AuthViewModel: ObservableObject {
         pendingConsent = false
     }
     
+    // Повторно отправляет код.
     func resendRegistrationCode() async {
         guard !pendingEmail.isEmpty else { return }
         isLoading = true
@@ -323,8 +317,7 @@ final class AuthViewModel: ObservableObject {
         isLoading = false
     }
     
-    // MARK: - Выход и удаление аккаунта
-    
+    // Выход: локально сразу, на сервере в фоне.
     func logout() {
         Task {
             await authService.logoutFromServer()
@@ -332,6 +325,7 @@ final class AuthViewModel: ObservableObject {
         forceLocalLogout()
     }
     
+    // Сбрасывает сессию и локальные данные.
     func forceLocalLogout() {
         keychain.clearAllTokens()
         localDB.clearAllUserData()
@@ -346,6 +340,7 @@ final class AuthViewModel: ObservableObject {
         debugVerificationCode = nil
     }
     
+    // Удаляет аккаунт и чистит локальные данные.
     func deleteAccount() async {
         isLoading = true
         errorMessage = nil

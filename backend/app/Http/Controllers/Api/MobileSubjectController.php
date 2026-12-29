@@ -22,10 +22,14 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
+/**
+ * Предметы и банк вопросов в мобильной админке.
+ */
 class MobileSubjectController extends Controller
 {
     use EnsuresRoles;
 
+    // Предметы: студенту только опубликованные, менеджеру все.
     public function index(Request $request): JsonResponse
     {
         $isManager = (bool) $request->user()?->isManager();
@@ -45,6 +49,7 @@ class MobileSubjectController extends Controller
         ]);
     }
 
+    // Создаёт или обновляет предмет по id с клиента.
     public function store(Request $request, AuditLogger $audit, AssessmentService $assessments): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -83,6 +88,7 @@ class MobileSubjectController extends Controller
         return response()->json(['data' => MobilePresenter::subject($subject->refresh())], 201);
     }
 
+    // Обновляет предмет.
     public function update(
         Request $request,
         string $externalId,
@@ -118,6 +124,7 @@ class MobileSubjectController extends Controller
         return response()->json(['data' => MobilePresenter::subject($subject->refresh())]);
     }
 
+    // Удаляет предмет или отправляет в архив, если есть попытки.
     public function destroy(Request $request, string $externalId, AuditLogger $audit): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -150,6 +157,7 @@ class MobileSubjectController extends Controller
         return response()->json(['message' => 'Предмет удалён.']);
     }
 
+    // Вопросы банка для админки.
     public function questions(
         Request $request,
         string $externalId,
@@ -175,9 +183,8 @@ class MobileSubjectController extends Controller
     }
 
     /**
-     * Вопросы предмета для студента: те же данные, что приходят в bootstrap,
-     * но по одному предмету. Нужны мобильным клиентам, чтобы открыть предмет
-     * без полной перезагрузки снимка.
+     * Вопросы предмета для студента: те же данные, что в bootstrap,
+     * но по одному предмету.
      */
     public function subjectQuestions(
         Request $request,
@@ -212,6 +219,7 @@ class MobileSubjectController extends Controller
         ]);
     }
 
+    // Создаёт вопрос в банке.
     public function storeQuestion(
         Request $request,
         string $externalId,
@@ -239,6 +247,7 @@ class MobileSubjectController extends Controller
         return response()->json(['data' => MobilePresenter::question($question->refresh())], 201);
     }
 
+    // Обновляет вопрос и переписывает его пункты.
     public function updateQuestion(
         Request $request,
         string $externalId,
@@ -305,6 +314,7 @@ class MobileSubjectController extends Controller
         return response()->json(['data' => MobilePresenter::question($question->refresh())]);
     }
 
+    // Отправляет вопрос в архив.
     public function destroyQuestion(
         Request $request,
         string $externalId,
@@ -336,6 +346,7 @@ class MobileSubjectController extends Controller
         return response()->json(['message' => 'Вопрос переведён в архив.']);
     }
 
+    // Сохраняет пачку вопросов в одной транзакции.
     public function batchQuestions(
         Request $request,
         string $externalId,
@@ -375,14 +386,8 @@ class MobileSubjectController extends Controller
     }
 
     /**
-     * Генерация вопросов по нарезанному материалу предмета (docs/exam-flow.md §5.3).
-     * Созданные вопросы сохраняются в банк и сразу доступны веб-админке.
-     */
-    /**
-     * Запустить фоновую генерацию вопросов.
-     *
-     * Возвращает 202 и идентификатор задачи: клиент опрашивает
-     * GET /admin/questions/generate/{jobId} и показывает прогресс.
+     * Запускает фоновую генерацию вопросов и отдаёт id задачи:
+     * клиент опрашивает статус и рисует прогресс.
      */
     public function generateQuestions(
         Request $request,
@@ -431,8 +436,7 @@ class MobileSubjectController extends Controller
     }
 
     /**
-     * Статус фоновой генерации: queued / running / done / failed
-     * и сколько вопросов уже создано.
+     * Статус фоновой генерации и сколько вопросов уже создано.
      */
     public function generationStatus(Request $request, string $jobExternalId): JsonResponse
     {
@@ -445,6 +449,7 @@ class MobileSubjectController extends Controller
         ]);
     }
 
+    // Последние 10 задач генерации по предмету.
     public function generationHistory(Request $request, string $externalId): JsonResponse
     {
         $this->ensureManager($request);
@@ -472,6 +477,7 @@ class MobileSubjectController extends Controller
         ]);
     }
 
+    // Отменяет генерацию, уже созданные вопросы остаются.
     public function cancelGeneration(Request $request, string $jobExternalId): JsonResponse
     {
         $this->ensureManager($request);
@@ -490,9 +496,7 @@ class MobileSubjectController extends Controller
         ]);
     }
 
-    /**
-     * @return array<string, mixed>
-     */
+    // Задача генерации в формате API.
     private function presentGenerationJob(GenerationJob $job): array
     {
         return [
@@ -506,7 +510,7 @@ class MobileSubjectController extends Controller
     }
 
     /**
-     * Старый идентификатор теста из формы предмета переносим на тест по умолчанию.
+     * Переносит старый id теста из формы предмета на тест по умолчанию.
      *
      * @param  array<string, mixed>  $validated
      */
@@ -523,8 +527,7 @@ class MobileSubjectController extends Controller
     }
 
     /**
-     * Тест, к которому клиент относит вопрос: передан assessment_id — берём его,
-     * не передан — вопрос остаётся в своём тесте (или попадает в тест по умолчанию).
+     * Тест, к которому клиент относит вопрос, или null если не указан.
      */
     private function questionAssessment(
         Subject $subject,
@@ -541,7 +544,7 @@ class MobileSubjectController extends Controller
     }
 
     /**
-     * Поля старой формы предмета, которые дублируются в тесте по умолчанию.
+     * Поля формы предмета, которые дублируются в тесте по умолчанию.
      *
      * @return array<string, mixed>
      */
@@ -556,6 +559,7 @@ class MobileSubjectController extends Controller
         return $changes;
     }
 
+    // Создаёт или обновляет вопрос вместе с пунктами.
     private function upsertQuestion(Subject $subject, ?Assessment $assessment, array $payload): Question
     {
         $question = isset($payload['id'])
@@ -604,6 +608,7 @@ class MobileSubjectController extends Controller
         return $question;
     }
 
+    // Заменяет пункты вопроса целиком.
     private function replacePoints(Question $question, array $points): void
     {
         $question->points()->delete();
@@ -618,6 +623,7 @@ class MobileSubjectController extends Controller
         }
     }
 
+    // Правила полей предмета.
     private function validatePayload(Request $request, bool $creating): array
     {
         $required = $creating ? 'required' : 'sometimes';
@@ -663,6 +669,7 @@ class MobileSubjectController extends Controller
         return $validated;
     }
 
+    // Переносит поля запроса в модель предмета.
     private function fillSubject(Subject $subject, array $validated): void
     {
         if (array_key_exists('title', $validated)) {
@@ -723,6 +730,7 @@ class MobileSubjectController extends Controller
         }
     }
 
+    // Правила полей вопроса.
     private function validateQuestion(Request $request, bool $creating): array
     {
         $required = $creating ? 'required' : 'sometimes';

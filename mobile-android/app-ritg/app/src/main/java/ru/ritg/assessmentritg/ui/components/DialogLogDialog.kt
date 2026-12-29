@@ -36,10 +36,8 @@ import ru.ritg.assessmentritg.data.local.MessageRole
 import ru.ritg.assessmentritg.data.local.MessageType
 import ru.ritg.assessmentritg.utils.formatDateTime
 
-/**
- * Журнал диалога попытки (только чтение): вопрос ассистента, ответ пользователя
- * и комментарий модели с временем. Повторяет серверный `attempt_messages`.
- */
+// Журнал диалога попытки, только чтение.
+// Повторяет серверный attempt_messages: вопрос, ответ и комментарий модели.
 @Composable
 fun DialogLogDialog(
     title: String,
@@ -149,6 +147,7 @@ fun DialogLogDialog(
     }
 }
 
+// Карточка одного сообщения диалога.
 @Composable
 private fun DialogMessageCard(message: DialogMessageEntity) {
     val accent = when (message.role) {

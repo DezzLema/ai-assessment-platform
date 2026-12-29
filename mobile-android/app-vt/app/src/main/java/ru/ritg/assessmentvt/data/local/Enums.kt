@@ -2,19 +2,14 @@ package ru.ritg.assessmentvt.data.local
 
 import java.util.UUID
 
-/** Новый идентификатор строки. В БД все ID — UUID (строкой), см. docs/database-schema.md §1. */
+// Новый идентификатор строки: в БД все ID строковые UUID.
 fun newId(): String = UUID.randomUUID().toString()
 
-/** Текущее время в UTC, миллисекунды от эпохи. Все даты в БД — UTC. */
+// Текущее время в UTC, миллисекунды от эпохи. Все даты в БД в UTC.
 fun nowMillis(): Long = System.currentTimeMillis()
 
-/**
- * Значения enum-ов из docs/database-schema.md §3.
- *
- * В PostgreSQL на сервере они хранятся как `varchar + CHECK`, здесь — как Kotlin enum
- * и TypeConverter: недопустимое значение нельзя ни записать, ни прочитать.
- * [wire] — то же строковое значение, что и в API, поэтому БД можно выгружать на сервер.
- */
+// Значения enum-ов из docs/database-schema.md §3. В БД пишем строку (wire),
+// ту же, что в API, поэтому недопустимое значение не записать и не прочитать.
 enum class UserRole(val wire: String, val label: String) {
     STUDENT("student", "Студент"),
     TEACHER("teacher", "Преподаватель"),
@@ -24,7 +19,7 @@ enum class UserRole(val wire: String, val label: String) {
         fun fromWire(value: String): UserRole =
             entries.firstOrNull { it.wire == value } ?: STUDENT
 
-        /** Значение, которое писали прошлые версии приложения («STUDENT»/«TEACHER»/«ADMIN»). */
+        // Значение, которое писали прошлые версии приложения (STUDENT/TEACHER/ADMIN).
         fun fromLegacy(value: String): UserRole = when (value.trim().uppercase()) {
             "ADMIN" -> ADMIN
             "TEACHER", "STAFF" -> TEACHER
@@ -195,7 +190,7 @@ enum class PointStatus(val wire: String) {
         fun fromWire(value: String): PointStatus =
             entries.firstOrNull { it.wire == value } ?: NONE
 
-        /** Вес пункта при расчёте балла: full — 1.0, partial — 0.5, none — 0.0 (§7.4). */
+        // Вес пункта при расчёте балла: full - 1.0, partial - 0.5, none - 0.0.
         fun weight(status: PointStatus): Double = when (status) {
             FULL -> 1.0
             PARTIAL -> 0.5

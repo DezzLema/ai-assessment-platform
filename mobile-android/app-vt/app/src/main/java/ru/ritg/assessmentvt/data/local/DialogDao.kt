@@ -5,7 +5,7 @@ import androidx.room.Insert
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
-/** Полный лог диалога: вопрос ассистента, ответ пользователя, обратная связь модели. */
+// Лог диалога: вопрос ассистента, ответ пользователя, обратная связь модели.
 @Dao
 interface DialogDao {
 
@@ -27,10 +27,8 @@ interface DialogDao {
     @Query("SELECT COUNT(*) FROM dialog_messages WHERE attemptId = :attemptId")
     suspend fun countForAttempt(attemptId: String): Int
 
-    /**
-     * Обновляет комментарий модели по вопросу: сначала пишется «Ожидает проверки»,
-     * а после ответа сервера — его балл и комментарий.
-     */
+    // Перезаписывает комментарий по вопросу: сначала "Ожидает проверки",
+    // потом балл и текст от сервера.
     @Query(
         """
         UPDATE dialog_messages SET content = :content
@@ -39,7 +37,7 @@ interface DialogDao {
     )
     suspend fun updateFeedback(attemptId: String, questionId: String?, content: String)
 
-    /** Удаляет лог попытки — нужен при повторной проверке после сбоя. */
+    // Чистит лог попытки перед повторной проверкой.
     @Query("DELETE FROM dialog_messages WHERE attemptId = :attemptId")
     suspend fun deleteForAttempt(attemptId: String)
 }

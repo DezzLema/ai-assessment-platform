@@ -10,11 +10,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
- * Физическая очистка аккаунтов, удалённых из приложения более 30 дней назад
- * (`users.purge_after`).
- *
- * Попытки и их результаты нельзя терять, поэтому аккаунт с историей
- * анонимизируется, а аккаунт без истории — удаляется полностью.
+ * Удаляет или анонимизирует аккаунты после срока purge_after.
+ * Аккаунт с попытками анонимизируем, без истории — удаляем.
  */
 class PurgeAccounts extends Command
 {
@@ -22,6 +19,7 @@ class PurgeAccounts extends Command
 
     protected $description = 'Удаляет или анонимизирует аккаунты после срока purge_after';
 
+    // Чистит токены и сессии, потом удаляет или анонимизирует аккаунт.
     public function handle(): int
     {
         $deleted = 0;

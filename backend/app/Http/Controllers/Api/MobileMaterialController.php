@@ -22,10 +22,14 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
+/**
+ * Материалы предметов и тестов для мобильной админки.
+ */
 class MobileMaterialController extends Controller
 {
     use EnsuresRoles;
 
+    // Материалы теста.
     public function index(
         Request $request,
         string $subjectExternalId,
@@ -45,9 +49,8 @@ class MobileMaterialController extends Controller
     }
 
     /**
-     * Материалы предмета для любого авторизованного клиента (Android, iOS).
-     * Студент видит материалы только опубликованного и активного предмета;
-     * менеджер — любые, включая черновики.
+     * Материалы предмета для любого авторизованного клиента.
+     * Студент видит только опубликованный и активный предмет.
      */
     public function indexForSubject(
         Request $request,
@@ -75,7 +78,7 @@ class MobileMaterialController extends Controller
     }
 
     /**
-     * Материалы конкретного теста; строки без привязки считаем legacy-контентом
+     * Материалы теста; строки без привязки считаем legacy-контентом
      * теста по умолчанию.
      *
      * @return \Illuminate\Database\Eloquent\Collection<int, Material>
@@ -96,11 +99,7 @@ class MobileMaterialController extends Controller
     }
 
     /**
-     * Веб-каталог отдаёт числовые id, мобильные клиенты — UUID. Принимаем оба,
-     * чтобы один и тот же материал открывался и в вебе, и в приложении.
-     */
-    /**
-     * Сколько фрагментов материала доступно генерации — видно в вебе и Android.
+     * Сколько фрагментов материала доступно генерации.
      *
      * @return array{chunksCount:int, materialsCount:int}
      */
@@ -126,6 +125,7 @@ class MobileMaterialController extends Controller
         ];
     }
 
+    // Ищет предмет по id или UUID.
     private function resolveSubject(string $key): Subject
     {
         $query = Subject::query()->whereNull('deleted_at');
@@ -139,6 +139,7 @@ class MobileMaterialController extends Controller
         return $query->firstOrFail();
     }
 
+    // Загружает материал и ставит нарезку в очередь.
     public function store(
         Request $request,
         string $subjectExternalId,
@@ -183,11 +184,8 @@ class MobileMaterialController extends Controller
                 ->first()
             : null;
 
-        /*
-         * Клиент передаёт `id` и при первой загрузке (сам генерирует UUID),
-         * и при перезаливке. Поэтому отсутствие материала у предмета — это
-         * создание нового, а не ошибка; запрещаем только чужой материал.
-         */
+        // Клиент присылает id и при первой загрузке, поэтому неизвестный id
+        // здесь — это создание, запрещаем только чужой материал.
         if (isset($validated['id']) && $material === null) {
             $belongsToOtherSubject = Material::query()
                 ->where('external_id', $validated['id'])
@@ -248,11 +246,8 @@ class MobileMaterialController extends Controller
         // Нарезка идёт в очереди: ответ клиенту не должен ждать разбор PDF.
         PrepareMaterialJob::dispatch($material->id, $subject->id, $assessment->id);
 
-        /*
-         * Поля предмета описывают материал теста по умолчанию: только он
-         * синхронизируется с legacy-представлением веб-админки. Материал
-         * другого теста не должен подменять «текущий материал предмета».
-         */
+        // Поля предмета описывают материал теста по умолчанию, чужой
+        // материал их не подменяет.
         if ($assessment->is_default) {
             $subject->forceFill([
                 'material_path' => $path,
@@ -275,6 +270,7 @@ class MobileMaterialController extends Controller
         return response()->json(['data' => MobilePresenter::material($material->refresh())], 201);
     }
 
+    // Удаляет файл, фрагменты и запись материала.
     public function destroy(
         Request $request,
         string $materialExternalId,
@@ -314,6 +310,7 @@ class MobileMaterialController extends Controller
         return response()->json(['message' => 'Материал удалён.']);
     }
 
+    // Отдаёт файл материала на скачивание.
     public function download(Request $request, string $materialExternalId)
     {
         /** @var User|null $user */
@@ -325,11 +322,7 @@ class MobileMaterialController extends Controller
             ->whereNull('deleted_at')
             ->firstOrFail();
 
-        /*
-         * Студенту доступны только материалы опубликованных и активных
-         * предметов и опубликованных тестов (docs/exam-flow.md §5.4, §6).
-         * Менеджер видит черновики.
-         */
+        // Студенту только опубликованные предметы и тесты, менеджеру всё.
         if (! $user->isManager()) {
             $subject = $material->subject;
             $assessment = $material->assessment;
@@ -356,8 +349,8 @@ class MobileMaterialController extends Controller
     }
 
     /**
-     * Нарезка материала для серверного ИИ-сервиса. Ошибка ИИ не должна
-     * ломать загрузку: материал сохраняется, повторная обработка — отдельно.
+     * Режет материал на фрагменты для ИИ. Ошибка ИИ не ломает загрузку:
+     * материал остаётся сохранённым.
      */
     private function prepareChunks(
         Material $material,

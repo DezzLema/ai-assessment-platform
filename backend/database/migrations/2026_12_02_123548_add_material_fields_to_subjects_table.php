@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Поля загруженного материала в предмете
     public function up(): void
     {
         Schema::table('subjects', function (Blueprint $table) {
@@ -16,6 +17,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::table('subjects', function (Blueprint $table) {

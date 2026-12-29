@@ -6,10 +6,8 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * Пользователи и доступ — раздел 4.1 docs/database-schema.md.
- *
- * Мягкое удаление: строки не удаляются физически, у них заполняется `deletedAt`.
- * Пароль хранится только в виде хеша (см. PasswordHasher).
+ * Пользователи и доступ.
+ * Строки не удаляются физически: у них заполняется deletedAt, пароль хранится только хешем.
  */
 
 @Entity(

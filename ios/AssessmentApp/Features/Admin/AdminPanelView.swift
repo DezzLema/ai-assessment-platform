@@ -3,6 +3,7 @@ import SwiftData
 import UniformTypeIdentifiers
 import CoreTransferable
 
+// Разделы админки.
 enum AdminSection: String, CaseIterable, Identifiable {
     case users
     case subjects
@@ -35,6 +36,7 @@ enum AdminSection: String, CaseIterable, Identifiable {
 
 
 
+// Панель администрирования.
 struct AdminPanelView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var authViewModel: AuthViewModel
@@ -64,14 +66,17 @@ struct AdminPanelView: View {
     @State private var editingSubject: Subject?
     @State private var testsSubject: Subject?
 
+    // Пользователи доступны только администратору.
     var isAdmin: Bool {
         authViewModel.currentUser?.role == .admin
     }
 
+    // Разделы, доступные текущей роли.
     private var visibleSections: [AdminSection] {
         AdminSection.allCases.filter { isAdmin || $0 != .users }
     }
 
+    // Вкладки и выбранный раздел.
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -160,6 +165,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Горизонтальная панель вкладок.
     private var adminTabsBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
@@ -198,8 +204,7 @@ struct AdminPanelView: View {
         .background(Color(.systemBackground))
     }
 
-    // MARK: - Пользователи
-
+    // Список пользователей и форма добавления.
     private var usersTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -254,6 +259,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Форма нового пользователя.
     private var addUserForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Новый пользователь")
@@ -355,6 +361,7 @@ struct AdminPanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
+    // Карточка пользователя с ролями и удалением.
     private func userCard(_ user: UserProfile) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
@@ -408,6 +415,7 @@ struct AdminPanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
+    // Направления из локального кэша.
     private func loadDirections() {
         do {
             let descriptor = FetchDescriptor<CachedDirectionEntity>(
@@ -423,6 +431,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Создаёт пользователя.
     private func submitUser() {
         guard !userFormInProgress else { return }
         userFormError = nil
@@ -453,6 +462,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Меняет роль и показывает ошибку.
     private func changeRole(_ user: UserProfile, to role: UserRole) {
         Task {
             if let error = await adminVM.updateUserRole(user, to: role) {
@@ -461,6 +471,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Удаляет пользователя.
     private func deleteUser(_ user: UserProfile) {
         guard let index = adminVM.users.firstIndex(where: { $0.id == user.id }) else { return }
         Task {
@@ -468,8 +479,7 @@ struct AdminPanelView: View {
         }
     }
 
-    // MARK: - Предметы
-
+    // Список предметов и форма добавления.
     private var subjectsTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -520,6 +530,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Форма нового предмета.
     private var addSubjectForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Новый предмет")
@@ -563,6 +574,7 @@ struct AdminPanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
+    // Карточка предмета с действиями.
     private func subjectCard(_ subject: Subject) -> some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -616,6 +628,7 @@ struct AdminPanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
+    // Создаёт предмет.
     private func submitSubject() {
         guard !subjectFormInProgress else { return }
         subjectFormError = nil
@@ -637,6 +650,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Удаляет предмет.
     private func deleteSubject(_ subject: Subject) {
         guard let index = adminVM.subjects.firstIndex(where: { $0.id == subject.id }) else { return }
         Task {
@@ -644,14 +658,12 @@ struct AdminPanelView: View {
         }
     }
 
-    // MARK: - Вопросы
-
+    // Вкладка вопросов.
     private var questionsTab: some View {
         AdminQuestionsTabView(adminVM: adminVM)
     }
 
-    // MARK: - ИИ
-
+    // Настройки моделей ИИ.
     private var aiSettingsTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -719,6 +731,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Карточка выбора модели.
     private func aiModelCard(
         title: String,
         subtitle: String,
@@ -777,6 +790,7 @@ struct AdminPanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
+    // Провайдер и ключ выбранной модели.
     private func selectedModelDescription(for code: String) -> String {
         guard let model = adminVM.availableModelInfos.first(where: { $0.code == code }) else {
             return code.isEmpty ? "Модель не выбрана" : code
@@ -786,6 +800,7 @@ struct AdminPanelView: View {
         return "\(provider) · \(key)"
     }
 
+    // Статус API-ключа.
     private var aiApiKeyStatus: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("API-ключ облачной модели")
@@ -808,7 +823,7 @@ struct AdminPanelView: View {
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
-    /// В пикере показываем человеческое имя и фактический ключ модели с сервера.
+    // Название модели и её ключ.
     private func aiModelLabel(for code: String) -> String {
         guard let model = adminVM.availableModelInfos.first(where: { $0.code == code }) else {
             return code
@@ -819,6 +834,7 @@ struct AdminPanelView: View {
         return "\(model.displayName) · \(modelKey)"
     }
 
+    // Текст статуса ключа.
     private var aiApiKeyStatusText: String {
         if adminVM.aiHasApiKey {
             if let hint = adminVM.aiApiKeyHint, !hint.isEmpty {
@@ -828,7 +844,7 @@ struct AdminPanelView: View {
         }
         return "Ключ не задан: укажите LLM_API_KEY в .env и перезапустите сервер."
     }
-    // 4. Результаты: сводка, распределение оценок, разрезы и попытки.
+    // Результаты и попытки.
     private var resultsList: some View {
         List {
             if let error = adminVM.resultsErrorMessage {
@@ -994,7 +1010,7 @@ struct AdminPanelView: View {
         }
     }
     
-    // 5. Управление пользователями (Только Админ)
+    // Управление пользователями, только для администратора.
     private var usersManagementList: some View {
         List {
             ForEach(adminVM.users) { user in
@@ -1046,6 +1062,7 @@ struct AdminPanelView: View {
         }
     }
 
+    // Плитка статистики.
     private func statCard(title: String, value: String, id: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
@@ -1064,6 +1081,7 @@ struct AdminPanelView: View {
         .accessibilityIdentifier(id)
     }
 
+    // Строка разбивки с процентом.
     private func breakdownRow(title: String, subtitle: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
@@ -1079,13 +1097,13 @@ struct AdminPanelView: View {
         }
     }
 
+    // Процент с одним знаком.
     private func formatPercent(_ value: Double) -> String {
         String(format: "%.1f%%", value)
     }
 
 }
-// MARK: - Редактирование предмета (карандаш)
-
+// Редактирование названия и описания предмета.
 struct EditSubjectSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var adminVM: AdminViewModel
@@ -1096,6 +1114,7 @@ struct EditSubjectSheet: View {
     @State private var errorMessage: String?
     @State private var isSaving = false
 
+    // Заполняет форму текущими значениями.
     init(subject: Subject, adminVM: AdminViewModel) {
         self.subject = subject
         self.adminVM = adminVM
@@ -1103,6 +1122,7 @@ struct EditSubjectSheet: View {
         _description = State(initialValue: subject.description)
     }
 
+    // Форма и сохранение.
     var body: some View {
         NavigationStack {
             Form {
@@ -1143,6 +1163,7 @@ struct EditSubjectSheet: View {
         }
     }
 
+    // Сохраняет изменения.
     private func save() {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else {
@@ -1165,6 +1186,7 @@ struct EditSubjectSheet: View {
         }
     }
 }
+// Лист фильтров результатов.
 private struct ResultsFilterSheet: View {
     @ObservedObject var adminVM: AdminViewModel
     @Environment(\.dismiss) private var dismiss
@@ -1178,6 +1200,7 @@ private struct ResultsFilterSheet: View {
     @State private var toDate = Date()
     @State private var validationMessage: String?
 
+    // Заполняет фильтры из вьюмодели.
     init(adminVM: AdminViewModel) {
         _adminVM = ObservedObject(wrappedValue: adminVM)
         let filter = adminVM.resultsFilter
@@ -1208,6 +1231,7 @@ private struct ResultsFilterSheet: View {
         }
     }
 
+    // Поля фильтров.
     var body: some View {
         NavigationStack {
             Form {
@@ -1280,6 +1304,7 @@ private struct ResultsFilterSheet: View {
         }
     }
 
+    // Применяет фильтр и перезагружает результаты.
     private func apply() {
         if fromEnabled && toEnabled && fromDate > toDate {
             validationMessage = "Дата начала не может быть позже даты окончания."
@@ -1299,8 +1324,7 @@ private struct ResultsFilterSheet: View {
 }
 
 
-// MARK: - Тесты предмета (иконка «три полоски»)
-
+// Тесты предмета и их материалы.
 struct SubjectTestsDialog: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var themeManager: ThemeManager
@@ -1337,6 +1361,7 @@ struct SubjectTestsDialog: View {
     @State private var downloadingMaterialId: UUID?
     @State private var downloadedFileURL: URL?
 
+    // Список тестов, форма и материалы.
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -1448,6 +1473,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Карточка теста с действиями.
     private func assessmentCard(_ assessment: Assessment) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
@@ -1507,6 +1533,7 @@ struct SubjectTestsDialog: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
+    // Материалы теста, скачивание и загрузка.
     private func materialsSection(for assessment: Assessment) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
@@ -1594,6 +1621,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Кнопка вставки текста материала.
     @ViewBuilder
     private func materialPasteButton(for assessment: Assessment, prominent: Bool) -> some View {
         Button {
@@ -1615,6 +1643,7 @@ struct SubjectTestsDialog: View {
         .accessibilityIdentifier("material-upload-paste-\(assessment.id.uuidString)")
     }
 
+    // Подсветка при перетаскивании файла.
     @ViewBuilder
     private var dropHighlight: some View {
         if isDropTargeted {
@@ -1636,6 +1665,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Лист ввода текста материала.
     private var pasteMaterialSheet: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
@@ -1683,6 +1713,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Форма создания или правки теста.
     private var testForm: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(editingAssessment == nil ? "Новый тест" : "Редактирование теста")
@@ -1768,8 +1799,7 @@ struct SubjectTestsDialog: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    // MARK: - Действия
-
+    // Загружает тесты предмета.
     private func loadAssessments() async {
         isLoading = true
         errorMessage = nil
@@ -1782,6 +1812,7 @@ struct SubjectTestsDialog: View {
         isLoading = false
     }
 
+    // Открывает форму нового теста.
     private func startNewTest() {
         editingAssessment = nil
         draftName = ""
@@ -1796,6 +1827,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Открывает форму правки теста.
     private func startEditing(_ assessment: Assessment) {
         editingAssessment = assessment
         draftName = assessment.name
@@ -1810,6 +1842,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Закрывает форму теста.
     private func resetForm() {
         withAnimation(.easeInOut(duration: 0.15)) {
             showTestForm = false
@@ -1817,6 +1850,7 @@ struct SubjectTestsDialog: View {
         editingAssessment = nil
     }
 
+    // Создаёт или обновляет тест.
     private func saveTest() {
         let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
@@ -1884,6 +1918,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Удаляет тест.
     private func deleteAssessment(_ assessment: Assessment) {
         pendingDeletion = nil
         Task {
@@ -1900,6 +1935,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Разворачивает или сворачивает материалы теста.
     private func toggleMaterials(for assessment: Assessment) {
         if expandedMaterialsId == assessment.id {
             expandedMaterialsId = nil
@@ -1911,6 +1947,7 @@ struct SubjectTestsDialog: View {
         Task { await reloadMaterials(assessmentId: assessment.id) }
     }
 
+    // Перечитывает материалы теста.
     private func reloadMaterials(assessmentId: UUID) async {
         isLoadingMaterials = true
         materialError = nil
@@ -1918,11 +1955,13 @@ struct SubjectTestsDialog: View {
         isLoadingMaterials = false
     }
 
+    // Готовит загрузку материала для теста.
     private func beginMaterialUpload(for assessment: Assessment) {
         materialError = nil
         pendingAssessmentId = assessment.id
     }
 
+    // Загружает выбранный файл.
     private func handlePickedFile(_ url: URL) {
         guard let assessmentId = pendingAssessmentId else { return }
         let needsAccess = url.startAccessingSecurityScopedResource()
@@ -1944,7 +1983,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
-    /// Загрузка файлов, перетащенных на окно (работает и в симуляторе: файл из Finder).
+    // Загружает файлы, перетащенные на окно.
     private func handleDroppedFiles(_ urls: [URL]) -> Bool {
         let target = expandedMaterialsId
             ?? (assessments.count == 1 ? assessments.first?.id : nil)
@@ -1962,6 +2001,7 @@ struct SubjectTestsDialog: View {
         return true
     }
 
+    // Загружает перетащенный файл.
     private func uploadDroppedFile(_ url: URL, assessmentId: UUID) async {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
@@ -1979,6 +2019,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Сохраняет вставленный текст как файл материала и отправляет его.
     private func uploadPastedMaterial() {
         guard let assessmentId = pendingAssessmentId else { return }
         let text = pastedMaterialText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2018,6 +2059,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Удаляет материал.
     private func deleteMaterial(_ material: StudyMaterial, assessmentId: UUID) {
         Task {
             do {
@@ -2029,6 +2071,7 @@ struct SubjectTestsDialog: View {
         }
     }
 
+    // Скачивает материал для предпросмотра.
     private func downloadMaterial(_ material: StudyMaterial) async {
         downloadingMaterialId = material.id
         materialError = nil
@@ -2041,10 +2084,11 @@ struct SubjectTestsDialog: View {
     }
 }
 
-/// Файл, перетащенный на окно приложения (Finder через симулятор, «Файлы» на устройстве).
+// Файл, перетащенный в окно приложения.
 private struct ImportedMaterialFile: Transferable {
     let url: URL
 
+    // Копирует полученный файл во временную папку.
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(contentType: .item) { file in
             SentTransferredFile(file.url)
@@ -2058,6 +2102,7 @@ private struct ImportedMaterialFile: Transferable {
     }
 }
 
+// Скачанный файл для шаринга.
 private struct DownloadedFile: Identifiable {
     let url: URL
     var id: String { url.absoluteString }

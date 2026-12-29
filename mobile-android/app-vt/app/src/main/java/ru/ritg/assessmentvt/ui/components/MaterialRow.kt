@@ -17,7 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Строка файла-материала: иконка, название, тип/размер и опциональное действие справа. */
+// Строка файла-материала: иконка, название, тип и размер, действие справа.
 @Composable
 fun MaterialRow(
     name: String,

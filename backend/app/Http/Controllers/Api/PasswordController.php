@@ -8,14 +8,13 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * Смена собственного пароля (web и mobile).
- *
- * После смены отзываются все остальные токены и сессии, текущая — остаётся.
+ * Смена своего пароля: остальные сессии и токены отзываются.
  */
 class PasswordController extends Controller
 {
     public function __construct(private PasswordService $passwords) {}
 
+    // Меняет пароль текущего пользователя.
     public function update(Request $request): JsonResponse
     {
         $validated = $request->validate([

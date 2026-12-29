@@ -20,15 +20,9 @@ import ru.ritg.assessmentvt.data.auth.PasswordHasher
 import ru.ritg.assessmentvt.data.model.DirectionsCatalog
 import java.util.UUID
 
-/**
- * Наполнение БД при первом запуске (docs/database-schema.md §9).
- *
- * Все шаги идемпотентны: если данные уже есть, они не перезаписываются.
- * Поэтому сид можно безопасно вызывать и после миграции со старой версии.
- *
- * ИИ-модели и промпты локально не создаются: они приходят с сервера
- * (`GET /api/mobile/ai`, bootstrap), потому что модель работает в облаке.
- */
+// Наполнение БД при первом запуске. Все шаги идемпотентны: если данные уже есть,
+// они не перезаписываются, поэтому сид можно звать и после миграции.
+// Модели ИИ и промпты локально не создаём: они приходят с сервера.
 class DatabaseSeeder(
     private val directionDao: DirectionDao,
     private val settingsDao: SettingsDao,
@@ -40,6 +34,7 @@ class DatabaseSeeder(
     private val passwordHasher: PasswordHasher
 ) {
 
+    // Заполняет БД начальными данными, повторный вызов ничего не меняет.
     suspend fun ensureSeeded() {
         val scale = ensureGradeScale()
         subjectDao.backfillGradeScale(scale.id, nowMillis())
@@ -50,6 +45,7 @@ class DatabaseSeeder(
         ensureFirstAdmin()
     }
 
+    // Создаёт направления кафедры, если их ещё нет.
     private suspend fun ensureDirections() {
         if (directionDao.count() > 0) return
         DirectionsCatalog.vt.forEachIndexed { index, seed ->
@@ -63,6 +59,7 @@ class DatabaseSeeder(
         }
     }
 
+    // Создаёт пятибалльную шкалу с диапазонами процентов.
     private suspend fun ensureGradeScale(): GradeScaleEntity {
         gradeScaleDao.byCode(SCALE_CODE)?.let { existing ->
             if (gradeScaleDao.countItems(existing.id) == 0) {
@@ -81,6 +78,7 @@ class DatabaseSeeder(
         return scale
     }
 
+    // Строки пятибалльной шкалы.
     private fun itemsFor(scaleId: String): List<GradeScaleItemEntity> = listOf(
         GradeScaleItemEntity(
             gradeScaleId = scaleId,
@@ -116,6 +114,7 @@ class DatabaseSeeder(
         )
     )
 
+    // Настройки экземпляра по умолчанию.
     private suspend fun ensureSettings(scale: GradeScaleEntity) {
         val defaults = listOf(
             "brand.code" to """ "vt" """,
@@ -142,6 +141,7 @@ class DatabaseSeeder(
         }
     }
 
+    // Документы и согласия: по одному на каждый тип.
     private suspend fun ensureLegalDocuments() {
         if (accessDao.countLegalDocuments() > 0) return
         val now = nowMillis()
@@ -151,7 +151,7 @@ class DatabaseSeeder(
                     type = type,
                     version = "1.0",
                     title = type.title,
-                    // Публичная страница документа; на сервере заменяется на реальный адрес.
+                    // Заглушка публичной страницы: на сервере подставляется реальный адрес.
                     url = "https://ulstu.ru/",
                     effectiveAt = now,
                     createdAt = now
@@ -160,12 +160,12 @@ class DatabaseSeeder(
         }
     }
 
+    // Первый админ, защищённая учётная запись.
     private suspend fun ensureFirstAdmin() {
         if (userDao.countAll() > 0) return
         val now = nowMillis()
-        // Локальная учётная запись без пароля в открытом виде: в git не попадает ни один
-        // известный пароль, а вход в рабочем контуре идёт через сервер (общая учётка с веб).
-        // Случайный пароль делает офлайн-вход по этой записи невозможным.
+        // Пароль не задаём: случайный хеш делает офлайн-вход по этой записи невозможным,
+        // а рабочий вход идёт через сервер.
         userDao.insert(
             UserEntity(
                 email = FIRST_ADMIN_EMAIL,
@@ -184,11 +184,8 @@ class DatabaseSeeder(
     companion object {
         const val SCALE_CODE = "vt_5point"
 
-        /**
-         * Первый администратор создаётся сидом, а не публичной регистрацией (docs §9).
-         * Пароль не задаётся: учётная запись нужна только как локальная заглушка,
-         * реальный вход выполняет сервер (`/api/mobile/auth/login`).
-         */
+        // Первый админ создаётся сидом, а не регистрацией. Пароль не задаётся:
+        // запись нужна как локальная заглушка, вход выполняет сервер.
         const val FIRST_ADMIN_EMAIL = "admin@ulstu.ru"
     }
 }

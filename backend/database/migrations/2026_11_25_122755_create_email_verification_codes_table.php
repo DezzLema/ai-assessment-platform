@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Коды подтверждения почты при регистрации (хранится только хеш)
     public function up(): void
     {
         Schema::create('email_verification_codes', function (Blueprint $table) {
@@ -21,6 +22,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::dropIfExists('email_verification_codes');

@@ -5,11 +5,11 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
 
-/** Попытки, их вопросы, ответы и журнал действий (раздел 4.4). */
+// Попытки, их вопросы, ответы и журнал действий.
 @Dao
 interface AttemptDao {
 
-    // --- Попытки ---
+    // Попытки.
 
     @Insert
     suspend fun insertAttempt(attempt: AttemptEntity)
@@ -64,7 +64,7 @@ interface AttemptDao {
     @Query("UPDATE attempts SET syncedAt = :at WHERE id = :id")
     suspend fun markSynced(id: String, at: Long)
 
-    // --- Зафиксированные вопросы попытки ---
+    // Вопросы, зафиксированные на момент старта попытки.
 
     @Insert
     suspend fun insertAttemptQuestions(questions: List<AttemptQuestionEntity>)
@@ -90,7 +90,7 @@ interface AttemptDao {
     @Query("SELECT COUNT(*) FROM attempt_questions WHERE attemptId = :attemptId")
     suspend fun countAttemptQuestions(attemptId: String): Int
 
-    // --- Ответы ---
+    // Ответы.
 
     @Insert
     suspend fun insertAnswers(answers: List<AttemptAnswerEntity>)
@@ -128,7 +128,7 @@ interface AttemptDao {
     @Query("SELECT COUNT(*) FROM attempt_answers WHERE attemptId = :attemptId AND status IN ('submitted', 'skipped')")
     suspend fun countAnsweredOrSkipped(attemptId: String): Int
 
-    // --- Журнал действий ---
+    // Журнал действий.
 
     @Insert
     suspend fun insertEvent(event: AttemptEventEntity)
@@ -136,7 +136,7 @@ interface AttemptDao {
     @Query("SELECT * FROM attempt_events WHERE attemptId = :attemptId ORDER BY createdAt")
     suspend fun events(attemptId: String): List<AttemptEventEntity>
 
-    // --- Статистика профиля ---
+    // Статистика профиля.
 
     @Query("SELECT COUNT(*) FROM attempts WHERE userId = :userId AND status != 'in_progress'")
     suspend fun countFinishedAttempts(userId: String): Int
@@ -157,11 +157,11 @@ interface AttemptDao {
     @Query("SELECT MAX(percent) FROM attempts WHERE userId = :userId AND assessmentId = :assessmentId AND percent IS NOT NULL")
     suspend fun bestPercent(userId: String, assessmentId: String): Double?
 
-    /** Проставляет шкалу по умолчанию попыткам, перенесённым без ссылки на шкалу. */
+    // Проставляет шкалу по умолчанию попыткам без ссылки на шкалу.
     @Query("UPDATE attempts SET gradeScaleId = :scaleId, updatedAt = :now WHERE gradeScaleId IS NULL")
     suspend fun backfillGradeScale(scaleId: String, now: Long)
 
-    // --- Результаты для администратора ---
+    // Результаты для администратора.
 
     @Query(
         """

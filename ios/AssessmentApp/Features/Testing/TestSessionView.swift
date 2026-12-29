@@ -1,5 +1,6 @@
 import SwiftUI
 
+// Экран прохождения теста и результатов.
 struct TestSessionView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var voiceService: VoiceService
@@ -11,11 +12,13 @@ struct TestSessionView: View {
     @State private var flaggedQuestionIds: Set<UUID> = []
     @State private var showFinishAlert = false
     
+    // Создаёт вьюмодель для предмета.
     init(subject: Subject) {
         self.subject = subject
         _viewModel = StateObject(wrappedValue: TestSessionViewModel(subject: subject))
     }
     
+    // Загрузка, тест или результат.
     var body: some View {
         NavigationStack {
             Group {
@@ -98,13 +101,14 @@ struct TestSessionView: View {
         }
     }
 
+    // Останавливает голос и закрывает экран.
     private func leaveTest() {
         voiceService.stopSpeaking()
         voiceService.stopRecording()
         dismiss()
     }
     
-    // MARK: - Макет теста в стиле СДО УлГТУ
+    // Тест в стиле УлГТУ.
     private var ulstuTestLayout: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -401,7 +405,7 @@ struct TestSessionView: View {
         }
     }
     
-    // MARK: - Макет теста в стиле РИТГ (ritg.ru)
+    // Тест в стиле РИТГ.
     private var ritgTestLayout: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -587,7 +591,7 @@ struct TestSessionView: View {
         }
     }
     
-    // MARK: - Экран результатов с сервера (процент, оценка, разбор, needsReview)
+    // Экран результатов с данными сервера.
     private func completedView(result: TestResult) -> some View {
         ScrollView {
             VStack(spacing: 18) {
@@ -604,7 +608,7 @@ struct TestSessionView: View {
                         Text(result.needsReview ? "Ожидает проверки" : "Результат")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        // Только авторитетный процент сервера: локально итог не считается.
+                        // Процент берём только с сервера.
                         Text(result.needsReview ? "—" : (result.percent.map { String(format: "%.0f%%", $0) } ?? "—"))
                             .font(.title2.bold())
                             .foregroundStyle(themeManager.accentColor)
@@ -753,6 +757,7 @@ struct TestSessionView: View {
         }
     }
     
+    // Балл по вопросу.
     private func breakdownScoreText(_ item: QuestionResultBreakdown) -> String {
         guard let earned = item.earnedScore else {
             return "не проверено / \(String(format: "%.1f", item.maxScore)) б."
@@ -760,12 +765,14 @@ struct TestSessionView: View {
         return String(format: "%.1f / %.1f б.", earned, item.maxScore)
     }
     
+    // Сколько вопросов с ответом.
     private func answeredQuestionCount(_ result: TestResult) -> Int {
         result.breakdowns.filter {
             !($0.userAnswer ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }.count
     }
 
+    // Привязка текста ответа к вьюмодели.
     private var answerTextBinding: Binding<String> {
         Binding(
             get: { viewModel.currentAnswerText },
@@ -773,6 +780,7 @@ struct TestSessionView: View {
         )
     }
 
+    // Включает или выключает голосовой ввод.
     private func toggleVoiceInput() {
         if voiceService.isRecording {
             voiceService.stopRecording()
@@ -784,7 +792,9 @@ struct TestSessionView: View {
     }
 }
 
+// Треугольный флажок вопроса.
 private struct TriangleFlag: Shape {
+    // Рисует прямоугольный треугольник.
     func path(in rect: CGRect) -> Path {
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))

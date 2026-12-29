@@ -17,9 +17,11 @@ val MobileJson: Json = Json {
     coerceInputValues = true
 }
 
+// Собирает Retrofit-клиент с токеном, логированием и таймаутами.
 class MobileApiFactory(
     private val tokenStore: TokenStore
 ) {
+    // Создаёт клиент мобильного API.
     fun create(): MobileApi {
         val logging = HttpLoggingInterceptor().apply {
             level = if (BuildConfig.DEBUG) {
@@ -45,12 +47,8 @@ class MobileApiFactory(
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
-            /*
-             * Генерация вопросов и проверка ответов моделью занимают минуты.
-             * Для этих путей поднимаем таймаут чтения, чтобы клиент не обрывал
-             * соединение раньше, чем сервер закончит: генерация (`.../questions/generate`),
-             * загрузка снимка попытки, ответ на вопрос и завершение попытки.
-             */
+            // Для долгих запросов поднимаем таймаут чтения, иначе клиент оборвёт
+            // соединение раньше, чем сервер закончит.
             .addInterceptor { chain ->
                 val request = chain.request()
                 if (RequestTimeouts.requiresLongReadTimeout(

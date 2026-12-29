@@ -11,13 +11,12 @@ use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
-/**
- * Жизненный цикл аккаунта: смена пароля, блокировка, удаление и очистка.
- */
+// Жизненный цикл аккаунта: смена пароля, блокировка, удаление и очистка
 class AccountLifecycleTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Отключаем троттлинг и CSRF, Origin ставим как у веба
     protected function setUp(): void
     {
         parent::setUp();
@@ -27,6 +26,7 @@ class AccountLifecycleTest extends TestCase
         $this->withHeader('Origin', 'http://localhost:3000');
     }
 
+    // Смена пароля в вебе требует текущий пароль и отзывает токены
     public function test_web_password_change_requires_current_password_and_revokes_tokens(): void
     {
         $user = $this->createUser();
@@ -59,6 +59,7 @@ class AccountLifecycleTest extends TestCase
         $this->assertSame(0, $user->tokens()->count());
     }
 
+    // В мобильном клиенте текущий токен остаётся, остальные отзываются
     public function test_mobile_password_change_keeps_current_token_and_revokes_others(): void
     {
         $user = $this->createUser();
@@ -92,6 +93,7 @@ class AccountLifecycleTest extends TestCase
         $this->assertSame(1, $user->tokens()->count());
     }
 
+    // Заблокированный и удалённый пользователь не входит в веб
     public function test_blocked_and_deleted_users_cannot_log_in_to_web(): void
     {
         $blocked = $this->createUser();
@@ -115,6 +117,7 @@ class AccountLifecycleTest extends TestCase
             ->assertJsonPath('message', 'Аккаунт заблокирован.');
     }
 
+    // Удаление аккаунта освобождает почту и закрывает вход
     public function test_deleted_account_frees_email_and_cannot_log_in(): void
     {
         $user = $this->createUser();
@@ -153,6 +156,7 @@ class AccountLifecycleTest extends TestCase
         ])->assertStatus(403);
     }
 
+    // Очистка удаляет аккаунты без истории и обезличивает остальные
     public function test_accounts_purge_command_deletes_and_anonymizes(): void
     {
         $subject = Subject::create(['name' => 'Предмет', 'is_active' => true]);
@@ -207,6 +211,7 @@ class AccountLifecycleTest extends TestCase
         ]);
     }
 
+    // Пользователь с известным паролем
     private function createUser(): User
     {
         $user = User::factory()->create();

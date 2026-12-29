@@ -5,7 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 
-/** Шкалы оценок как данные: у ВТ пятибалльная шкала (2–5), у РИТГ — A–D. */
+// Шкалы оценок лежат в БД: у ВТ пятибалльная (2-5), у РИТГ A-D.
 @Dao
 interface GradeScaleDao {
 
@@ -27,6 +27,7 @@ interface GradeScaleDao {
     @Query("SELECT * FROM grade_scale_items WHERE gradeScaleId = :scaleId ORDER BY sortOrder")
     suspend fun items(scaleId: String): List<GradeScaleItemEntity>
 
+    // Ищет строку шкалы, в диапазон процентов которой попал результат.
     @Query(
         """
         SELECT * FROM grade_scale_items

@@ -5,20 +5,23 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
 
-/** Оценки ответов и разбор по ключевым пунктам (раздел 4.5). */
+/** Оценки ответов и разбор по ключевым пунктам. */
 @Dao
 interface EvaluationDao {
 
+    // Сохраняет оценку ответа.
     @Insert
     suspend fun insertEvaluation(evaluation: AnswerEvaluationEntity)
 
+    // Обновляет оценку ответа.
     @Update
     suspend fun updateEvaluation(evaluation: AnswerEvaluationEntity)
 
+    // Сохраняет разбор по ключевым пунктам.
     @Insert
     suspend fun insertPoints(points: List<EvaluationPointEntity>)
 
-    /** Снимает признак финальности с прежней оценки ответа: финальная оценка одна. */
+    // Снимает признак финальной оценки: финальная может быть только одна.
     @Query(
         """
         UPDATE answer_evaluations SET isFinal = 0, updatedAt = :at
@@ -27,12 +30,15 @@ interface EvaluationDao {
     )
     suspend fun clearFinal(attemptAnswerId: String, at: Long)
 
+    // Финальная оценка ответа.
     @Query("SELECT * FROM answer_evaluations WHERE attemptAnswerId = :attemptAnswerId AND isFinal = 1 LIMIT 1")
     suspend fun finalForAnswer(attemptAnswerId: String): AnswerEvaluationEntity?
 
+    // Все оценки попытки.
     @Query("SELECT * FROM answer_evaluations WHERE attemptId = :attemptId ORDER BY createdAt")
     suspend fun forAttempt(attemptId: String): List<AnswerEvaluationEntity>
 
+    // Ответы с оценками для разбора в админке.
     @Query(
         """
         SELECT e.id AS evaluationId,
@@ -58,6 +64,7 @@ interface EvaluationDao {
     )
     suspend fun reviewRows(userId: String, assessmentId: String): List<AnswerReviewRow>
 
+    // Пункты разбора по всем оценкам пользователя.
     @Query(
         """
         SELECT ep.evaluationId AS evaluationId,
@@ -74,16 +81,19 @@ interface EvaluationDao {
     )
     suspend fun evaluationPointRows(userId: String, assessmentId: String): List<EvaluationPointRow>
 
+    // Пункты одной оценки.
     @Query("SELECT * FROM evaluation_points WHERE evaluationId = :evaluationId ORDER BY position")
     suspend fun pointsForEvaluation(evaluationId: String): List<EvaluationPointEntity>
 
+    // Удаляет пункты оценки.
     @Query("DELETE FROM evaluation_points WHERE evaluationId = :evaluationId")
     suspend fun deletePointsForEvaluation(evaluationId: String)
 
+    // Сколько ответов попытки ждут ручной проверки.
     @Query("SELECT COUNT(*) FROM answer_evaluations WHERE attemptId = :attemptId AND needsReview = 1")
     suspend fun countNeedsReview(attemptId: String): Int
 
-    /** Удаляет оценки попытки вместе с пунктами (CASCADE) — для повторной проверки. */
+    // Удаляет оценки попытки вместе с пунктами.
     @Query("DELETE FROM answer_evaluations WHERE attemptId = :attemptId")
     suspend fun deleteForAttempt(attemptId: String)
 }

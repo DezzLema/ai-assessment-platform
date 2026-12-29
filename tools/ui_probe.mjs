@@ -44,6 +44,7 @@ ws.onmessage = (event) => {
 
 await new Promise((resolve) => (ws.onopen = resolve))
 
+// Отправляет команду CDP и ждёт ответа.
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++nextId
@@ -52,6 +53,7 @@ function send(method, params = {}) {
   })
 }
 
+// Выполняет выражение в странице и возвращает значение.
 async function evaluate(expression) {
   const result = await send('Runtime.evaluate', {
     expression,
@@ -147,6 +149,7 @@ const fs = await import('node:fs')
 const os = await import('node:os')
 const pathModule = await import('node:path')
 
+// Ждёт, пока выражение не станет истинным.
 async function waitFor(expression, timeoutMs = 120000) {
   const started = Date.now()
 
@@ -1294,7 +1297,7 @@ if (scenario === 'redesign') {
     }
   })()`)
 
-  // возвращаем светлую для дальнейших проверок
+  // Возвращаем светлую тему для дальнейших проверок.
   await evaluate(`document.querySelector('.theme-toggle')?.click()`)
   await sleep(500)
 

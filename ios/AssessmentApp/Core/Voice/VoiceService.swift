@@ -3,6 +3,7 @@ import AVFoundation
 import Speech
 import Combine
 
+// Распознавание и озвучка речи.
 @MainActor
 final class VoiceService: NSObject, ObservableObject {
     @Published var isRecording = false
@@ -21,7 +22,7 @@ final class VoiceService: NSObject, ObservableObject {
         synthesizer.delegate = self
     }
     
-    // 1. Запрос разрешений строго по клику на микрофон (требование App Store)
+    // Запрашивает доступ к распознаванию речи и микрофону.
     func requestPermissions() async -> Bool {
         let speechStatus = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
@@ -41,9 +42,9 @@ final class VoiceService: NSObject, ObservableObject {
         return true
     }
     
-    // 2. Старт записи с микрофона и распознавания речи (STT)
+    // Запускает запись с микрофона и распознавание речи.
     func startRecording() async {
-        stopSpeaking() // Останавливаем озвучку, если модель сейчас говорит
+        stopSpeaking() // Сначала глушим озвучку
         
         guard await requestPermissions() else { return }
         guard let speechRecognizer, speechRecognizer.isAvailable else {
@@ -57,7 +58,7 @@ final class VoiceService: NSObject, ObservableObject {
         
         do {
             let audioSession = AVAudioSession.sharedInstance()
-            // .defaultToSpeaker гарантирует, что звук потом пойдет в основной динамик, а не в ушной
+            // .defaultToSpeaker направляет звук в основной динамик, а не в ушной
             try audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
             
@@ -93,7 +94,7 @@ final class VoiceService: NSObject, ObservableObject {
         }
     }
     
-    // 3. Остановка записи
+    // Останавливает запись и распознавание.
     func stopRecording() {
         if audioEngine.isRunning {
             audioEngine.stop()
@@ -106,7 +107,7 @@ final class VoiceService: NSObject, ObservableObject {
         isRecording = false
     }
     
-    // 4. Озвучка текста (TTS)
+    // Озвучивает текст.
     func speak(_ text: String) {
         stopRecording()
         stopSpeaking()
@@ -127,6 +128,7 @@ final class VoiceService: NSObject, ObservableObject {
         synthesizer.speak(utterance)
     }
     
+    // Останавливает озвучку.
     func stopSpeaking() {
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
@@ -136,6 +138,7 @@ final class VoiceService: NSObject, ObservableObject {
 }
 
 extension VoiceService: AVSpeechSynthesizerDelegate {
+    // Сбрасывает флаг, когда озвучка закончилась.
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
             self.isSpeaking = false

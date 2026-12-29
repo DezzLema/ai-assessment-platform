@@ -15,6 +15,7 @@ def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(BOLD if bold else REG), size)
 
 
+# Прямоугольник с текстом по центру.
 def box(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int, text: str, size: int) -> None:
     draw.rectangle([x, y, x + w, y + h], outline="black", width=3, fill="white")
     f = font(size)
@@ -30,6 +31,7 @@ def box(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int, text: str, si
         cy += line_h + 8
 
 
+# Линия со стрелкой на конце.
 def arrow(draw: ImageDraw.ImageDraw, start: tuple[int, int], end: tuple[int, int], width: int = 3) -> None:
     draw.line([start, end], fill="black", width=width)
     (x1, y1), (x2, y2) = start, end
@@ -42,6 +44,7 @@ def arrow(draw: ImageDraw.ImageDraw, start: tuple[int, int], end: tuple[int, int
     draw.polygon([end, left, right], fill="black")
 
 
+# Рисунок архитектуры платформы.
 def architecture(path: Path) -> None:
     img = Image.new("RGB", (1800, 1000), "white")
     d = ImageDraw.Draw(img)
@@ -70,6 +73,7 @@ def architecture(path: Path) -> None:
     img.save(path)
 
 
+# Рисунок последовательности попытки.
 def flow(path: Path) -> None:
     img = Image.new("RGB", (1800, 430), "white")
     d = ImageDraw.Draw(img)
@@ -97,6 +101,7 @@ def flow(path: Path) -> None:
     img.save(path)
 
 
+# Собирает рисунки в папку figures.
 def main() -> None:
     out = Path(__file__).resolve().parent / "figures"
     out.mkdir(parents=True, exist_ok=True)

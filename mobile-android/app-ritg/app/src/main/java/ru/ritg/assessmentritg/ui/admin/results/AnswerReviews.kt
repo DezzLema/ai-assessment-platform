@@ -21,6 +21,7 @@ enum class PointVerdict(val label: String) {
     MISSED("Не засчитано");
 
     companion object {
+        // Переводит статус пункта в вердикт.
         fun fromStatus(status: PointStatus): PointVerdict = when (status) {
             PointStatus.FULL -> FULL
             PointStatus.PARTIAL -> PARTIAL
@@ -67,11 +68,7 @@ data class AttemptAnswers(
  */
 object AnswerReviewsAggregator {
 
-    /**
-     * @param reviews финальные оценки ответов (answer_evaluations) студента по дисциплине
-     * @param attempts попытки этого же студента по этой же дисциплине
-     * @param points оценки ключевых пунктов: evaluationId -> список пунктов
-     */
+    // Собирает ответы по попыткам: баллы, комментарии и вердикты по пунктам.
     fun byAttempts(
         reviews: List<AnswerReviewRow>,
         attempts: List<AttemptResult>,
@@ -121,6 +118,7 @@ object AnswerReviewsAggregator {
         return ((earned / maxScore) * 100.0).roundToInt()
     }
 
+    // Пункты разбора в модель экрана.
     private fun reviewedPoints(rows: List<EvaluationPointRow>): List<ReviewedPoint> =
         rows.sortedBy { it.position }.map { point ->
             ReviewedPoint(

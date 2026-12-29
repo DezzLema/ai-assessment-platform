@@ -1,24 +1,26 @@
 import SwiftUI
 
+// Главный экран: админка для преподавателей, вкладки для студентов.
 struct ContentView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @EnvironmentObject var authViewModel: AuthViewModel
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dashboardVM = DashboardViewModel(subjectService: RemoteSubjectService.shared)
-    /// Стек навигации хранится вне `@State` вьюхи, поэтому переживает
-    /// пересоздание представлений при смене ориентации.
+    // Стек навигации вне @State, чтобы переживать пересоздание представлений.
     @StateObject private var router = DashboardRouter()
     @SceneStorage("student.selectedTab") private var selectedTab = 0
     
+    // Доступен ли преподавательский раздел.
     var canAccessManagement: Bool {
         let role = authViewModel.currentUser?.role
         return role == .teacher || role == .admin
     }
     
+    // Админка или студенческие вкладки.
     var body: some View {
         Group {
             if canAccessManagement {
-                // Как в Android: преподаватель и админ попадают сразу в панель.
+                // Преподаватель и админ сразу попадают в панель.
                 AdminPanelView(authViewModel: authViewModel)
             } else {
                 studentTabs
@@ -26,6 +28,7 @@ struct ContentView: View {
         }
     }
 
+    // Вкладки дисциплин и профиля.
     private var studentTabs: some View {
         TabView(selection: $selectedTab) {
             NavigationStack(path: $router.path) {
@@ -106,6 +109,7 @@ struct ContentView: View {
         }
     }
 
+    // Экран по маршруту.
     @ViewBuilder
     private func destination(for route: DashboardRoute) -> some View {
         switch route {
@@ -127,9 +131,11 @@ struct ContentView: View {
     }
 }
 
+// Шапка с названием бренда.
 private struct BrandHeaderBanner: View {
     @EnvironmentObject var themeManager: ThemeManager
     
+    // Свой вид для каждого бренда.
     var body: some View {
         if themeManager.currentBrand == .ritg {
             VStack(alignment: .leading, spacing: 10) {
@@ -180,11 +186,13 @@ private struct BrandHeaderBanner: View {
     }
 }
 
+// Карточка дисциплины в стиле УлГТУ.
 private struct UlstuModuleCardView: View {
     @EnvironmentObject var themeManager: ThemeManager
     let index: Int
     let subject: Subject
     
+    // Название, описание, счётчики и срок.
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle()
@@ -269,10 +277,12 @@ private struct UlstuModuleCardView: View {
     }
 }
 
+// Карточка модуля в стиле РИТГ.
 private struct RitgModuleCardView: View {
     @EnvironmentObject var themeManager: ThemeManager
     let subject: Subject
     
+    // Название, балл, описание и параметры.
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
@@ -331,10 +341,12 @@ private struct RitgModuleCardView: View {
     }
 }
 
+// Бейдж с иконкой и подписью.
 private struct TagBadge: View {
     let icon: String
     let text: String
     
+    // Иконка и текст в капсуле.
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: icon)

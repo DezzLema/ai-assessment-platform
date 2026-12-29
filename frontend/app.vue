@@ -1,13 +1,7 @@
 <script setup>
 const config = useRuntimeConfig()
 
-/*
-|--------------------------------------------------------------------------
-| Бренд
-|--------------------------------------------------------------------------
-| Бренд фиксируется на развёртывание: NUXT_PUBLIC_BRAND (по умолчанию ritg).
-| RITG и ВТ — два независимых развёртывания; в UI и по URL бренд не меняется.
-*/
+// Бренд задаётся при развёртывании: NUXT_PUBLIC_BRAND (по умолчанию ritg).
 const BRAND_CODES = ['ritg', 'vt']
 
 const BRAND_PRESETS = {
@@ -53,6 +47,7 @@ const BRAND_PRESETS = {
   },
 }
 
+// Приводит код бренда из конфига к допустимому значению.
 function normalizeBrand(value) {
   const code = String(value ?? '').trim().toLowerCase()
   return BRAND_CODES.includes(code) ? code : 'ritg'
@@ -64,6 +59,7 @@ const brandCode = normalizeBrand(config.public.brand)
 const THEME_STORAGE_KEY = 'aiplat.theme'
 const themeMode = ref('light')
 
+// Тема из localStorage, иначе системная настройка.
 function preferredTheme() {
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
@@ -78,6 +74,7 @@ function preferredTheme() {
     : 'light'
 }
 
+// Переключает тему и запоминает выбор.
 function toggleTheme() {
   themeMode.value = themeMode.value === 'dark' ? 'light' : 'dark'
 
@@ -90,11 +87,7 @@ function toggleTheme() {
 const brand = computed(() => BRAND_PRESETS[brandCode])
 const labels = computed(() => brand.value.labels)
 
-/*
-|--------------------------------------------------------------------------
-| Состояние экранов
-|--------------------------------------------------------------------------
-*/
+// Состояние экранов.
 const mode = ref('login')
 const user = ref(null)
 const subjects = ref([])
@@ -178,12 +171,14 @@ const generationActive = computed(() => {
   return status === 'queued' || status === 'running'
 })
 
+// Прогресс генерации в процентах.
 const generationPercent = computed(() => {
   const job = generation.value
   if (!job || !job.requested) return 0
   return Math.min(100, Math.round((Number(job.created || 0) / Number(job.requested)) * 100))
 })
 
+// Подпись статуса генерации для человека.
 const generationLabel = computed(() => {
   const job = generation.value
   if (!job) return ''
@@ -283,6 +278,7 @@ const ritgBannerHeader = computed(
   () => brandCode === 'ritg' && !!user.value && !isManager.value && screen.value === 'home',
 )
 
+// Номера разделов навигации.
 const sectionNo = computed(() => (isManager.value
   ? { subjects: '01', users: '02', bank: '03', catalog: '04', stats: '05', attempts: '06' }
   : { catalog: '01', stats: '', attempts: '02' }))
@@ -370,6 +366,7 @@ const questionsSubjectName = computed(() => {
   return subject?.name || 'предмет'
 })
 
+// Пользователи, отфильтрованные по строке поиска.
 const filteredAdminUsers = computed(() => {
   const query = userSearch.value.trim().toLowerCase()
 
@@ -388,15 +385,13 @@ const availableRoles = computed(() => [
   { value: 'admin', label: 'Администратор' },
 ])
 
+// Подпись роли для интерфейса.
 function roleLabel(role) {
   return availableRoles.value.find((item) => item.value === role)?.label || role
 }
 
-/*
-|--------------------------------------------------------------------------
-| HTTP-обёртка: сессия Laravel + CSRF
-|--------------------------------------------------------------------------
-*/
+// HTTP-обёртка: сессия Laravel и CSRF.
+// Токен CSRF из cookie XSRF-TOKEN.
 function readCsrfToken() {
   const cookie = document.cookie
     .split('; ')
@@ -409,11 +404,8 @@ function readCsrfToken() {
   return decodeURIComponent(cookie.substring('XSRF-TOKEN='.length))
 }
 
-/*
- * API живёт на том же компьютере, что и веб-клиент. Если страницу открыли
- * с телефона по LAN-адресу, localhost из конфигурации указывал бы на сам
- * телефон. Подставляем имя хоста страницы, сохраняя порт backend.
- */
+// Адрес API: если страницу открыли с телефона по LAN-адресу, localhost
+// из конфигурации указывал бы на сам телефон.
 function apiBase() {
   const configured = String(config.public.apiBase || '')
 
@@ -425,12 +417,8 @@ function apiBase() {
     const url = new URL(configured)
     const localHosts = ['localhost', '127.0.0.1']
 
-    /*
-     * Cookie сессии привязана к имени хоста, а не к порту. Если страницу
-     * открыли по 127.0.0.1, запросы к localhost:8000 уйдут на другой хост,
-     * и браузер не отдаст им CSRF-cookie. Поэтому loopback-адрес API всегда
-     * выравниваем по имени хоста страницы.
-     */
+    // Cookie сессии привязана к имени хоста, а не к порту: при открытии по
+    // 127.0.0.1 запросы к localhost:8000 потеряли бы CSRF-cookie.
     if (localHosts.includes(url.hostname) && window.location.hostname) {
       url.hostname = window.location.hostname
       return url.origin
@@ -442,6 +430,7 @@ function apiBase() {
   return configured
 }
 
+// Запрос к API с CSRF-токеном для небезопасных методов.
 async function apiRequest(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase()
   const headers = {
@@ -466,6 +455,7 @@ async function apiRequest(path, options = {}) {
   })
 }
 
+// HTTP-статус из ошибки запроса.
 function errorStatus(error) {
   return error?.status ?? error?.statusCode ?? error?.response?.status ?? null
 }
@@ -478,6 +468,7 @@ function isAuthError(error) {
   return errorStatus(error) === 401
 }
 
+// Код ошибки из тела ответа.
 function errorCode(error) {
   const data = error?.data
   return String(data?.code ?? data?.error ?? data?.reason ?? '')
@@ -487,11 +478,7 @@ function looksRussian(text) {
   return typeof text === 'string' && /[А-Яа-яЁё]/.test(text)
 }
 
-/*
- * Пользователю показываем только русский текст, а технические подробности
- * (HTTP-статус, код ошибки, исходное сообщение клиента) пишем в консоль —
- * там их можно посмотреть при отладке.
- */
+// Технические подробности ошибки пишем в консоль для отладки.
 function logApiError(error) {
   if (typeof console === 'undefined' || !console.error) return
 
@@ -521,6 +508,7 @@ const FRIENDLY_STATUS_MESSAGES = {
   504: 'Сервер не отвечает. Попробуйте позже.',
 }
 
+// Понятный пользователю текст ошибки.
 function getErrorMessage(error) {
   const status = errorStatus(error)
   const data = error?.data
@@ -553,6 +541,7 @@ function getErrorMessage(error) {
   return 'Не удалось выполнить действие. Попробуйте ещё раз.'
 }
 
+// Отдельное сообщение для сетевой ошибки ai-agent.
 function aiRequestErrorMessage(error) {
   const isNetworkError = !errorStatus(error) &&
     (error?.name === 'FetchError' || error?.name === 'TypeError')
@@ -562,11 +551,8 @@ function aiRequestErrorMessage(error) {
     : getErrorMessage(error)
 }
 
-/*
-|--------------------------------------------------------------------------
-| Загрузка данных
-|--------------------------------------------------------------------------
-*/
+// Загрузка данных.
+// Приводит тест с сервера к форме, с которой работает клиент.
 function normalizeAssessment(raw) {
   if (!raw) return null
   const id = raw.id ?? raw.external_id ?? raw.externalId ?? null
@@ -632,21 +618,25 @@ function subjectAssessments(subject) {
   })]
 }
 
+// Предмет из админского списка по external_id.
 function findAdminSubject(subjectExternalId) {
   return (adminSubjects.value || []).find((item) => item.external_id === subjectExternalId) || null
 }
 
+// Тест по умолчанию для предмета.
 function defaultAssessmentFor(subject) {
   const list = subjectAssessments(subject)
   return list.find((item) => item.isDefault) || list[0] || null
 }
 
+// Опубликованные тесты предмета.
 function publishedAssessments(subject) {
   const list = subjectAssessments(subject)
   const published = list.filter((item) => item.status === 'published')
   return published.length > 0 ? published : list.filter((item) => item.status !== 'archived')
 }
 
+// Тест, выбранный студентом в каталоге.
 function chosenStudentAssessment(subject) {
   const list = publishedAssessments(subject)
   if (list.length === 0) return null
@@ -681,17 +671,20 @@ function assessmentQuery(assessmentId) {
 
 const questionAssessments = computed(() => subjectAssessments(findAdminSubject(questionsSubjectId.value)))
 
+// Текущий тест для вкладки вопросов.
 const questionsAssessment = computed(() => {
   const list = questionAssessments.value
   return list.find((item) => item.id === questionsAssessmentId.value)
     || defaultAssessmentFor(findAdminSubject(questionsSubjectId.value))
 })
 
+// Переключает тест и перечитывает вопросы.
 function selectQuestionsAssessment(assessmentId) {
   questionsAssessmentId.value = assessmentId || ''
   loadQuestions(questionsSubjectId.value, { assessmentId: questionsAssessmentId.value || null })
 }
 
+// Возвращает форму теста в исходное состояние.
 function resetAssessmentForm() {
   assessmentForm.id = null
   assessmentForm.subjectId = null
@@ -710,6 +703,7 @@ function resetAssessmentForm() {
   assessmentFormError.value = ''
 }
 
+// Открывает диалог нового теста.
 function openAssessmentCreate(subject) {
   resetAssessmentForm()
   assessmentForm.subjectId = subject.id
@@ -722,6 +716,7 @@ function openAssessmentCreate(subject) {
   errorMessage.value = ''
 }
 
+// Открывает диалог редактирования теста.
 function openAssessmentEdit(subject, assessment) {
   resetAssessmentForm()
   assessmentForm.id = assessment.id
@@ -742,11 +737,13 @@ function openAssessmentEdit(subject, assessment) {
   errorMessage.value = ''
 }
 
+// Закрывает диалог теста.
 function closeAssessmentDialog() {
   assessmentDialogOpen.value = false
   resetAssessmentForm()
 }
 
+// Создаёт тест или сохраняет изменения.
 async function saveAssessment() {
   if (assessmentSaving.value) return
 
@@ -809,6 +806,7 @@ async function saveAssessment() {
   }
 }
 
+// Удаляет тест; тест с попытками уходит в архив.
 async function deleteAssessment(subject, assessment) {
   if (!assessment.id) {
     errorMessage.value = 'Не удалось определить тест. Обновите страницу и попробуйте снова.'
@@ -843,6 +841,7 @@ async function deleteAssessment(subject, assessment) {
   }
 }
 
+// Загружает каталог предметов.
 async function loadSubjects({ silent = false } = {}) {
   try {
     const result = await apiRequest('/api/subjects')
@@ -855,6 +854,7 @@ async function loadSubjects({ silent = false } = {}) {
   }
 }
 
+// Загружает предметы для админки.
 async function loadAdminSubjects({ silent = false } = {}) {
   if (!isManager.value) {
     adminSubjects.value = []
@@ -898,6 +898,7 @@ async function loadAdminUsers({ silent = false } = {}) {
   }
 }
 
+// Загружает направления и настройки ИИ.
 async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
   if (!isManager.value) {
     adminAi.value = { models: [], settings: [] }
@@ -944,6 +945,7 @@ async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
   }
 }
 
+// Подставляет выбранные модели в форму.
 function syncAiModelFields(data) {
   const generation = data.settings?.find((item) => item.purpose === 'generation')
   const evaluation = data.settings?.find((item) => item.purpose === 'evaluation')
@@ -952,6 +954,7 @@ function syncAiModelFields(data) {
   aiForm.evaluationModelCode = evaluation?.modelCode || ''
 }
 
+// Подпись модели для списка.
 function aiModelDescription(model) {
   if (!model) return ''
 
@@ -987,6 +990,7 @@ async function loadDirections() {
   }
 }
 
+// Загружает вопросы предмета и его материалы.
 async function loadQuestions(subjectId, { assessmentId = null, silent = false } = {}) {
   const subjectChanged = questionsSubjectId.value !== subjectId
   questionsSubjectId.value = subjectId
@@ -1029,10 +1033,12 @@ async function loadQuestions(subjectId, { assessmentId = null, silent = false } 
   }
 }
 
+// Ключ localStorage для задачи генерации.
 function generationStorageKey(subjectId, assessmentId = '') {
   return `aiplat.generation.${subjectId}${assessmentId ? `.${assessmentId}` : ''}`
 }
 
+// Запоминает задачу генерации в localStorage.
 function rememberGeneration(subjectId, jobId, assessmentId = '') {
   try {
     window.localStorage.setItem(generationStorageKey(subjectId, assessmentId), jobId)
@@ -1041,6 +1047,7 @@ function rememberGeneration(subjectId, jobId, assessmentId = '') {
   }
 }
 
+// Убирает запомненную задачу генерации.
 function forgetGeneration(subjectId, assessmentId = '') {
   try {
     window.localStorage.removeItem(generationStorageKey(subjectId, assessmentId))
@@ -1049,6 +1056,7 @@ function forgetGeneration(subjectId, assessmentId = '') {
   }
 }
 
+// Возвращает сохранённую задачу генерации.
 function storedGeneration(subjectId, assessmentId = '') {
   try {
     return window.localStorage.getItem(generationStorageKey(subjectId, assessmentId))
@@ -1057,6 +1065,7 @@ function storedGeneration(subjectId, assessmentId = '') {
   }
 }
 
+// Останавливает опрос статуса генерации.
 function stopGenerationPolling() {
   if (generationTimer) {
     clearInterval(generationTimer)
@@ -1064,12 +1073,14 @@ function stopGenerationPolling() {
   }
 }
 
+// Запускает опрос статуса генерации.
 function startGenerationPolling() {
   stopGenerationPolling()
   generationTimer = setInterval(pollGeneration, 2000)
   pollGeneration()
 }
 
+// Один шаг опроса: обновляет статус и подводит итог.
 async function pollGeneration() {
   const job = generation.value
 
@@ -1143,6 +1154,7 @@ async function pollGeneration() {
   }
 }
 
+// Ставит задачу генерации вопросов в очередь.
 async function startQuestionGeneration() {
   if (!questionsSubjectId.value || generationActive.value) return
 
@@ -1170,6 +1182,7 @@ async function startQuestionGeneration() {
   }
 }
 
+// Отменяет текущую генерацию.
 async function cancelQuestionGeneration() {
   const job = generation.value
 
@@ -1183,6 +1196,7 @@ async function cancelQuestionGeneration() {
   }
 }
 
+// Восстанавливает опрос незавершённой генерации.
 async function resumeGeneration(subjectId, assessmentId = '') {
   const stored = storedGeneration(subjectId, assessmentId)
 
@@ -1201,6 +1215,7 @@ async function resumeGeneration(subjectId, assessmentId = '') {
   startGenerationPolling()
 }
 
+// Загружает материалы предмета.
 async function loadMaterials(subjectId, { assessmentId = null, silent = false } = {}) {
   const subjectChanged = materialsSubjectId.value !== subjectId
   materialsSubjectId.value = subjectId
@@ -1230,14 +1245,8 @@ async function loadMaterials(subjectId, { assessmentId = null, silent = false } 
   }
 }
 
-/*
-|--------------------------------------------------------------------------
-| Экзамен / аттестация: серверная попытка с N вопросами
-|--------------------------------------------------------------------------
-| Контракт v2: сервер выбирает вопросы, хранит статусы, считает баллы.
-| Клиент показывает вопросы, отправляет ответы/пропуски и берёт итог
-| (percent/gradeCode) из ответа сервера.
-*/
+// Экзамен: серверная попытка с N вопросами. Сервер выбирает вопросы,
+// хранит статусы и считает баллы, клиент показывает вопросы и итог.
 const EXAM_STORAGE_KEY = 'aiplat.exam.attempt'
 
 const exam = reactive({
@@ -1278,6 +1287,7 @@ let examExpiresAtMs = 0
 let examAutoCompleteTriggered = false
 const examTyping = ref(false)
 
+// Первое числовое значение из списка.
 function pickNumber(...values) {
   for (const value of values) {
     if (value === null || value === undefined || value === '') continue
@@ -1288,6 +1298,7 @@ function pickNumber(...values) {
   return null
 }
 
+// Приводит вопрос с сервера к форме клиента.
 function normalizeQuestion(raw, index) {
   return {
     position: pickNumber(raw?.position, raw?.index) ?? index + 1,
@@ -1317,6 +1328,7 @@ function normalizeQuestion(raw, index) {
   }
 }
 
+// Приводит попытку с сервера к форме клиента.
 function normalizeAttempt(payload) {
   const data = payload?.data ?? payload ?? {}
   const questions = Array.isArray(data.questions)
@@ -1378,6 +1390,7 @@ const examPercentText = computed(
   () => (exam.percent === null ? '—' : `${Math.round(exam.percent)}%`),
 )
 
+// Подпись оценки по коду.
 function gradeLabel(code) {
   if (code === null || code === undefined || code === '') return ''
   const map = {
@@ -1389,6 +1402,7 @@ function gradeLabel(code) {
   return map[String(code)] ? `${code} — ${map[String(code)]}` : String(code)
 }
 
+// Время в формате мм:сс или ч:мм:сс.
 function formatClock(totalSeconds) {
   const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0))
   const hours = Math.floor(seconds / 3600)
@@ -1400,6 +1414,7 @@ function formatClock(totalSeconds) {
     : `${pad(minutes)}:${pad(rest)}`
 }
 
+// Сколько секунд осталось до срока.
 function remainingFromExpiry(value) {
   if (!value) return null
   const date = new Date(value)
@@ -1407,6 +1422,7 @@ function remainingFromExpiry(value) {
   return Math.max(0, Math.floor((date.getTime() - Date.now()) / 1000))
 }
 
+// Подпись статуса попытки.
 function statusLabel(status) {
   const map = {
     in_progress: 'идёт',
@@ -1432,6 +1448,7 @@ function attemptRouteId(attempt) {
   return attempt?.id ?? attempt?.external_id ?? attempt?.externalId ?? null
 }
 
+// Запоминает активную попытку в localStorage.
 function persistExamId(id) {
   try {
     if (id === null || id === undefined) window.localStorage.removeItem(EXAM_STORAGE_KEY)
@@ -1441,6 +1458,7 @@ function persistExamId(id) {
   }
 }
 
+// Возвращает сохранённую попытку.
 function readPersistedExamId() {
   try {
     return window.localStorage.getItem(EXAM_STORAGE_KEY)
@@ -1449,10 +1467,12 @@ function readPersistedExamId() {
   }
 }
 
+// Ключ localStorage для черновиков ответов.
 function draftStorageKey() {
   return exam.attemptId ? `aiplat.exam.drafts.${exam.attemptId}` : null
 }
 
+// Сохраняет черновики ответов.
 function persistExamDrafts() {
   try {
     const key = draftStorageKey()
@@ -1463,6 +1483,7 @@ function persistExamDrafts() {
   }
 }
 
+// Восстанавливает черновики после перезагрузки.
 function restoreExamDrafts() {
   try {
     const key = draftStorageKey()
@@ -1484,6 +1505,7 @@ function restoreExamDrafts() {
   }
 }
 
+// Удаляет черновики попытки.
 function clearExamDrafts() {
   try {
     const key = draftStorageKey()
@@ -1494,6 +1516,7 @@ function clearExamDrafts() {
   }
 }
 
+// Подставляет серверный ответ в черновик.
 function seedDraft(position) {
   if (position === null || position === undefined) return
   if (Object.prototype.hasOwnProperty.call(exam.drafts, position)) return
@@ -1501,6 +1524,7 @@ function seedDraft(position) {
   exam.drafts[position] = question?.answer ?? ''
 }
 
+// Останавливает таймер попытки.
 function stopExamClock() {
   if (examTickTimer !== null) {
     clearInterval(examTickTimer)
@@ -1508,6 +1532,7 @@ function stopExamClock() {
   }
 }
 
+// Запускает таймер и завершает попытку по истечении времени.
 function startExamClock(seconds) {
   stopExamClock()
   if (typeof window === 'undefined') return
@@ -1535,6 +1560,7 @@ function startExamClock(seconds) {
   }, 1000)
 }
 
+// Заполняет экран экзамена данными попытки.
 function hydrateExam(attempt) {
   exam.visible = true
   exam.attemptId = attempt.id
@@ -1591,6 +1617,7 @@ function hydrateExam(attempt) {
   }
 }
 
+// Открывает существующую попытку.
 async function openAttempt(summary) {
   const id = attemptRouteId(summary)
   if (!id || exam.loading) return
@@ -1620,6 +1647,7 @@ async function openAttempt(summary) {
   }
 }
 
+// Начинает новую попытку или продолжает активную.
 async function startExam(subject, assessment = null) {
   if (busy.value) return
 
@@ -1655,8 +1683,8 @@ async function startExam(subject, assessment = null) {
     if (!attempt.assessmentId) attempt.assessmentId = assessmentId
     hydrateExam(attempt)
 
-    // §4.1 не обязан содержать remainingSeconds: если таймера нет,
-    // перечитываем попытку по §4.3, чтобы отсчёт и вопросы были доступны сразу.
+    // Если сервер не прислал remainingSeconds, перечитываем попытку:
+    // так сразу приходят отсчёт и вопросы.
     if (!exam.hasTimer) await refreshExamState()
 
     message.value = exam.questions.length
@@ -1675,6 +1703,7 @@ async function startExam(subject, assessment = null) {
   }
 }
 
+// Восстанавливает незавершённую попытку после перезагрузки.
 async function restoreExam() {
   if (user.value?.role !== 'user') return
   const savedId = readPersistedExamId()
@@ -1694,6 +1723,7 @@ async function restoreExam() {
   }
 }
 
+// Переходит к вопросу по позиции.
 function goToQuestion(position) {
   if (!exam.questions.some((question) => question.position === position)) return
   exam.position = position
@@ -1705,12 +1735,14 @@ function goToQuestion(position) {
   examTyping.value = false
 }
 
+// Сохраняет набранный текст вопроса.
 function onDraftInput(event) {
   exam.drafts[exam.position] = event.target.value
   examTyping.value = true
   persistExamDrafts()
 }
 
+// Обновляет вопрос после ответа или пропуска.
 function applyQuestionUpdate(payload, position) {
   const data = payload?.data ?? payload ?? {}
   const updated = data.question ?? (data.position != null && data.status != null ? data : null)
@@ -1735,6 +1767,7 @@ function applyQuestionUpdate(payload, position) {
   }
 }
 
+// Переходит к следующему неотвеченному вопросу.
 function goToNextUnprocessed() {
   const next = exam.questions.find(
     (question) => question.position > exam.position
@@ -1749,6 +1782,7 @@ function goToNextUnprocessed() {
   }
 }
 
+// Отправляет ответ или пропуск по текущему вопросу.
 async function patchQuestion(body, { advance = true } = {}) {
   const question = examQuestion.value
   if (!question || exam.submitting) return
@@ -1786,6 +1820,7 @@ async function patchQuestion(body, { advance = true } = {}) {
   }
 }
 
+// Пропускает вопрос, если черновик пуст.
 async function skipQuestion() {
   if (!examCanAnswer.value) return
 
@@ -1799,6 +1834,7 @@ async function skipQuestion() {
   await patchQuestion({ skip: true })
 }
 
+// Перечитывает попытку с сервера.
 async function refreshExamState() {
   if (!exam.attemptId) return
 
@@ -1842,6 +1878,7 @@ async function submitPendingDrafts() {
   return failed
 }
 
+// Завершает попытку и берёт итог с сервера.
 async function completeExam({ auto = false } = {}) {
   if (!exam.attemptId || exam.completing) return
 
@@ -1856,7 +1893,7 @@ async function completeExam({ auto = false } = {}) {
     draftFailures = await submitPendingDrafts()
     if (draftFailures > 0) {
       // Не завершаем попытку: иначе сервер посчитает результат без части
-      // ответов, а `clearExamDrafts` уничтожит единственную копию текста.
+      // ответов, а clearExamDrafts уничтожит единственную копию текста.
       persistExamDrafts()
       exam.note = `Не удалось отправить черновики ответов: ${draftFailures}. Попытка не завершена — проверьте соединение и повторите.`
       exam.noteKind = 'error'
@@ -1909,8 +1946,8 @@ async function completeExam({ auto = false } = {}) {
   }
 }
 
+// Сбрасывает экран экзамена и уходит в раздел результатов.
 function returnToResults() {
-  // «Назад» из карточки результата всегда ведёт в раздел «Результаты».
   stopExamClock()
   stopDictation()
   stopSpeaking()
@@ -1947,6 +1984,7 @@ function returnToResults() {
   loadAttempts({ silent: true })
 }
 
+// Понятный текст ошибки для экранов экзамена.
 function examErrorMessage(error) {
   logApiError(error)
 
@@ -1979,6 +2017,7 @@ function applyAttemptsPayload(payload) {
   attemptsMeta.lastPage = pickNumber(payload?.meta?.lastPage) ?? 1
 }
 
+// Загружает список попыток.
 async function loadAttempts({ silent = false } = {}) {
   if (!user.value) return true
 
@@ -1997,11 +2036,8 @@ async function loadAttempts({ silent = false } = {}) {
   }
 }
 
-/*
-|--------------------------------------------------------------------------
-| Фильтры попыток
-|--------------------------------------------------------------------------
-*/
+// Фильтры попыток.
+// Строка запроса с текущими фильтрами и страницей.
 function attemptQueryString() {
   const params = new URLSearchParams()
 
@@ -2021,6 +2057,7 @@ function attemptQueryString() {
   return query ? `?${query}` : ''
 }
 
+// Переходит на страницу списка попыток.
 function goAttemptsPage(page) {
   const target = Math.min(Math.max(1, Number(page) || 1), attemptsMeta.lastPage || 1)
 
@@ -2030,6 +2067,7 @@ function goAttemptsPage(page) {
   loadAttempts()
 }
 
+// Сбрасывает фильтры попыток.
 function resetAttemptFilters() {
   attemptsMeta.currentPage = 1
   attemptFilters.subject_id = ''
@@ -2040,11 +2078,7 @@ function resetAttemptFilters() {
   loadAttempts()
 }
 
-/*
-|--------------------------------------------------------------------------
-| Статистика (admin / teacher)
-|--------------------------------------------------------------------------
-*/
+// Статистика для админки и преподавателя.
 const stats = reactive({
   loading: false,
   ready: false,
@@ -2066,6 +2100,7 @@ function numberOrZero(value) {
   return pickNumber(value) ?? 0
 }
 
+// Приводит статистику к форме, с которой работает шаблон.
 function normalizeStats(payload) {
   const data = payload?.data ?? payload ?? {}
   const totals = data.totals ?? {}
@@ -2109,6 +2144,7 @@ function normalizeStats(payload) {
   }
 }
 
+// Загружает статистику.
 async function loadStats() {
   if (!isManager.value) return true
   // Фоновая синхронизация не должна дёргать кнопку и скелетон каждые 25 с.
@@ -2137,11 +2173,7 @@ async function loadStats() {
   }
 }
 
-/*
-|--------------------------------------------------------------------------
-| Каталог, админка: предметы, пользователи, банк, ИИ
-|--------------------------------------------------------------------------
-*/
+// Каталог и админка: предметы, пользователи, банк, ИИ.
 const availableDirectionsForAdmin = computed(() => adminDirections.value)
 const filterSubjects = computed(
   () => (isManager.value ? adminSubjects.value : subjects.value),
@@ -2150,6 +2182,7 @@ const filterStudents = computed(
   () => (isManager.value ? adminUsers.value : []),
 )
 
+// Активная попытка по предмету и тесту.
 function activeAttemptFor(subjectId, assessmentId = null) {
   return attempts.value.find(
     (attempt) => (attempt.subject_id ?? attempt.subjectId) === subjectId
@@ -2161,6 +2194,7 @@ function activeAttemptFor(subjectId, assessmentId = null) {
   ) || null
 }
 
+// Значение для input type datetime-local.
 function toDateTimeLocal(value) {
   if (!value) return ''
   const date = new Date(value)
@@ -2174,12 +2208,14 @@ function toDateTimeLocal(value) {
   ].join('-') + `T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+// Дата из поля ввода в ISO для сервера.
 function fromDateTimeLocal(value) {
   if (!value) return null
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
+// Скачивает материал через blob.
 async function downloadMaterial(material) {
   try {
     const path = new URL(material.downloadUrl, apiBase()).pathname
@@ -2204,8 +2240,7 @@ function selectBankMaterial(event) {
   bankMaterialFiles[materialsSubjectId.value] = event.target.files?.[0] || null
 }
 
-// Загрузка в общий банк материалов — та же таблица `materials`,
-// которую читает и пишет Android-приложение.
+// Загрузка в общий банк материалов: ту же таблицу читает Android-приложение.
 async function uploadBankMaterial() {
   const subjectId = materialsSubjectId.value
   const file = bankMaterialFiles[subjectId]
@@ -2246,6 +2281,7 @@ async function uploadBankMaterial() {
   }
 }
 
+// Удаляет материал из банка.
 async function deleteMaterial(material) {
   if (busy.value) return
 
@@ -2274,6 +2310,7 @@ async function deleteMaterial(material) {
   }
 }
 
+// Создаёт пользователя из формы админки.
 async function addUser() {
   if (busy.value || !newUserForm.email.trim()) return
 
@@ -2310,6 +2347,7 @@ async function addUser() {
   }
 }
 
+// Удаляет пользователя.
 async function deleteUser(account) {
   if (busy.value) return
 
@@ -2332,6 +2370,7 @@ async function deleteUser(account) {
   }
 }
 
+// Открывает редактирование пользователя.
 function startUserEdit(account) {
   editingUserId.value = account.id
   userEditForm.name = account.name || ''
@@ -2340,14 +2379,14 @@ function startUserEdit(account) {
   errorMessage.value = ''
 }
 
+// Отменяет редактирование пользователя.
 function cancelUserEdit() {
   editingUserId.value = null
   userEditForm.name = ''
   userEditForm.direction_id = ''
 }
 
-// Контракт v2: PATCH /api/admin/users/{user} — ФИО и направление.
-// Сервер принимает `name` и `direction_id` (целый id или UUID направления).
+// Сохраняет ФИО и направление пользователя.
 async function saveUserEdit(account) {
   if (busy.value) return
   if (!userEditForm.name.trim()) {
@@ -2378,6 +2417,7 @@ async function saveUserEdit(account) {
   }
 }
 
+// Сохраняет выбранную модель на сервере.
 async function saveAiModel(purpose, event) {
   if (!isAdmin.value) return
   if (busy.value) return
@@ -2419,6 +2459,7 @@ async function saveAiModel(purpose, event) {
   }
 }
 
+// Возвращает форму предмета в исходное состояние.
 function resetSubjectForm() {
   editingSubjectId.value = null
   subjectForm.name = ''
@@ -2432,16 +2473,19 @@ function resetSubjectForm() {
   subjectForm.questions_count = 10
 }
 
+// Открывает диалог нового предмета.
 function openSubjectCreate() {
   resetSubjectForm()
   subjectDialogOpen.value = true
 }
 
+// Закрывает диалог предмета.
 function closeSubjectDialog() {
   subjectDialogOpen.value = false
   resetSubjectForm()
 }
 
+// Открывает диалог редактирования предмета.
 function editSubject(subject) {
   editingSubjectId.value = subject.id
   subjectForm.name = subject.name
@@ -2458,6 +2502,7 @@ function editSubject(subject) {
   errorMessage.value = ''
 }
 
+// Создаёт предмет или сохраняет изменения.
 async function saveSubject() {
   if (busy.value) return
 
@@ -2512,6 +2557,7 @@ function selectAssessmentMaterial(subject, assessment, event) {
   assessmentMaterialFiles[assessmentMaterialKey(subject, assessment)] = event.target.files?.[0] || null
 }
 
+// Загружает материал теста.
 async function uploadAssessmentMaterial(subject, assessment) {
   const key = assessmentMaterialKey(subject, assessment)
   const file = assessmentMaterialFiles[key]
@@ -2549,6 +2595,7 @@ async function uploadAssessmentMaterial(subject, assessment) {
   }
 }
 
+// Загружает материал предмета.
 async function uploadMaterial(subject) {
   const file = materialFiles[subject.id]
 
@@ -2583,6 +2630,7 @@ async function uploadMaterial(subject) {
   }
 }
 
+// Удаляет вложение предмета.
 async function deleteSubjectMaterial(subject) {
   if (busy.value || !subject.material_original_name) return
 
@@ -2601,6 +2649,7 @@ async function deleteSubjectMaterial(subject) {
   }
 }
 
+// Удаляет предмет; предмет с попытками уходит в архив.
 async function deleteSubject(subject) {
   if (busy.value || !isAdmin.value) return
 
@@ -2624,6 +2673,7 @@ async function deleteSubject(subject) {
   }
 }
 
+// Меняет роль пользователя.
 async function updateUserRole(account, event) {
   const newRole = event.target.value
   const previousRole = account.role
@@ -2653,11 +2703,8 @@ async function updateUserRole(account, event) {
   }
 }
 
-/*
-|--------------------------------------------------------------------------
-| Вход, регистрация, выход
-|--------------------------------------------------------------------------
-*/
+// Вход, регистрация, выход.
+// Вход по email и паролю.
 async function login() {
   busy.value = true
   message.value = ''
@@ -2683,6 +2730,7 @@ async function login() {
   }
 }
 
+// Запрашивает код подтверждения для регистрации.
 async function sendRegistrationCode(resend = false) {
   if (!resend && !registrationForm.consent) {
     errorMessage.value = 'Подтвердите согласие на обработку персональных данных.'
@@ -2719,6 +2767,7 @@ function resendRegistrationCode() {
   return sendRegistrationCode(true)
 }
 
+// Завершает регистрацию по коду.
 async function verifyRegistration() {
   busy.value = true
   message.value = ''
@@ -2758,10 +2807,12 @@ async function verifyRegistration() {
   }
 }
 
+// Оставляет в коде только цифры.
 function normalizeRegistrationCode() {
   registrationForm.code = registrationForm.code.replace(/\D/g, '').slice(0, 6)
 }
 
+// Возвращает к вводу данных регистрации.
 function editRegistrationData() {
   codeRequested.value = false
   registrationForm.code = ''
@@ -2771,6 +2822,7 @@ function editRegistrationData() {
   errorMessage.value = ''
 }
 
+// Выход и очистка состояния.
 async function logout() {
   busy.value = true
   errorMessage.value = ''
@@ -2833,6 +2885,7 @@ async function logout() {
   }
 }
 
+// Переключает вход и регистрацию.
 function selectMode(nextMode) {
   mode.value = nextMode
   message.value = ''
@@ -2842,11 +2895,8 @@ function selectMode(nextMode) {
   registrationPasswordVisible.value = false
 }
 
-/*
-|--------------------------------------------------------------------------
-| Экраны и профиль
-|--------------------------------------------------------------------------
-*/
+// Экраны и профиль.
+// Пункты навигации для текущей роли.
 const navItems = computed(() => {
   if (isManager.value) {
     const items = [
@@ -2870,6 +2920,7 @@ const navItems = computed(() => {
   ]
 })
 
+// Переключает экран приложения.
 function goScreen(next) {
   if (next === 'ai' && !isAdmin.value) {
     next = 'admin-users'
@@ -2890,6 +2941,7 @@ function goScreen(next) {
   }
 }
 
+// Экран по умолчанию: сохранённый раздел, если он разрешён роли.
 function applyDefaultScreen() {
   const saved = readPersistedSection()
 
@@ -2906,9 +2958,7 @@ function applyDefaultScreen() {
   }
 }
 
-// При входе участник сразу попадает в каталог: сохранённый раздел не должен
-// приводить к пустому экрану. Преподаватель и администратор восстанавливают
-// свой рабочий раздел как раньше.
+// При входе участник попадает в каталог, преподаватель и админ — в свой раздел.
 function applyEntryScreen() {
   if (user.value && !isManager.value) {
     screen.value = 'home'
@@ -2919,6 +2969,7 @@ function applyEntryScreen() {
   applyDefaultScreen()
 }
 
+// Доступен ли раздел текущей роли.
 function sectionAllowed(value) {
   if (!user.value) return false
 
@@ -2930,6 +2981,7 @@ function sectionAllowed(value) {
   return ['home', 'profile', 'results'].includes(value)
 }
 
+// Сохранённый раздел из localStorage.
 function readPersistedSection() {
   if (typeof window === 'undefined') return ''
 
@@ -2941,6 +2993,7 @@ function readPersistedSection() {
   }
 }
 
+// Запоминает раздел в localStorage.
 function persistSection(value) {
   try {
     window.localStorage.setItem(SECTION_STORAGE_KEY, value)
@@ -2949,6 +3002,7 @@ function persistSection(value) {
   }
 }
 
+// Сбрасывает сохранённый раздел.
 function clearPersistedSection() {
   try {
     window.localStorage.removeItem(SECTION_STORAGE_KEY)
@@ -2957,10 +3011,12 @@ function clearPersistedSection() {
   }
 }
 
+// Сохраняет раздел при переключении экранов.
 watch(screen, (value) => {
   if (user.value && PERSISTED_SECTIONS.includes(value)) persistSection(value)
 })
 
+// Инициалы для аватара.
 const profileInitials = computed(() => {
   const source = (profile.value?.fullName || user.value?.name || '').trim()
 
@@ -2973,6 +3029,7 @@ const profileInitials = computed(() => {
     .join('')
 })
 
+// Сводка по попыткам для профиля.
 const profileStats = computed(() => {
   const list = Array.isArray(attempts.value) ? attempts.value : []
   const graded = list.filter((attempt) => attempt.percent !== null && attempt.percent !== undefined)
@@ -2984,6 +3041,7 @@ const profileStats = computed(() => {
   return { total: list.length, passed: passed.length, average }
 })
 
+// Открывает карточку дисциплины с материалами.
 async function openDiscipline(subject, assessment = null) {
   discipline.value = subject
   disciplineAssessments.value = publishedAssessments(subject)
@@ -3002,6 +3060,7 @@ async function openDiscipline(subject, assessment = null) {
   await loadDisciplineMaterials()
 }
 
+// Загружает материалы дисциплины.
 async function loadDisciplineMaterials() {
   if (!discipline.value) return
 
@@ -3020,6 +3079,7 @@ async function loadDisciplineMaterials() {
   }
 }
 
+// Запускает попытку по выбранному тесту.
 async function launchDisciplineAssessment(assessment) {
   if (!discipline.value || !assessment || busy.value) return
 
@@ -3028,10 +3088,12 @@ async function launchDisciplineAssessment(assessment) {
   await startExam(discipline.value, assessment)
 }
 
+// Сколько попыток у дисциплины.
 function subjectAttemptsCount(subjectId, assessmentId = null) {
   return disciplineHistory(subjectId, assessmentId).length
 }
 
+// Попытки по дисциплине и тесту.
 function disciplineHistory(subjectId, assessmentId = null) {
   return (attempts.value || []).filter((attempt) => {
     if ((attempt.subject_id ?? attempt.subjectId) !== subjectId) return false
@@ -3040,6 +3102,7 @@ function disciplineHistory(subjectId, assessmentId = null) {
   })
 }
 
+// Лучший результат по дисциплине.
 function disciplineBest(subjectId, assessmentId = null) {
   const graded = disciplineHistory(subjectId, assessmentId).filter((attempt) => attempt.percent !== null && attempt.percent !== undefined)
 
@@ -3048,6 +3111,7 @@ function disciplineBest(subjectId, assessmentId = null) {
   return Math.round(Math.max(...graded.map((attempt) => Number(attempt.percent || 0))))
 }
 
+// Загружает профиль пользователя.
 async function loadProfile() {
   if (!user.value) return
 
@@ -3064,6 +3128,7 @@ async function loadProfile() {
   }
 }
 
+// Сохраняет ФИО в профиле.
 async function saveProfile() {
   if (!profileName.value.trim()) return
 
@@ -3091,6 +3156,7 @@ async function saveProfile() {
   }
 }
 
+// Удаляет аккаунт и выходит.
 async function deleteOwnAccount() {
   deleteAccountBusy.value = true
   message.value = ''
@@ -3107,15 +3173,9 @@ async function deleteOwnAccount() {
   }
 }
 
-/*
-|--------------------------------------------------------------------------
-| Синхронизация с сервером
-|--------------------------------------------------------------------------
-| Одни и те же таблицы пишут веб-админка, Android и iOS. Поэтому списки
-| перечитываются с сервера: вручную кнопкой «Обновить» и автоматически,
-| пока вкладка видима и пользователь авторизован. Во время экрана
-| экзамена автообновление приостановлено, чтобы не сбивать ответ.
-*/
+// Синхронизация с сервером: те же таблицы пишут веб-админка, Android и iOS,
+// поэтому списки перечитываются вручную и автоматически.
+// Загружает всё, что нужно рабочему экрану.
 async function loadWorkspace() {
   if (!user.value) return false
 
@@ -3141,6 +3201,7 @@ async function loadWorkspace() {
   return false
 }
 
+// Обновляет часть данных и копит ошибки.
 async function refreshPart(path, apply, errors) {
   try {
     const result = await apiRequest(path)
@@ -3159,6 +3220,7 @@ async function refreshAttempts(errors) {
   }
 }
 
+// Фоновое обновление видимых данных.
 async function syncVisibleData() {
   if (!user.value || refreshing.value || busy.value) return
   // Экран экзамена активен — не трогаем данные, чтобы не сбить ответ.
@@ -3228,6 +3290,7 @@ async function syncVisibleData() {
   }
 }
 
+// Останавливает автообновление.
 function stopAutoRefresh() {
   if (autoRefreshTimer !== null) {
     clearInterval(autoRefreshTimer)
@@ -3235,6 +3298,7 @@ function stopAutoRefresh() {
   }
 }
 
+// Запускает автообновление, пока вкладка видима.
 function startAutoRefresh() {
   if (typeof window === 'undefined') return
 
@@ -3246,6 +3310,7 @@ function startAutoRefresh() {
   }, REFRESH_INTERVAL_MS)
 }
 
+// Обновляет данные при возврате на вкладку.
 function handleVisibilityChange() {
   if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
   if (!user.value || exam.visible) return
@@ -3256,13 +3321,8 @@ function handleVisibilityChange() {
   syncVisibleData()
 }
 
-/*
-|--------------------------------------------------------------------------
-| Голос: диктовка ответа и озвучивание вопроса
-|--------------------------------------------------------------------------
-| Разрешение на микрофон запрашивается только по явной кнопке, после
-| короткого объяснения. При отсутствии Web Speech API блоки скрыты.
-*/
+// Голос: диктовка ответа и озвучивание вопроса. Разрешение на микрофон
+// спрашивается только по кнопке, без Web Speech API блоки скрыты.
 const voice = reactive({
   recognitionSupported: false,
   synthesisSupported: false,
@@ -3277,6 +3337,7 @@ const voice = reactive({
 let recognition = null
 let dictationSession = 0
 
+// Проверяет поддержку распознавания и синтеза речи.
 function detectVoiceSupport() {
   if (typeof window === 'undefined') return
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
@@ -3286,6 +3347,7 @@ function detectVoiceSupport() {
     && typeof window.SpeechSynthesisUtterance !== 'undefined'
 }
 
+// Читает состояние разрешения на микрофон.
 async function syncMicrophonePermission() {
   if (typeof navigator === 'undefined' || !navigator.permissions?.query) return
 
@@ -3301,6 +3363,7 @@ async function syncMicrophonePermission() {
   }
 }
 
+// Запрашивает доступ к микрофону.
 async function requestMicrophone() {
   if (voice.insecureContext) {
     voice.error = 'Микрофон доступен только на странице по HTTPS или на localhost.'
@@ -3332,6 +3395,7 @@ async function requestMicrophone() {
   }
 }
 
+// Включает и выключает диктовку.
 function toggleDictation() {
   if (voice.listening) {
     stopDictation()
@@ -3355,6 +3419,7 @@ function toggleDictation() {
   startDictation()
 }
 
+// Добавляет распознанный текст в ответ.
 function appendDictation(text) {
   if (!examCanAnswer.value) return
   const normalized = text.replace(/\s+/g, ' ').trim()
@@ -3367,6 +3432,7 @@ function appendDictation(text) {
   persistExamDrafts()
 }
 
+// Запускает распознавание речи.
 function startDictation() {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
   if (!Recognition) return
@@ -3440,6 +3506,7 @@ function startDictation() {
   }
 }
 
+// Останавливает распознавание речи.
 function stopDictation() {
   dictationSession += 1
   const instance = recognition
@@ -3456,6 +3523,7 @@ function stopDictation() {
   voice.interim = ''
 }
 
+// Озвучивает текст вопроса.
 function speakQuestion() {
   if (!voice.synthesisSupported || !examQuestion.value) return
 
@@ -3477,21 +3545,20 @@ function speakQuestion() {
   window.speechSynthesis.speak(utterance)
 }
 
+// Останавливает озвучивание.
 function stopSpeaking() {
   if (voice.synthesisSupported) window.speechSynthesis.cancel()
   voice.speaking = false
 }
 
+// Включает и выключает озвучивание вопроса.
 function toggleSpeakQuestion() {
   if (voice.speaking) stopSpeaking()
   else speakQuestion()
 }
 
-/*
-|--------------------------------------------------------------------------
-| Утилиты отображения
-|--------------------------------------------------------------------------
-*/
+// Утилиты отображения.
+// Дата в локальном формате.
 function formatDate(value) {
   if (!value) return '—'
   const date = new Date(value)
@@ -3513,11 +3580,13 @@ function pluralRu(count, forms) {
   return forms[2]
 }
 
+// Процент попытки из разных полей ответа.
 function attemptPercent(attempt) {
   const percent = attempt?.percent ?? attempt?.result?.percent
   return typeof percent === 'number' ? Math.round(percent) : null
 }
 
+// Текст для сравнения: нижний регистр, ё как е, без пунктуации.
 function normalizeComparable(value) {
   return String(value || '')
     .toLowerCase()
@@ -3526,6 +3595,7 @@ function normalizeComparable(value) {
     .trim()
 }
 
+// Результат проверки пункта от модели.
 function pointAiResult(question, point) {
   return (question?.pointResults || []).find(
     (result) => Number(result.position) === Number(point?.position),
@@ -3544,6 +3614,7 @@ function pointAiEvidence(question, point) {
   return pointAiResult(question, point)?.evidence || ''
 }
 
+// Есть ли цитата пункта в ответе.
 function pointIsHit(question, point) {
   const answer = normalizeComparable(question?.answer)
   const quote = normalizeComparable(point?.quote)
@@ -3553,15 +3624,12 @@ function pointIsHit(question, point) {
   return answer.includes(quote)
 }
 
+// Код оценки попытки.
 function attemptGrade(attempt) {
   return attempt?.grade_code || attempt?.gradeCode || attempt?.result?.gradeCode || null
 }
 
-/*
-|--------------------------------------------------------------------------
-| Жизненный цикл
-|--------------------------------------------------------------------------
-*/
+// Жизненный цикл страницы.
 onMounted(async () => {
   themeMode.value = preferredTheme()
   detectVoiceSupport()
@@ -3584,6 +3652,7 @@ onMounted(async () => {
   }
 })
 
+// Останавливает таймеры и слушатели при уходе со страницы.
 onBeforeUnmount(() => {
   stopAutoRefresh()
   stopExamClock()
@@ -6867,9 +6936,8 @@ textarea {
   resize: vertical;
 }
 
-/* Базовые (primary) кнопки — всё, что не является специальным контролом.
-   :where() даёт нулевую специфичность, поэтому обычные классы ниже могут
-   переопределять вид без !important. */
+/* Базовые кнопки: :where() даёт нулевую специфичность, поэтому классы ниже
+   переопределяют вид без !important. */
 button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(.icon-button):not(.link-button):not(.attempt-card):not(.nav-cell):not(.log-toggle)) {
   min-height: 44px;
   padding: 10px 15px;
@@ -7154,11 +7222,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   transition: transform 150ms ease;
 }
 
-/*
-|--------------------------------------------------------------------------
-| Экран экзамена
-|--------------------------------------------------------------------------
-*/
+/* Экран экзамена. */
 .exam-shell {
   display: grid;
   gap: 16px;
@@ -7682,11 +7746,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   white-space: pre-wrap;
 }
 
-/*
-|--------------------------------------------------------------------------
-| Результаты
-|--------------------------------------------------------------------------
-*/
+/* Результаты. */
 .filter-bar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
@@ -7777,11 +7837,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   font-size: 11px;
 }
 
-/*
-|--------------------------------------------------------------------------
-| Попытки
-|--------------------------------------------------------------------------
-*/
+/* Попытки. */
 .results-note {
   max-width: 760px;
   margin: -4px 0 16px;
@@ -8203,11 +8259,7 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
   }
 }
 
-/*
-|--------------------------------------------------------------------------
-| Низкий ландшафт (телефон повёрнут): экономим вертикаль.
-|--------------------------------------------------------------------------
-*/
+/* Низкий ландшафт (телефон повёрнут): экономим вертикаль. */
 @media (orientation: landscape) and (max-height: 540px) {
   .page {
     padding-top: 10px;
@@ -8268,13 +8320,8 @@ html:has(.page.theme-ritg.theme-dark) body {
   background: #000;
 }
 
-/*
-|--------------------------------------------------------------------------
-| RITG: визуальные настройки под Android (BrandUi.kt)
-|--------------------------------------------------------------------------
-| Shape: кнопки-капсулы, поля 14, карточки 20; заголовки секций с
-| короткой чертой; navy-баннер каталога и центрированная auth-шапка.
-*/
+/* RITG: визуальные настройки под Android (BrandUi.kt): кнопки-капсулы,
+   поля 14, карточки 20. */
 .page.theme-ritg {
   color-scheme: light;
 }

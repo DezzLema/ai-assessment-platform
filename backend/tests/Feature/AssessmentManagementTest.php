@@ -8,16 +8,13 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/**
- * Удаление теста из веб-админки.
- *
- * Тест удаляется вместе с содержимым, включая попытки студентов: админка
- * предупреждает об этом в подтверждении, а тест по умолчанию не удаляется.
- */
+// Удаление теста из веб-админки: вместе с содержимым и попытками студентов.
+// Тест по умолчанию удалить нельзя.
 class AssessmentManagementTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Удаление теста забирает и попытки студентов
     public function test_admin_deletes_assessment_with_attempts_and_their_results(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -50,11 +47,12 @@ class AssessmentManagementTest extends TestCase
             ->assertJsonPath('archived', false)
             ->assertJsonPath('message', 'Тест удалён.');
 
-        // Тест удалён (soft delete), попытка и её результат — тоже.
+        // Тест в soft delete, попытка и её результат удалены
         $this->assertSoftDeleted('assessments', ['id' => $assessment->id]);
         $this->assertDatabaseMissing('assessment_attempts', ['id' => $attempt->id]);
     }
 
+    // Тест без попыток удаляется целиком
     public function test_admin_deletes_assessment_without_attempts(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -78,6 +76,7 @@ class AssessmentManagementTest extends TestCase
         $this->assertSoftDeleted('assessments', ['id' => $assessment->id]);
     }
 
+    // Тест по умолчанию удалить нельзя
     public function test_admin_cannot_delete_default_assessment(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -105,6 +104,7 @@ class AssessmentManagementTest extends TestCase
         ]);
     }
 
+    // Пользователь с ролью
     private function createUserWithRole(string $role): User
     {
         $user = User::factory()->create();

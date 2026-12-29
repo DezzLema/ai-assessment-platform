@@ -21,9 +21,7 @@ import ru.ritg.assessmentvt.ui.viewmodels.SubjectTestsData
 import ru.ritg.assessmentvt.ui.viewmodels.MainViewModel
 import ru.ritg.assessmentvt.ui.viewmodels.UiState
 
-/**
- * Экран предмета: все тесты, которые лежат в этой папке.
- */
+// Экран предмета: все тесты, которые лежат в этой папке.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SubjectTestsScreen(

@@ -14,10 +14,7 @@ use Throwable;
 
 /**
  * Нарезка загруженного материала на фрагменты для ИИ.
- *
- * Выполняется в очереди: большие PDF обрабатываются десятки секунд, и
- * синхронный ответ обрывался у Android по read-timeout (45 с) — приложение
- * показывало «нет подключения к серверу», хотя файл уже был принят.
+ * Выполняется в очереди: большие PDF обрабатываются долго.
  */
 class PrepareMaterialJob implements ShouldQueue
 {
@@ -32,6 +29,7 @@ class PrepareMaterialJob implements ShouldQueue
     ) {
     }
 
+    // Отдаёт файл ai-agent и перезаписывает кусочки материала.
     public function handle(AiAgentClient $aiAgent): void
     {
         if (! (bool) config('mobile.prepare_materials_with_ai', false)) {

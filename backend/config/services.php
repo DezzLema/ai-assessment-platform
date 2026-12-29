@@ -2,18 +2,6 @@
 
 return [
 
-    /*
-    |--------------------------------------------------------------------------
-    | Third Party Services
-    |--------------------------------------------------------------------------
-    |
-    | This file is for storing the credentials for third party services such
-    | as Mailgun, Postmark, AWS and more. This file provides the de facto
-    | location for this type of information, allowing packages to have
-    | a conventional file to locate each service.
-    |
-    */
-
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],
@@ -39,19 +27,16 @@ return [
         'base_url' => env('AI_AGENT_URL', 'http://ai-agent:8100'),
         'token' => env('AI_AGENT_TOKEN'),
         'timeout' => (int) env('AI_AGENT_TIMEOUT', 1800),
-        // Планирование генерации: те же значения, что в ai-agent/config.py.
+        // Планирование генерации, значения должны совпадать с ai-agent/config.py
         'questions_per_chunk' => (int) env('AI_QUESTIONS_PER_CHUNK', 3),
         'chars_per_question' => (int) env('AI_CHARS_PER_QUESTION', 600),
         'workers' => (int) env('AI_WORKERS', 4),
-        // Сколько секунд фоновой задаче можно добирать вопросы по новым фрагментам.
+        // Сколько секунд фоновая задача может добирать вопросы по новым фрагментам
         'job_budget_seconds' => (int) env('AI_JOB_BUDGET_SECONDS', 900),
     ],
 
-    /*
-     * Облачная модель (OpenAI-совместимый API). Ключ задаётся только в .env
-     * (`LLM_API_KEY`), чтобы развёртывание не требовало ручных действий, и в
-     * интерфейсе админки не вводится.
-     */
+    // Облачная модель с OpenAI-совместимым API. Ключ задаётся только в .env,
+    // через LLM_API_KEY, в админке его нет.
     'llm' => [
         'api_url' => env('LLM_API_URL', 'https://api.deepseek.com'),
         'api_key' => env('LLM_API_KEY'),

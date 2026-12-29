@@ -14,14 +14,13 @@ use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/**
- * Связка с ai-agent: генерация вопросов по материалу и оценка ответов
- * без ключевых пунктов (docs/exam-flow.md §3).
- */
+// Связка с ai-agent: генерация вопросов по материалу и оценка ответов
+// без ключевых пунктов (docs/exam-flow.md §3).
 class AiAssessmentFlowTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Отключаем троттлинг и CSRF, Origin ставим как у веба
     protected function setUp(): void
     {
         parent::setUp();
@@ -31,6 +30,7 @@ class AiAssessmentFlowTest extends TestCase
         $this->withHeader('Origin', 'http://localhost:3000');
     }
 
+    // Старт генерирует вопрос по материалу и сохраняет снимок
     public function test_start_generates_and_snapshots_question_from_material(): void
     {
         $user = User::factory()->create();
@@ -98,10 +98,11 @@ class AiAssessmentFlowTest extends TestCase
             'source' => 'generated',
         ]);
 
-        // Генерированный вопрос не обязан попадать в банк.
+        // Генерированный вопрос не обязан попадать в банк
         $this->assertDatabaseCount('questions', 0);
     }
 
+    // Без подходящих фрагментов старт падает
     public function test_start_fails_if_no_eligible_material_chunk_exists(): void
     {
         $user = User::factory()->create();
@@ -123,6 +124,7 @@ class AiAssessmentFlowTest extends TestCase
         $this->assertDatabaseCount('assessment_attempts', 0);
     }
 
+    // Недоступный ai-agent даёт ошибку ai_unavailable
     public function test_start_returns_ai_unavailable_when_service_is_down(): void
     {
         $user = User::factory()->create();
@@ -147,6 +149,7 @@ class AiAssessmentFlowTest extends TestCase
             ->assertJsonPath('code', 'ai_unavailable');
     }
 
+    // Ответ без ключевых пунктов проверяет ИИ
     public function test_answer_without_points_is_graded_by_ai(): void
     {
         $user = User::factory()->create();
@@ -189,6 +192,7 @@ class AiAssessmentFlowTest extends TestCase
             ->assertJsonPath('data.needsReview', false);
     }
 
+    // Ошибка ИИ помечает ответ на проверку, запрос не падает
     public function test_ai_failure_marks_answer_for_review_instead_of_failing_request(): void
     {
         $user = User::factory()->create();
@@ -229,6 +233,7 @@ class AiAssessmentFlowTest extends TestCase
         );
     }
 
+    // Повторный ответ перезаписывает прежний балл
     public function test_repeated_answer_overwrites_previous_score(): void
     {
         $user = User::factory()->create();
@@ -272,6 +277,7 @@ class AiAssessmentFlowTest extends TestCase
         $this->assertDatabaseCount('attempt_questions', 1);
     }
 
+    // Вердикты по пунктам сохраняются и возвращаются
     public function test_ai_point_verdicts_are_saved_and_returned_with_the_answer(): void
     {
         $user = User::factory()->create();
@@ -341,6 +347,7 @@ class AiAssessmentFlowTest extends TestCase
             ->assertJsonPath('data.questions.0.pointResults.1.status', 'partial');
     }
 
+    // Отсутствующие вердикты не выдумываются
     public function test_missing_ai_point_verdicts_are_not_invented(): void
     {
         $user = User::factory()->create();
@@ -388,6 +395,7 @@ class AiAssessmentFlowTest extends TestCase
             ]);
     }
 
+    // Фолбэк и пропуск не портят результаты по пунктам
     public function test_deterministic_fallback_and_skip_keep_point_results_honest(): void
     {
         $user = User::factory()->create();
@@ -439,6 +447,7 @@ class AiAssessmentFlowTest extends TestCase
     /**
      * @param  array<string, mixed>  $overrides
      */
+    // Предмет с настройками по умолчанию
     private function createSubject(array $overrides = []): Subject
     {
         return Subject::create(array_merge([

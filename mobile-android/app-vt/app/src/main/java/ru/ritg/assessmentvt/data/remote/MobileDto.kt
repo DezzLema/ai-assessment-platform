@@ -2,10 +2,7 @@ package ru.ritg.assessmentvt.data.remote
 
 import kotlinx.serialization.Serializable
 
-/**
- * DTO мобильного API. Имена совпадают с Laravel-ответами (camelCase),
- * ID — UUID-строки, даты — ISO-8601 UTC.
- */
+// DTO мобильного API. Имена как в ответах Laravel, ID - UUID-строки, даты - ISO-8601 UTC.
 
 @Serializable
 data class UserDto(
@@ -80,7 +77,7 @@ data class SubjectDto(
     val createdAt: String? = null,
     val updatedAt: String? = null,
     val questions: List<QuestionDto> = emptyList(),
-    /** Все тесты предмета: админка показывает их списком. */
+    // Все тесты предмета: админка показывает их списком.
     val assessments: List<AssessmentDto> = emptyList()
 )
 
@@ -132,7 +129,7 @@ data class AiModelDto(
 data class AiSettingDto(
     val purpose: String,
     val modelCode: String,
-    /** Может быть объектом или пустым массивом — сервер не гарантирует форму. */
+    // Может быть объектом или пустым массивом, сервер не гарантирует форму.
     val parameters: kotlinx.serialization.json.JsonElement? = null
 )
 
@@ -179,7 +176,7 @@ data class AttemptMessageDto(
     val createdAt: String? = null
 )
 
-/** Вопрос внутри попытки: серверный балл и комментарий модели по этому ответу. */
+// Вопрос внутри попытки: балл и комментарий модели по этому ответу.
 @Serializable
 data class AttemptQuestionDto(
     val position: Int = 0,
@@ -190,7 +187,7 @@ data class AttemptQuestionDto(
     val answer: String? = null,
     val score: Double? = null,
     val feedback: String? = null,
-    /** Решение ИИ по каждому ключевому пункту: full/partial/none + цитата из ответа. */
+    // Решение ИИ по каждому ключевому пункту: full/partial/none и цитата из ответа.
     val pointResults: List<AttemptPointResultDto> = emptyList()
 )
 
@@ -227,7 +224,7 @@ data class AttemptDto(
     val needsReview: Boolean = false,
     val source: String = "android",
     val result: kotlinx.serialization.json.JsonObject? = null,
-    /** Сервер пересчитал ответы и вернул балл/комментарий по каждому вопросу. */
+    // Сервер пересчитал ответы и вернул балл с комментарием по каждому вопросу.
     val questions: List<AttemptQuestionDto> = emptyList(),
     val messages: List<AttemptMessageDto> = emptyList()
 )
@@ -266,13 +263,9 @@ data class QuestionResponse(val data: QuestionDto)
 @Serializable
 data class QuestionsResponse(val data: List<QuestionDto> = emptyList())
 
-/**
- * Задание фоновой генерации вопросов: `jobId` приходит из ответа 202 на старт,
- * дальше по нему опрашивается прогресс (`status`, `requested`, `created`, `skipped`, `error`).
- *
- * `created` — новые вопросы, `skipped` — повторы, уже имевшиеся в банке.
- * Все счётчики необязательны: старые сборки сервера могут не присылать `skipped`.
- */
+// Задание фоновой генерации: jobId приходит в ответе 202 на старт, дальше по нему
+// опрашиваем прогресс. created - новые вопросы, skipped - уже бывшие в банке.
+// Счётчики необязательны: старые сборки сервера могут не присылать skipped.
 @Serializable
 data class GenerationJobDto(
     val jobId: String,

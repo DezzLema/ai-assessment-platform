@@ -16,10 +16,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
- * Статистика по попыткам (docs/exam-flow.md §4.5).
- *
- * Форма ответа фиксирована контрактом: totals / subjects / students.
- * Учитываются завершённые попытки (`graded` и унаследованный `completed`).
+ * Статистика по попыткам. Считаем только завершённые: graded и completed.
  */
 class AdminStatsController extends Controller
 {
@@ -29,6 +26,7 @@ class AdminStatsController extends Controller
 
     public function __construct(private AttemptScoringService $scoring) {}
 
+    // Сводка по попыткам с учётом фильтров.
     public function __invoke(Request $request): JsonResponse
     {
         $this->ensureManager($request);
@@ -94,6 +92,8 @@ class AdminStatsController extends Controller
     }
 
     /**
+     * Общие цифры: попытки, студенты, средний процент, распределение оценок.
+     *
      * @param  Collection<int, AssessmentAttempt>  $attempts
      * @return array<string, mixed>
      */
@@ -127,6 +127,8 @@ class AdminStatsController extends Controller
     }
 
     /**
+     * Разбивка по предметам.
+     *
      * @param  Collection<int, AssessmentAttempt>  $attempts
      * @return list<array<string, mixed>>
      */
@@ -158,6 +160,8 @@ class AdminStatsController extends Controller
     }
 
     /**
+     * Разбивка по направлениям.
+     *
      * @param  Collection<int, AssessmentAttempt>  $attempts
      * @return list<array<string, mixed>>
      */
@@ -188,6 +192,7 @@ class AdminStatsController extends Controller
             ->all();
     }
 
+    // Разбивка по студентам.
     private function students($attempts): array
     {
         return $attempts
@@ -223,13 +228,14 @@ class AdminStatsController extends Controller
             ->all();
     }
 
+    // Оценка попытки: сохранённая или посчитанная по проценту.
     private function gradeCode(AssessmentAttempt $attempt): string
     {
         if (is_string($attempt->grade_code) && $attempt->grade_code !== '') {
             return $attempt->grade_code;
         }
 
-        // Попытка ждёт ручной проверки: оценка ещё не выставлена, не считаем её двойкой.
+        // Пока ответ на проверке, оценку не выставляем.
         if ($attempt->needs_review && $attempt->percent === null) {
             return '';
         }
@@ -241,6 +247,8 @@ class AdminStatsController extends Controller
     }
 
     /**
+     * Ищет id по UUID или числовому значению.
+     *
      * @param  class-string  $model
      */
     private function resolveId(string $model, string $value, string $uuidColumn): ?int

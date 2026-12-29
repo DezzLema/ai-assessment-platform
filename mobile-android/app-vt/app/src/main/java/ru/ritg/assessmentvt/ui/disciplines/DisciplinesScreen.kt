@@ -26,9 +26,7 @@ import ru.ritg.assessmentvt.data.model.SubjectFolder
 import ru.ritg.assessmentvt.ui.viewmodels.MainViewModel
 import ru.ritg.assessmentvt.ui.viewmodels.UiState
 
-/**
- * Главный экран студента: предметы-папки. Внутрь папки ведёт экран с тестами.
- */
+// Главный экран студента: предметы-папки, внутрь ведёт экран с тестами.
 @Composable
 fun DisciplinesScreen(
     onSubjectClick: (String) -> Unit,
@@ -92,6 +90,7 @@ fun DisciplinesScreen(
     }
 }
 
+// Карточка предмета-папки с числом тестов.
 @Composable
 fun SubjectFolderCard(subject: SubjectFolder, onClick: () -> Unit) {
     Card(
@@ -151,7 +150,8 @@ fun SubjectFolderCard(subject: SubjectFolder, onClick: () -> Unit) {
     }
 }
 
-/** Карточка теста внутри предмета. */
+// Карточка теста внутри предмета.
+// Карточка теста с дедлайном и лучшим результатом.
 @Composable
 fun DisciplineCard(discipline: Discipline, onClick: () -> Unit) {
     Card(

@@ -5,14 +5,13 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 
-/**
- * Коды подтверждения, документы и согласия, токены и запросы на удаление аккаунта.
- * Журналы здесь append-only: update разрешён только для служебных полей кода.
- */
+// Коды подтверждения, токены, юридические документы и согласия,
+// запросы на удаление аккаунта. Журналы только дополняются,
+// обновлять можно лишь служебные поля кода.
 @Dao
 interface AccessDao {
 
-    // --- Коды подтверждения ---
+    // Коды подтверждения почты.
 
     @Insert
     suspend fun insertCode(code: VerificationCodeEntity)
@@ -36,7 +35,7 @@ interface AccessDao {
     @Query("DELETE FROM verification_codes WHERE createdAt < :before")
     suspend fun deleteCodesCreatedBefore(before: Long)
 
-    // --- Токены мобильного API ---
+    // Токены мобильного API.
 
     @Insert
     suspend fun insertToken(token: PersonalAccessTokenEntity)
@@ -47,7 +46,7 @@ interface AccessDao {
     @Query("SELECT * FROM personal_access_tokens WHERE tokenHash = :tokenHash AND revokedAt IS NULL LIMIT 1")
     suspend fun findByTokenHash(tokenHash: String): PersonalAccessTokenEntity?
 
-    // --- Юридические документы и согласия ---
+    // Юридические документы и согласия.
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertLegalDocument(document: LegalDocumentEntity)
@@ -74,7 +73,7 @@ interface AccessDao {
     @Query("SELECT * FROM user_consents WHERE userId = :userId")
     suspend fun consentsForUser(userId: String): List<UserConsentEntity>
 
-    // --- Удаление аккаунта ---
+    // Удаление аккаунта.
 
     @Insert
     suspend fun insertDeletionRequest(request: AccountDeletionRequestEntity)

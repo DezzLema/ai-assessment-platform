@@ -5,11 +5,11 @@ namespace App\Models\Concerns;
 use Illuminate\Support\Str;
 
 /**
- * Публичный UUID записи. Именно он используется в API и в мобильном клиенте,
- * чтобы Android мог создавать записи офлайн, а сервер принимал их идемпотентно.
+ * Публичный UUID записи: по нему работают API и мобильный клиент.
  */
 trait HasExternalId
 {
+    // UUID генерируем сами, если клиент его не передал.
     protected static function bootHasExternalId(): void
     {
         static::creating(function (self $model): void {

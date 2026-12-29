@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.sp
 import ru.ritg.assessmentvt.data.local.DirectionEntity
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Регистрация студента: ФИО, направление, почта, пароль и согласие.
 @Composable
 fun RegisterScreen(
     directions: List<DirectionEntity>,

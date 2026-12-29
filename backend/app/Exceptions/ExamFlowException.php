@@ -5,11 +5,7 @@ namespace App\Exceptions;
 use RuntimeException;
 
 /**
- * Ожидаемая ошибка экзаменационного потока с машинным кодом.
- *
- * Веб-клиент получает `{message, code}`, мобильный — `{code, message, details}`.
- * Коды: window_closed, attempts_exhausted, no_questions, ai_unavailable,
- * already_completed, not_owner, attempt_expired.
+ * Ожидаемая ошибка сценария экзамена с машинным кодом для клиента.
  */
 class ExamFlowException extends RuntimeException
 {

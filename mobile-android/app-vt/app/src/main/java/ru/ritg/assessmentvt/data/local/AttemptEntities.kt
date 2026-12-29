@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** Попытки и прогресс — раздел 4.4 docs/database-schema.md. */
+// Попытки и прогресс по вопросам.
 
 @Entity(
     tableName = "attempts",
@@ -56,13 +56,13 @@ data class AttemptEntity(
     @PrimaryKey val id: String = newId(),
     val assessmentId: String,
     val userId: String,
-    /** С 1, уникально в рамках «студент + тест». */
+    // С 1, уникально в рамках пары студент и тест.
     val attemptNumber: Int,
-    /** Идемпотентность повторного старта с мобильного клиента. */
+    // Идемпотентность повторного старта с телефона.
     val clientAttemptId: String? = null,
     val status: AttemptStatus = AttemptStatus.IN_PROGRESS,
     val startedAt: Long,
-    /** Серверный дедлайн попытки; клиент его не продлевает. */
+    // Дедлайн попытки с сервера, клиент его не продлевает.
     val expiresAt: Long,
     val submittedAt: Long? = null,
     val finishedAt: Long? = null,
@@ -77,7 +77,7 @@ data class AttemptEntity(
     val gradingPromptVersionId: String? = null,
     val ip: String? = null,
     val userAgent: String? = null,
-    /** Когда попытка успешно отправлена на сервер; null — ещё не отправлена. */
+    // Когда попытка ушла на сервер; null - ещё не отправлена.
     val syncedAt: Long? = null,
     val createdAt: Long = nowMillis(),
     val updatedAt: Long = nowMillis()
@@ -110,11 +110,11 @@ data class AttemptQuestionEntity(
     val attemptId: String,
     val questionId: String? = null,
     val position: Int,
-    /** Снимок вопроса на момент старта: правка банка не меняет старую попытку. */
+    // Снимок вопроса на момент старта: правка банка старую попытку не меняет.
     val questionTextSnapshot: String,
     val questionTypeSnapshot: QuestionType = QuestionType.OPEN,
     val maxScoreSnapshot: Double = 1.0,
-    /** JSON-массив {position, text, quote, weight}. */
+    // JSON-массив {position, text, quote, weight}.
     val pointsSnapshot: String = "[]",
     val firstViewedAt: Long? = null,
     val lastViewedAt: Long? = null,
@@ -163,7 +163,7 @@ data class AttemptAnswerEntity(
     val status: AnswerStatus = AnswerStatus.NOT_ANSWERED,
     val answeredAt: Long? = null,
     val timeSpentSeconds: Int? = null,
-    /** Увеличивается при каждой правке ответа. */
+    // Увеличивается при каждой правке ответа.
     val revision: Int = 1,
     val createdAt: Long = nowMillis(),
     val updatedAt: Long = nowMillis()

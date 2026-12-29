@@ -26,6 +26,7 @@ data class BottomNavItem(
     val route: String
 )
 
+// Нижняя навигация: дисциплины и профиль.
 @Composable
 fun MainScreen(
     onSubjectClick: (String) -> Unit,

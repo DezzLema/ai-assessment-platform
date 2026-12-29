@@ -56,6 +56,8 @@ class AssessmentAttempt extends Model
     }
 
     /**
+     * Пользователь, который проходит тест.
+     *
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo
@@ -64,6 +66,8 @@ class AssessmentAttempt extends Model
     }
 
     /**
+     * Предмет попытки.
+     *
      * @return BelongsTo<Subject, $this>
      */
     public function subject(): BelongsTo
@@ -72,6 +76,8 @@ class AssessmentAttempt extends Model
     }
 
     /**
+     * Тест, по которому идёт попытка.
+     *
      * @return BelongsTo<Assessment, $this>
      */
     public function assessment(): BelongsTo
@@ -80,6 +86,8 @@ class AssessmentAttempt extends Model
     }
 
     /**
+     * Сообщения попытки в порядке добавления.
+     *
      * @return HasMany<AttemptMessage, $this>
      */
     public function messages(): HasMany
@@ -93,19 +101,22 @@ class AssessmentAttempt extends Model
     }
 
     /**
-     * Попытка активна, пока now < expires_at; без срока — бессрочно.
+     * Время вышло: сейчас уже позже expires_at.
      */
     public function isExpired(): bool
     {
         return $this->expires_at !== null && $this->expires_at->getTimestamp() <= now()->getTimestamp();
     }
 
+    // Идёт и ещё не просрочена.
     public function isActive(): bool
     {
         return $this->isInProgress() && ! $this->isExpired();
     }
 
     /**
+     * Вопросы попытки по порядку.
+     *
      * @return HasMany<AttemptQuestion, $this>
      */
     public function questions(): HasMany

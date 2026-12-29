@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\UserManagementController;
 use App\Models\Direction;
 use Illuminate\Support\Facades\Route;
 
+// Проверка живости сервиса
 Route::get('/health', function () {
     return response()->json([
         'status' => 'ok',
@@ -26,6 +27,7 @@ Route::get('/health', function () {
     ]);
 });
 
+// Направления для формы регистрации, доступны без входа
 Route::get('/directions', function () {
     return response()->json([
         'data' => Direction::query()
@@ -46,20 +48,13 @@ Route::middleware('throttle:5,1')->post(
     [RegistrationController::class, 'verify']
 );
 
-/*
-|--------------------------------------------------------------------------
-| Мобильный клиент (Android/iOS)
-|--------------------------------------------------------------------------
-| Bearer-токены Sanctum. Формат ответов: {"data": ...} либо
-| {"code", "message", "details"}. ID — публичные UUID.
-*/
+// Мобильный клиент (Android/iOS): Bearer-токены Sanctum, ID — публичные UUID
 Route::prefix('mobile')->group(function (): void {
     Route::middleware('throttle:10,1')->post('/auth/login', [MobileAuthController::class, 'login']);
     Route::middleware('throttle:3,1')->post('/auth/register/request-code', [MobileAuthController::class, 'requestCode']);
     Route::middleware('throttle:5,1')->post('/auth/register/verify', [MobileAuthController::class, 'verify']);
 
-    // Справочник направлений нужен до входа: в мобильном API id — UUID,
-    // веб-маршрут /api/directions отдаёт внутренние целые id.
+    // Справочник направлений нужен до входа, в мобильном API id — UUID
     Route::get('/directions', [MobileBootstrapController::class, 'directions']);
 
     Route::middleware('auth:sanctum')->group(function (): void {
@@ -76,7 +71,7 @@ Route::prefix('mobile')->group(function (): void {
         Route::get('/subjects/{subjectExternalId}/questions', [MobileSubjectController::class, 'subjectQuestions']);
         Route::get('/subjects/{subjectExternalId}/materials', [MobileMaterialController::class, 'indexForSubject']);
 
-        // Серверный экзамен: вопросы и баллы считает сервер.
+        // Экзамен на сервере: вопросы и баллы считает сервер
         Route::post('/attempts/start', [MobileAttemptController::class, 'start'])
             ->middleware('throttle:30,1');
 
@@ -97,7 +92,7 @@ Route::prefix('mobile')->group(function (): void {
         Route::get('/ai', [MobileAiController::class, 'index']);
         Route::patch('/ai/settings', [MobileAiController::class, 'updateSetting']);
 
-        // Админ/преподаватель.
+        // Админ и преподаватель
         Route::prefix('admin')->group(function (): void {
             Route::get('/stats', AdminStatsController::class);
             Route::get('/users', [MobileUserController::class, 'index']);
@@ -137,6 +132,7 @@ Route::prefix('mobile')->group(function (): void {
     });
 });
 
+// Веб-админка и веб-клиент
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/admin/subjects', [SubjectController::class, 'index']);
     Route::post('/admin/subjects', [SubjectController::class, 'store']);
@@ -170,7 +166,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/subjects/{subject}/attempts', [AssessmentAttemptController::class, 'store'])
         ->middleware('throttle:30,1');
 
-    // Выгрузка объявлена раньше карточки, чтобы `export` не попал в {attemptId}.
+    // Выгрузку объявляем раньше карточки, чтобы export не попал в {attemptId}
     Route::get('/attempts/export', [AssessmentAttemptController::class, 'export']);
     Route::get('/attempts', [AssessmentAttemptController::class, 'index']);
     Route::get('/attempts/{attemptId}', [AssessmentAttemptController::class, 'show']);

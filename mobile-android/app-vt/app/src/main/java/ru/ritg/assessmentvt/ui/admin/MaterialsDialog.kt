@@ -35,6 +35,7 @@ private val MATERIAL_MIME_TYPES = arrayOf(
     "text/plain"
 )
 
+// Диалог материалов предмета: список, загрузка и удаление файлов.
 @Composable
 fun MaterialsDialog(
     subject: SubjectCard,

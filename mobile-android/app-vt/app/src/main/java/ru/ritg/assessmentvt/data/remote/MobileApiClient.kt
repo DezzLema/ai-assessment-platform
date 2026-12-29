@@ -9,7 +9,7 @@ import retrofit2.Retrofit
 import ru.ritg.assessmentvt.BuildConfig
 import java.util.concurrent.TimeUnit
 
-/** Единая JSON-конфигурация клиента: сервер может добавлять поля без поломки приложения. */
+// Общая JSON-конфигурация: сервер может добавлять поля без поломки приложения.
 val MobileJson: Json = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
@@ -20,6 +20,7 @@ val MobileJson: Json = Json {
 class MobileApiFactory(
     private val tokenStore: TokenStore
 ) {
+    // Собирает Retrofit с авторизацией и своими таймаутами.
     fun create(): MobileApi {
         val logging = HttpLoggingInterceptor().apply {
             level = if (BuildConfig.DEBUG) {
@@ -45,12 +46,8 @@ class MobileApiFactory(
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
-            /*
-             * Генерация вопросов и проверка ответов моделью занимают минуты.
-             * Для этих путей поднимаем таймаут чтения, чтобы клиент не обрывал
-             * соединение раньше, чем сервер закончит: генерация (`.../questions/generate`),
-             * загрузка снимка попытки, ответ на вопрос и завершение попытки.
-             */
+            // Генерация вопросов и проверка ответов моделью занимают минуты,
+            // для этих путей поднимаем таймаут чтения, чтобы клиент не рвал соединение.
             .addInterceptor { chain ->
                 val request = chain.request()
                 if (RequestTimeouts.requiresLongReadTimeout(

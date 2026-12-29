@@ -3,15 +3,12 @@
 use App\Models\PromptTemplate;
 use Illuminate\Database\Migrations\Migration;
 
-/**
- * Подтягивает активный промпт генерации вопросов к последней модели
- * ветки feature/ai-agent (коммит 2a368cbe5534b6df3a9629e4038ef000752971bb).
- *
- * Без этой миграции в базе оставалась старая короткая инструкция, и она
- * перекрывала полный GENERATION_SYSTEM из ai-agent/engine/prompts.py.
- */
+// Подтягивает промпт генерации вопросов из database/prompts. Без этого в базе
+// оставалась старая короткая инструкция и перекрывала GENERATION_SYSTEM
+// из ai-agent/engine/prompts.py.
 return new class extends Migration
 {
+    // Создаём новую активную версию промпта, если текст отличается
     public function up(): void
     {
         $path = database_path('prompts/question_generation.txt');
@@ -56,8 +53,8 @@ return new class extends Migration
         ]);
     }
 
+    // Откат не нужен: история версий остаётся, промпт меняется вручную
     public function down(): void
     {
-        // История версий сохраняется, откат промпта выполняется вручную.
     }
 };

@@ -9,16 +9,12 @@ use Illuminate\Support\Collection;
 use Throwable;
 
 /**
- * Проверка ответов и подсчёт итогов попытки (docs/exam-flow.md §3).
- *
- * Если у вопроса есть ключевые пункты — балл считается детерминированно:
- * сумма весов зачтённых пунктов / сумма всех весов × max_score. Только
- * когда пунктов нет, вызывается ИИ-сервис; его недоступность не блокирует
- * попытку, а помечает ответ как «на проверку».
+ * Проверка ответов и подсчёт итогов попытки.
+ * Есть ключевые пункты — считаем по ним, нет — спрашиваем ИИ.
  */
 class AttemptScoringService
 {
-    /** Служебные слова, которые не несут смысла при сверке пунктов. */
+    /** Слова, которые не учитываем при сверке пунктов. */
     private const STOPWORDS = [
         'без', 'более', 'бы', 'был', 'была', 'были', 'было', 'быть', 'в', 'вам',
         'вас', 'весь', 'вот', 'все', 'всегда', 'всего', 'всех', 'вы', 'где', 'да',
@@ -39,9 +35,9 @@ class AttemptScoringService
     public function __construct(private AiAgentClient $aiAgent) {}
 
     /**
-     * Проверить один ответ и записать балл, статус и комментарий.
+     * Проверяет ответ и записывает балл, статус и комментарий.
      *
-     * @param  string  $answer  уже очищенный непустой ответ
+     * @param  string  $answer  очищенный непустой ответ
      */
     public function grade(AttemptQuestion $question, string $answer): AttemptQuestion
     {
@@ -57,12 +53,7 @@ class AttemptScoringService
 
         $points = $question->pointSnapshot();
 
-        /*
-         * Основная проверка — облачная модель: она оценивает каждый ключевой
-         * пункт (full/partial/none) и пишет комментарий студенту. Если ИИ
-         * недоступен, для вопросов с пунктами работает детерминированная
-         * сверка по словам, чтобы ответ не потерялся.
-         */
+        // Сначала пробуем модель, при сбое сверяем ответ с пунктами по словам.
         if ($points !== []) {
             $graded = $this->gradePointsWithAi($question, $answer, $points);
 
@@ -100,7 +91,7 @@ class AttemptScoringService
     }
 
     /**
-     * Проверка ответа по ключевым пунктам силами облачной модели.
+     * Проверяет ответ по ключевым пунктам через модель.
      *
      * @param  list<array{position:int,text:string,quote:?string,weight:float}>  $points
      */
@@ -124,8 +115,8 @@ class AttemptScoringService
         $response = null;
         $lastError = null;
 
-        // Облачный провайдер иногда отвечает 503 на серию запросов подряд.
-        // Повторяем с паузой, чтобы не превращать временный сбой в нулевой балл.
+        // Провайдер иногда отвечает 503 на серию запросов подряд, поэтому
+        // повторяем с паузой.
         for ($attempt = 1; $attempt <= 3; $attempt++) {
             try {
                 $response = $this->aiAgent->gradeAnswer([
@@ -148,8 +139,7 @@ class AttemptScoringService
         if ($lastError !== null || $response === null) {
             report($lastError ?? new \RuntimeException('ИИ не вернул ответ при проверке.'));
 
-            // Не подменяем сбой модели нулём: помечаем ответ как ожидающий
-            // проверки, чтобы студент не получил ложную двойку.
+            // Не ставим ноль из-за сбоя модели, оставляем ответ на проверку.
             $question->forceFill([
                 'score' => null,
                 'feedback' => 'Не удалось автоматически проверить ответ. '
@@ -166,8 +156,7 @@ class AttemptScoringService
             return null;
         }
 
-        // Модель не смогла разобрать ответ — не выдумываем балл, отдаём
-        // детерминированной сверке или помечаем «на проверку».
+        // Модель не разобрала ответ, отдаём его сверке по словам.
         if (($data['needs_review'] ?? false) === true) {
             return null;
         }
@@ -211,8 +200,7 @@ class AttemptScoringService
     }
 
     /**
-     * Оценка без ключевых пунктов — только через ИИ-сервис.
-     * При недоступности ИИ балл остаётся null, попытка требует проверки.
+     * Оценка без ключевых пунктов, только через ИИ.
      */
     private function gradeWithAi(AttemptQuestion $question, string $answer): AttemptQuestion
     {
@@ -254,7 +242,7 @@ class AttemptScoringService
     }
 
     /**
-     * Зафиксировать пропуск: балл 0, ответ очищается.
+     * Отмечает пропуск: балл 0, ответ стирается.
      */
     public function markSkipped(AttemptQuestion $question): AttemptQuestion
     {
@@ -272,7 +260,7 @@ class AttemptScoringService
     }
 
     /**
-     * Пересчитать итоги попытки по её вопросам.
+     * Пересчитывает итоги попытки по её вопросам.
      *
      * @param  bool  $zeroUnanswered  при завершении неотвеченные вопросы дают 0
      */
@@ -305,7 +293,7 @@ class AttemptScoringService
     }
 
     /**
-     * Итоги по набору вопросов без записи в БД.
+     * Считает итоги по набору вопросов без записи в базу.
      *
      * @param  Collection<int, AttemptQuestion>  $questions
      * @return array{earnedPoints: float, maxPoints: float, percent: ?float,
@@ -339,11 +327,8 @@ class AttemptScoringService
             fn (AttemptQuestion $question): bool => $question->needsReview()
         );
 
-        /*
-         * Пока часть ответов не проверена, итоговый процент и оценка были бы
-         * ложными (за непроверенный ответ начислялся ноль). Отдаём null:
-         * клиенты показывают «Ожидает проверки» вместо 0% и двойки.
-         */
+        // Пока есть непроверенные ответы, процент и оценка были бы занижены,
+        // поэтому отдаём null и клиент показывает «Ожидает проверки».
         if ($needsReview && $unscored > 0) {
             return [
                 'earnedPoints' => $earnedPoints,
@@ -366,8 +351,7 @@ class AttemptScoringService
     }
 
     /**
-     * Шкала 5/4/3/2 от процента. `passing_score` задаёт порог «3»
-     * (по умолчанию 60); «4» начинается с 75%, «5» — с 90%.
+     * Оценка 5/4/3/2 по проценту: порог тройки задаёт passing_score.
      */
     public function gradeCode(?float $percent, ?float $passingScore = null): string
     {
@@ -392,11 +376,8 @@ class AttemptScoringService
     }
 
     /**
-     * Сверка ответа с ключевыми пунктами.
-     *
-     * Пункт зачитывается, если в ответе есть достаточное перекрытие
-     * значимых слов (не менее 75%, минимум два слова). Это устойчиво
-     * к падежам, порядку слов, знакам препинания и «ё».
+     * Сверяет ответ с ключевыми пунктами по значимым словам.
+     * Пункт зачтён, если совпало не меньше 75% слов, но не меньше двух.
      *
      * @param  list<array{position:int,text:string,quote:?string,weight:float}>  $points
      * @return array{fraction: float, matchedWeight: float, totalWeight: float,
@@ -424,8 +405,7 @@ class AttemptScoringService
             $pointStems = $this->stems($text);
 
             if ($pointStems === []) {
-                // Пункт без значимых слов не может быть зачтён: он не даёт
-                // проверяемого признака ответа.
+                // В пункте нет значимых слов, зачесть его нечем.
                 $totalWeight += $weight;
                 $missing[] = $position;
 
@@ -464,6 +444,8 @@ class AttemptScoringService
     }
 
     /**
+     * Собирает комментарий по зачтённым пунктам.
+     *
      * @param  array{fraction: float, matchedWeight: float, totalWeight: float,
      *               covered: list<int>, missing: list<int>}  $coverage
      */
@@ -482,7 +464,7 @@ class AttemptScoringService
     }
 
     /**
-     * Значимые основы слов ответа.
+     * Значимые основы слов текста.
      *
      * @return list<string>
      */
@@ -510,6 +492,7 @@ class AttemptScoringService
         return array_values(array_unique($stems));
     }
 
+    // Грубо отбрасывает окончание: для сверки хватает основы слова.
     private function stem(string $word): string
     {
         $length = mb_strlen($word);
@@ -528,7 +511,7 @@ class AttemptScoringService
     }
 
     /**
-     * Нормализация: нижний регистр, «ё» → «е», пунктуация → пробел.
+     * Готовит текст к сверке: нижний регистр, ё на е, пунктуация на пробел.
      */
     private function normalize(string $text): string
     {
@@ -540,7 +523,7 @@ class AttemptScoringService
     }
 
     /**
-     * Утилита для внешних вызовов: разбор пунктов банка в снимок.
+     * Превращает пункты банка в снимок для попытки.
      *
      * @param  iterable<int, QuestionPoint>  $points
      * @return list<array{position:int,text:string,quote:?string,weight:float}>

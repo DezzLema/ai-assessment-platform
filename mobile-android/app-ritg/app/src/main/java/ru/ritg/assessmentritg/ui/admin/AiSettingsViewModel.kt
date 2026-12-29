@@ -32,13 +32,8 @@ data class AiSettingsUiState(
     val status: String? = null
 )
 
-/**
- * Настройки ИИ.
- *
- * Список моделей и выбранная модель приходят с сервера (bootstrap/`GET /api/mobile/ai`),
- * смена модели уходит на сервер (`PATCH /api/mobile/ai/settings`). Приложение не хранит
- * ни адреса модели, ни ключа API: модель работает в облаке, ключ живёт на сервере.
- */
+// Настройки ИИ.
+// Модели приходят с сервера и меняются на сервере, локально только зеркало.
 @HiltViewModel
 class AiSettingsViewModel @Inject constructor(
     private val repository: AiSettingsRepository,
@@ -90,6 +85,7 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
+    // Перечитывает модели и выбранные значения из БД.
     private suspend fun refreshFromDatabase() {
         val models = aiDao.activeModels().map { model ->
             AiModelInfo(
@@ -117,11 +113,13 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
+    // Подпись модели по провайдеру и ключу.
     private fun describe(provider: String, modelKey: String): String = listOf(provider, modelKey)
         .filter { it.isNotBlank() }
         .joinToString(" · ")
         .ifBlank { "Модель на сервере" }
 
+    // Выбирает модель генерации вопросов.
     fun setGenerationModel(modelCode: String) {
         viewModelScope.launch {
             if (!saveOnServer(AiPurpose.GENERATION, modelCode)) return@launch
@@ -135,6 +133,7 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
+    // Выбирает модель проверки ответов.
     fun setEvaluationModel(modelCode: String) {
         viewModelScope.launch {
             if (!saveOnServer(AiPurpose.EVALUATION, modelCode)) return@launch

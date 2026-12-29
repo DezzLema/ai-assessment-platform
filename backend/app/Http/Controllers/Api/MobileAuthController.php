@@ -18,12 +18,11 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Вход и регистрация мобильного клиента.
- *
- * В отличие от веб-версии, Android получает bearer-токен Sanctum:
- * cookie-сессии в приложении не используются.
+ * Вместо cookie Android получает bearer-токен Sanctum.
  */
 class MobileAuthController extends Controller
 {
+    // Вход по паролю: считает неудачные попытки и выдаёт токен.
     public function login(Request $request, AuditLogger $audit): JsonResponse
     {
         $validated = $request->validate([
@@ -86,11 +85,13 @@ class MobileAuthController extends Controller
         ]);
     }
 
+    // Текущий пользователь.
     public function me(Request $request): JsonResponse
     {
         return response()->json(['data' => MobilePresenter::user($request->user())]);
     }
 
+    // Правит ФИО и направление в своём профиле.
     public function updateProfile(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -124,6 +125,7 @@ class MobileAuthController extends Controller
         return response()->json(['data' => MobilePresenter::user($user->refresh())]);
     }
 
+    // Удаляет текущий токен.
     public function logout(Request $request): JsonResponse
     {
         $request->user()?->currentAccessToken()?->delete();
@@ -131,6 +133,7 @@ class MobileAuthController extends Controller
         return response()->json(['message' => 'Вы вышли из системы.']);
     }
 
+    // Присылает код подтверждения на почту.
     public function requestCode(Request $request): JsonResponse
     {
         $email = strtolower(trim((string) $request->input('email')));
@@ -181,6 +184,7 @@ class MobileAuthController extends Controller
         return response()->json($response);
     }
 
+    // Проверяет код, заводит аккаунт и сразу выдаёт токен.
     public function verify(Request $request, AuditLogger $audit): JsonResponse
     {
         $validated = $request->validate([
@@ -282,8 +286,8 @@ class MobileAuthController extends Controller
     }
 
     /**
-     * Требование Google Play/App Store: удаление аккаунта без переписки
-     * с поддержкой. Данные скрываются, физическая очистка — по расписанию.
+     * Удаление аккаунта из приложения. Данные скрываются сразу,
+     * физическая чистка идёт по расписанию.
      */
     public function deleteAccount(Request $request, AuditLogger $audit): JsonResponse
     {
@@ -300,11 +304,8 @@ class MobileAuthController extends Controller
 
         $now = now();
 
-        /*
-         * Почта освобождается для повторной регистрации: исходный адрес
-         * заменяется служебным `deleted+<uuid>@invalid.local`. Строка
-         * пользователя и попытки сохраняются до физической очистки.
-         */
+        // Освобождаем почту для повторной регистрации, попытки оставляем
+        // до физической чистки.
         $externalId = $user->external_id ?: (string) Str::uuid();
 
         EmailVerificationCode::where('email', $user->email)->delete();
@@ -324,6 +325,7 @@ class MobileAuthController extends Controller
         return response()->json(['message' => 'Аккаунт удалён. Данные будут очищены в течение 30 дней.']);
     }
 
+    // Выдаёт токен Sanctum на срок из конфига.
     private function issueToken(User $user, string $deviceName): string
     {
         $expiresAt = now()->addDays((int) config('mobile.token_expiration_days', 30));
@@ -331,6 +333,7 @@ class MobileAuthController extends Controller
         return $user->createToken($deviceName, ['mobile'], $expiresAt)->plainTextToken;
     }
 
+    // Ошибка в формате мобильного API.
     private function error(string $code, string $message, int $status): JsonResponse
     {
         return response()->json([

@@ -12,14 +12,13 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
-/**
- * Выбранная в админке модель должна доезжать до ai-agent, а промпты из БД
- * больше не передаются: их задаёт ветка ai-agent.
- */
+// Выбранная в админке модель должна доезжать до ai-agent, а промпты из БД
+// больше не передаются: их задаёт сам ai-agent.
 class AiAgentConfigTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Генерация отправляет модель и не отправляет промпт
     public function test_generation_forwards_model_without_prompt(): void
     {
         $this->configureModel('generation', 'qwen-test');
@@ -56,6 +55,7 @@ class AiAgentConfigTest extends TestCase
         });
     }
 
+    // Проверка ответа тоже передаёт модель без промпта, при обоих видах пунктов
     public function test_grading_forwards_model_without_prompt_for_both_point_shapes(): void
     {
         $this->configureModel('evaluation', 'judge-test');
@@ -109,6 +109,7 @@ class AiAgentConfigTest extends TestCase
         $this->assertCount(1, $recorded[1][0]->data()['question']['points']);
     }
 
+    // Создаёт модель и делает её активной для указанного назначения
     private function configureModel(string $purpose, string $modelKey): void
     {
         $code = $purpose.'-test-model';
@@ -131,10 +132,10 @@ class AiAgentConfigTest extends TestCase
         ]);
     }
 
+    // Создаёт или обновляет версию промпта. В тестовой БД могут остаться
+    // сидовые промпты, поэтому версию перезаписываем явно.
     private function configurePrompt(string $code, string $body, int $version): void
     {
-        // В тестовой БД могут остаться сидовые промпты: создаём или обновляем
-        // версию, чтобы проверка «промпт не уходит в ai-agent» была валидной.
         $template = PromptTemplate::firstOrCreate(
             ['code' => $code],
             [

@@ -1,14 +1,7 @@
-"""Клиент облачной модели: OpenAI-совместимый API (`/chat/completions`).
+"""Клиент облачной модели: OpenAI-совместимый API, ответ в JSON.
 
-Провайдер по умолчанию — DeepSeek (`https://api.deepseek.com`), он принимает
-только `response_format=json_object`, поэтому режим по умолчанию — `object`:
-схема ответа уходит в системное сообщение. Режим `json_schema` включается
-через `LLM_JSON_MODE=schema`; если сервер такую схему не принимает, клиент
-один раз переключается на `json_object` и запоминает режим до перезапуска.
-
-Особенность рассуждающих моделей: `max_tokens` расходуется и на reasoning,
-поэтому при пустом `content` запрос повторяется, а затем возвращается понятная
-ошибка — вызывающий сервис помечает ответ как «требует проверки», а не теряет его.
+По умолчанию json_object; json_schema включается через LLM_JSON_MODE=schema
+и откатывается назад, если сервер её не принял.
 """
 
 import json
@@ -30,10 +23,12 @@ _json_mode: str | None = None
 RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
 
+# Режим JSON: запомненный после отказа или из конфига.
 def _mode() -> str:
     return _json_mode or config.API_JSON_MODE or "schema"
 
 
+# Тело запроса; в режиме object схема уходит в системное сообщение.
 def _request_body(messages, schema, settings, model, mode):
     if mode == "schema":
         response_format = {
@@ -63,6 +58,7 @@ def _request_body(messages, schema, settings, model, mode):
     return body
 
 
+# Отправляет запрос к /chat/completions.
 def _post(body, timeout):
     request = urllib.request.Request(
         config.API_URL.rstrip("/") + "/chat/completions",
@@ -77,6 +73,7 @@ def _post(body, timeout):
         return json.loads(response.read())
 
 
+# Текст ответа модели из choices.
 def _content(payload) -> str:
     choices = payload.get("choices") or []
     if not choices:
@@ -124,6 +121,7 @@ def chat(messages, schema, settings, model=None):
                 and mode == "schema"
                 and ("schema" in detail or "response_format" in detail)
             ):
+                # Сервер не принял json_schema — дальше работаем через object.
                 _json_mode = "object"
                 last_error = f"HTTP 400: {detail}"
                 continue
@@ -148,6 +146,7 @@ def chat(messages, schema, settings, model=None):
         if content:
             return content
 
+        # Ответ пустой: обычно лимит токенов ушёл на рассуждения модели.
         finish_reason = None
         choices = payload.get("choices") or []
         if choices:

@@ -23,6 +23,8 @@ class PromptTemplate extends Model
     }
 
     /**
+     * Версии шаблона, свежие сверху.
+     *
      * @return HasMany<PromptVersion, $this>
      */
     public function versions(): HasMany
@@ -30,6 +32,7 @@ class PromptTemplate extends Model
         return $this->hasMany(PromptVersion::class)->orderByDesc('version');
     }
 
+    // Текущая активная версия шаблона.
     public function activeVersion(): ?PromptVersion
     {
         return $this->versions()->where('is_active', true)->first();

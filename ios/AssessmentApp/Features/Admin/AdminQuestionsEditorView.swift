@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Вкладка «Вопросы» в админке: три шага (предмет → тест → банк вопросов).
+// Вкладка вопросов: предмет, тест, банк вопросов.
 struct AdminQuestionsTabView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var adminVM: AdminViewModel
@@ -46,6 +46,7 @@ struct AdminQuestionsTabView: View {
         return job
     }
 
+    // Задача относится к выбранному тесту.
     private func jobMatchesSelection(_ job: QuestionGenerationJob) -> Bool {
         if let jobAssessmentId = job.assessmentId {
             return jobAssessmentId == selectedAssessmentId
@@ -53,6 +54,7 @@ struct AdminQuestionsTabView: View {
         return selectedAssessment == nil || selectedAssessment?.isDefault == true
     }
 
+    // Один из трёх шагов и загрузка вопросов после генерации.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -90,8 +92,7 @@ struct AdminQuestionsTabView: View {
         }
     }
 
-    // MARK: - Шаг 1: предмет
-
+    // Шаг 1: выбор предмета.
     private var subjectStep: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Выберите предмет, затем тест внутри него:")
@@ -134,8 +135,7 @@ struct AdminQuestionsTabView: View {
         }
     }
 
-    // MARK: - Шаг 2: тест
-
+    // Шаг 2: выбор теста.
     private var testStep: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
@@ -200,8 +200,7 @@ struct AdminQuestionsTabView: View {
         }
     }
 
-    // MARK: - Шаг 3: банк вопросов
-
+    // Шаг 3: банк вопросов.
     private var questionsStep: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
@@ -287,6 +286,7 @@ struct AdminQuestionsTabView: View {
         }
     }
 
+    // Форма добавления или правки вопроса.
     private var questionForm: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(editingQuestion == nil ? "Новый вопрос" : "Редактирование вопроса")
@@ -338,6 +338,7 @@ struct AdminQuestionsTabView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
+    // Карточка вопроса с кнопками правки и удаления.
     private func questionCard(_ question: TestQuestion) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 6) {
@@ -384,8 +385,7 @@ struct AdminQuestionsTabView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    // MARK: - Действия
-
+    // Выбирает предмет и подгружает его тесты.
     private func selectSubject(_ subject: Subject) {
         selectedSubjectId = subject.id
         selectedAssessmentId = nil
@@ -406,6 +406,7 @@ struct AdminQuestionsTabView: View {
         }
     }
 
+    // Загружает вопросы выбранного теста.
     private func loadQuestions() async {
         guard let subjectId = selectedSubjectId else { return }
         isLoadingQuestions = true
@@ -421,6 +422,7 @@ struct AdminQuestionsTabView: View {
         isLoadingQuestions = false
     }
 
+    // Открывает или закрывает форму вопроса.
     private func toggleQuestionForm() {
         if showQuestionForm {
             resetQuestionForm()
@@ -433,6 +435,7 @@ struct AdminQuestionsTabView: View {
         }
     }
 
+    // Очищает форму.
     private func resetQuestionForm() {
         withAnimation(.easeInOut(duration: 0.15)) {
             showQuestionForm = false
@@ -441,6 +444,7 @@ struct AdminQuestionsTabView: View {
         questionDraft = ""
     }
 
+    // Заполняет форму для правки.
     private func startEditing(_ question: TestQuestion) {
         editingQuestion = question
         questionDraft = question.text
@@ -449,6 +453,7 @@ struct AdminQuestionsTabView: View {
         }
     }
 
+    // Создаёт или обновляет вопрос.
     private func saveQuestion() {
         guard let subjectId = selectedSubjectId else { return }
         let text = questionDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -490,6 +495,7 @@ struct AdminQuestionsTabView: View {
         }
     }
 
+    // Удаляет вопрос.
     private func deleteQuestion(_ question: TestQuestion) {
         guard let subjectId = selectedSubjectId else { return }
         Task {
@@ -503,10 +509,12 @@ struct AdminQuestionsTabView: View {
     }
 }
 
+// Краткий статус задачи генерации.
 private struct QuestionGenerationStatusSummary: View {
     let job: QuestionGenerationJob
     let clientError: String?
 
+    // Главный текст статуса.
     private var primaryMessage: String {
         if job.jobId.isEmpty {
             return "Отправляем задачу на сервер…"
@@ -517,10 +525,12 @@ private struct QuestionGenerationStatusSummary: View {
         return job.message
     }
 
+    // Ошибка сервера без пробелов.
     private var serverErrorText: String {
         job.error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
+    // Заголовок, прогресс и ошибки.
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -577,6 +587,7 @@ private struct QuestionGenerationStatusSummary: View {
     }
 }
 
+// Лист генерации вопросов по материалам теста.
 private struct QuestionGenerationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var adminVM: AdminViewModel
@@ -596,6 +607,7 @@ private struct QuestionGenerationSheet: View {
     @State private var uploadError: String?
     @State private var uploadedMaterialTitle: String?
 
+    // Количество вопросов по умолчанию.
     init(
         subject: Subject,
         assessment: Assessment?,
@@ -620,6 +632,7 @@ private struct QuestionGenerationSheet: View {
         return subjectJob
     }
 
+    // Задача относится к выбранному тесту.
     private func jobMatchesSelection(_ job: QuestionGenerationJob) -> Bool {
         if let jobAssessmentId = job.assessmentId {
             return jobAssessmentId == assessmentId
@@ -685,6 +698,7 @@ private struct QuestionGenerationSheet: View {
         return code.isEmpty ? "question_generation" : code
     }
 
+    // Настройки, материалы и запуск генерации.
     var body: some View {
         NavigationStack {
             Form {
@@ -904,6 +918,7 @@ private struct QuestionGenerationSheet: View {
         }
     }
 
+    // Загружает материалы выбранного теста.
     private func loadMaterials() async {
         isLoadingMaterials = true
         materialsError = nil
@@ -919,6 +934,7 @@ private struct QuestionGenerationSheet: View {
         isLoadingMaterials = false
     }
 
+    // Загружает выбранный файл как материал.
     private func uploadMaterial(from url: URL) async {
         isUploadingMaterial = true
         uploadError = nil
@@ -938,6 +954,7 @@ private struct QuestionGenerationSheet: View {
     }
 }
 
+// Форма вопроса с баллом и ключевыми пунктами.
 private struct QuestionFormSheet: View {
     @Environment(\.dismiss) private var dismiss
     let subjectId: UUID
@@ -953,12 +970,14 @@ private struct QuestionFormSheet: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
     
+    // Ключевой пункт в форме.
     struct EditablePoint: Identifiable {
         let id: UUID
         var text: String
         var weight: Double
     }
     
+    // Заполняет форму из существующего вопроса.
     init(
         subjectId: UUID,
         assessmentId: UUID?,
@@ -980,6 +999,7 @@ private struct QuestionFormSheet: View {
         })
     }
     
+    // Поля вопроса и кнопка сохранения.
     var body: some View {
         NavigationStack {
             Form {
@@ -1058,6 +1078,7 @@ private struct QuestionFormSheet: View {
         }
     }
     
+    // Отправляет вопрос на сервер.
     private func save() async {
         isSaving = true
         errorMessage = nil

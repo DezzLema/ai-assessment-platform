@@ -1,9 +1,11 @@
 import Foundation
 
+// Бренд организации: от него зависят адреса серверов и подписи в интерфейсе.
 enum OrganizationBrand: String, Codable {
     case vtDepartment = "Кафедра ВТ"
     case ritg = "РИТГ"
     
+    // Текущий бренд задаётся флагом компиляции RITG.
     static var current: OrganizationBrand {
         #if RITG
         return .ritg
@@ -12,11 +14,10 @@ enum OrganizationBrand: String, Codable {
         #endif
     }
     
-    /// Базовый URL сервера (без /api/mobile). Читается из Info.plist (API_BASE_URL) с разделением Debug/Release.
+    // Базовый URL сервера без /api/mobile, берётся из Info.plist.
     var baseURL: URL {
         #if DEBUG
-        // Рантайм-переопределение адреса допустимо только в отладочной сборке:
-        // в Release оно позволяло бы увести токен на произвольный http-хост.
+        // В отладке адрес можно переопределить, в релизе нельзя.
         if let override = UserDefaults.standard.string(forKey: "override_api_base_url"),
            !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let url = URL(string: override.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -43,6 +44,7 @@ enum OrganizationBrand: String, Codable {
         #endif
     }
     
+    // Как называть пользователя в интерфейсе.
     var userRoleTitle: String {
         switch self {
         case .vtDepartment: return "Студент"
@@ -50,6 +52,7 @@ enum OrganizationBrand: String, Codable {
         }
     }
     
+    // Как называть испытание в интерфейсе.
     var assessmentTitle: String {
         switch self {
         case .vtDepartment: return "Зачет / Экзамен"
@@ -57,9 +60,7 @@ enum OrganizationBrand: String, Codable {
         }
     }
     
-    /// Локальные подписи направлений бренда — только для превью и текстовых
-    /// заглушек. Это НЕ идентификаторы сервера: `direction_id` на регистрации
-    /// берётся из `GET /api/mobile/directions`, иначе backend вернёт 422.
+    // Подписи направлений для превью и заглушек. Не путать с direction_id с сервера.
     var availableDirections: [String] {
         switch self {
         case .vtDepartment:

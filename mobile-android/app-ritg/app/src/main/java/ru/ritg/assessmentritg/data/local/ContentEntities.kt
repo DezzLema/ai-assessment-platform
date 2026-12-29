@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** Контент — раздел 4.2 docs/database-schema.md: предметы, тесты, вопросы, материалы. */
+/** Предметы, тесты, вопросы и материалы. */
 
 @Entity(
     tableName = "subjects",

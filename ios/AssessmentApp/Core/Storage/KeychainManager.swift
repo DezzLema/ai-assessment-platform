@@ -1,17 +1,20 @@
 import Foundation
 import Security
 
+// Токены авторизации в Keychain.
 final class KeychainManager {
     static let shared = KeychainManager()
     private init() {}
     
     private let serviceName = Bundle.main.bundleIdentifier ?? "ru.vt.AssessmentApp"
     
+    // Ключи, под которыми хранятся токены.
     enum Key: String {
         case accessToken = "auth_access_token"
         case refreshToken = "auth_refresh_token"
     }
     
+    // Сохраняет значение, перезаписывая старое.
     func save(_ value: String, for key: Key) {
         guard let data = value.data(using: .utf8) else { return }
         delete(for: key)
@@ -27,6 +30,7 @@ final class KeychainManager {
         SecItemAdd(query as CFDictionary, nil)
     }
     
+    // Читает значение, при ошибке возвращает nil.
     func read(for key: Key) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -48,6 +52,7 @@ final class KeychainManager {
         return value
     }
     
+    // Удаляет значение по ключу.
     func delete(for key: Key) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -58,6 +63,7 @@ final class KeychainManager {
         SecItemDelete(query as CFDictionary)
     }
     
+    // Удаляет оба токена при выходе из аккаунта.
     func clearAllTokens() {
         delete(for: .accessToken)
         delete(for: .refreshToken)

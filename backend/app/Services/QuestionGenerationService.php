@@ -17,23 +17,20 @@ use Throwable;
 use UnexpectedValueException;
 
 /**
- * Генерация вопросов по нарезанному материалу предмета через ai-agent
- * (docs/exam-flow.md §3, §5.3).
- *
- * Используется в двух местах: старт попытки при пустом банке (снимок без
- * записи в банк) и админский endpoint генерации (с записью в банк).
+ * Генерация вопросов по материалу предмета через ai-agent.
+ * Работает и на старте попытки (снимок), и в админке (запись в банк).
  */
 class QuestionGenerationService
 {
     public const PROMPT_CODE = 'question_generation';
 
-    /** Минимальное число ключевых пунктов, иначе вопрос считается негодным. */
+    /** Меньше двух ключевых пунктов — вопрос негодный. */
     private const MIN_POINTS = 2;
 
     public function __construct(private AiAgentClient $aiAgent) {}
 
     /**
-     * Сгенерировать вопросы по материалу, не записывая их в банк.
+     * Генерирует вопросы по материалу, не записывая их в банк.
      *
      * @return list<array{text:string, points:list<array{position:int,text:string,quote:?string,weight:float}>,
      *                    maxScore:float, model:?string, promptCode:string}>
@@ -108,9 +105,7 @@ class QuestionGenerationService
     }
 
     /**
-     * Выполнить фоновую генерацию: вопросы создаются по одному, прогресс
-     * сохраняется в job, поэтому клиент может показать полосу прогресса,
-     * а экран/приложение — закрыть, не прерывая работу.
+     * Фоновая генерация: прогресс пишем в job, вопросы создаём по ходу.
      */
     public function runJob(GenerationJob $job): void
     {
@@ -188,14 +183,9 @@ class QuestionGenerationService
         $errors = [];
 
         /*
-         * Отправляем фрагменты небольшими группами (по числу воркеров) и
-         * сохраняем вопросы после каждой группы. Если очередная группа
-         * упадёт (таймаут, обрыв связи с моделью), уже созданные вопросы
-         * останутся в банке, а не пропадут вместе со всей задачей.
-         *
-         * Модель часто отказывается от первых фрагментов (вводные абзацы,
-         * метафоры без фактов), поэтому при нехватке вопросов задачу не
-         * роняем, а добираем следующие фрагменты — до лимита и бюджета времени.
+         * Отправляем фрагменты группами и сохраняем вопросы после каждой:
+         * если группа упадёт, уже созданное останется в банке. Если вопросов
+         * не хватает, добираем следующие фрагменты до лимита времени.
          */
         $groupSize = max(1, (int) config('services.ai_agent.workers', 4));
         $maxChunks = min(
@@ -205,7 +195,7 @@ class QuestionGenerationService
         $budget = max(0, (int) config('services.ai_agent.job_budget_seconds', 900));
         $startedAt = microtime(true);
 
-        // Резерв: по одному вопросу с фрагментов, которые не попали в план квот.
+        // Запас: по одному вопросу с фрагментов вне плана квот.
         $reserve = [];
 
         foreach ($chunks as $index => $text) {
@@ -226,7 +216,7 @@ class QuestionGenerationService
 
             $job->refresh();
 
-            // Отмену проверяем между группами: уже созданные вопросы остаются.
+            // Отмену ловим между группами, созданное оставляем.
             if ($job->status === GenerationJob::STATUS_CANCELLED) {
                 return;
             }
@@ -293,7 +283,7 @@ class QuestionGenerationService
                 }
             }
 
-            // Вопросов не хватает, а фрагменты остались — пробуем следующие.
+            // Вопросов не хватает — берём следующие фрагменты.
             if ($created >= (int) $job->requested) {
                 break;
             }
@@ -310,8 +300,7 @@ class QuestionGenerationService
 
         $job->refresh();
 
-        // Отменили во время работы группы: не перезаписываем статус и оставляем
-        // уже созданные вопросы.
+        // Отменили во время работы группы: статус не трогаем.
         if ($job->status === GenerationJob::STATUS_CANCELLED) {
             return;
         }
@@ -342,8 +331,8 @@ class QuestionGenerationService
     }
 
     /**
-     * Фрагменты материала выбранного теста. Для теста по умолчанию
-     * подхватываются и «наследные» фрагменты без привязки.
+     * Фрагменты материала теста. Для теста по умолчанию берём и фрагменты
+     * без привязки.
      *
      * @return HasMany
      */
@@ -366,9 +355,8 @@ class QuestionGenerationService
     }
 
     /**
-     * Сколько вопросов запрашивать у каждого фрагмента: как plan_quotas
-     * в ветке feature/ai-agent — по одному на фрагмент по кругу, пока не
-     * упрёмся в лимит на фрагмент (QUESTIONS_PER_CHUNK и длина фрагмента).
+     * Сколько вопросов просить у каждого фрагмента: по кругу, пока не упрёмся
+     * в лимит на фрагмент.
      *
      * @param  list<string>  $chunks
      * @return array<int, int>
@@ -380,8 +368,7 @@ class QuestionGenerationService
         $caps = [];
 
         foreach ($chunks as $index => $text) {
-            // Ограничение только по числу вопросов на фрагмент: иначе короткий
-            // фрагмент давал 1 вопрос, даже если просили два.
+            // Ограничиваем только числом вопросов на фрагмент.
             $caps[$index] = $perChunk;
         }
 
@@ -412,6 +399,8 @@ class QuestionGenerationService
     }
 
     /**
+     * Собирает вопрос из ответа батча, отбрасывая негодные пункты.
+     *
      * @return array{text:string, points:list<array{position:int,text:string,quote:?string,weight:float}>,
      *               maxScore:float, model:?string, promptCode:string}|null
      */
@@ -463,6 +452,7 @@ class QuestionGenerationService
         ];
     }
 
+    // Проверяет, что цитата реально есть в тексте фрагмента.
     private function quotePresent(string $source, string $quote): bool
     {
         $normalize = static function (string $value): string {
@@ -479,6 +469,7 @@ class QuestionGenerationService
             && str_contains($normalize($source), $normalizedQuote);
     }
 
+    // Сохраняет вопрос в банк, если такого там ещё нет.
     private function saveBlueprint(
         Subject $subject,
         array $blueprint,
@@ -533,7 +524,7 @@ class QuestionGenerationService
     }
 
     /**
-     * Сгенерировать вопросы и сохранить их в банк предмета.
+     * Генерирует вопросы и сохраняет их в банк.
      *
      * @return Collection<int, Question>
      */
@@ -577,6 +568,8 @@ class QuestionGenerationService
     }
 
     /**
+     * Собирает вопрос из ответа одиночной генерации.
+     *
      * @return array{text:string, points:list<array{position:int,text:string,quote:?string,weight:float}>,
      *               maxScore:float, model:?string, promptCode:string}|null
      */

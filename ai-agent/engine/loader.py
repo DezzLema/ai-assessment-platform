@@ -1,10 +1,8 @@
-"""Загрузка материала из .txt / .md / .docx / .pdf с очисткой от оглавления, заголовков и служебного текста.
+"""Загрузка материала из txt, md, docx, doc, rtf и pdf с очисткой от служебного текста.
 
-Читатель каждого формата возвращает список элементов (вид, текст), где вид:
-  "heading" — заголовок, "toc" — строка оглавления или служебный текст (номер страницы, колонтитул),
-  "para" — абзац.
-Затем clean() оставляет только осмысленный текст: абзацы, разделённые пустой строкой.
-Всё построено на эвристиках: результат нужно просматривать (см. README)."""
+Читатель формата отдаёт список элементов (вид, текст), clean() оставляет абзацы.
+Всё построено на эвристиках: результат стоит просматривать глазами.
+"""
 import os
 import re
 import shutil
@@ -66,8 +64,8 @@ INDEX_LINE = re.compile(r"\b\d{1,4}(?:,\s*\d{1,4}){2,}\b")
 
 
 def suspect_chunk(text):
-    """Причина отбросить фрагмент как «служебный» (None — обычный текст):
-    биографии авторов, выходные данные (колофон), список имён или предметный указатель."""
+    """Причина отбросить фрагмент как служебный (None — обычный текст):
+    биографии, выходные данные, список имён или предметный указатель."""
     marks = sum(1 for pattern in COLOPHON_MARKS if pattern.search(text))
     if marks >= 2:
         return "выходные данные"
@@ -82,11 +80,13 @@ def suspect_chunk(text):
     return None
 
 
+# Название без номера и пунктуации.
 def _title_key(text):
     t = re.sub(r"^[\d.\s]+", "", text.lower())
     return re.sub(r"[^\w\s]", "", t).strip()
 
 
+# Служебная строка: номер страницы, оглавление, заголовок.
 def _is_service_line(line):
     return bool(
         PAGE_NUMBER.match(line) or DOT_LEADER.search(line) or NUMBERED_PAGE.match(line)
@@ -94,22 +94,20 @@ def _is_service_line(line):
     )
 
 
+# Похоже ли на обычный текст, а не на строку оглавления.
 def _is_prose(text):
     return len(text) >= 200 and len(re.findall(r"[.!?…](?:\s|$)", text)) >= 2
 
 
-# ---------- общая очистка ----------
+# Общая очистка.
 
 def clean(items, log=None):
-    """Оставляет только осмысленные абзацы. Режимы пропуска:
-    toc       — после заголовка «Оглавление» до следующего заголовка или первого абзаца с обычным текстом;
-    toc_lines — после абзаца «Оглавление» (формат без заголовков): короткие строки без точки в конце;
-    bib       — после заголовка «Список литературы», «Благодарности», «Предисловие» и т. п. до следующего заголовка.
-    Также в начале документа (первые EARLY_SHARE) пропускаются абзацы с выходными данными (ISBN, УДК, ©) и благодарностями, из текста убираются ссылки.
-    log — список, куда записывается всё удалённое: (причина, текст)."""
+    """Оставляет только осмысленные абзацы: срезает оглавление, литературу,
+    колонтитулы и код. В log пишется всё удалённое: (причина, текст)."""
     paras, skip = [], None
     total, pos = sum(len(t) for _, t in items) or 1, 0
 
+    # Пишет удалённый фрагмент в лог, если он передан.
     def drop(reason, text):
         if log is not None:
             log.append((reason, text))
@@ -167,8 +165,7 @@ def clean(items, log=None):
     return "\n\n".join(paras)
 
 
-# ---------- TXT / MD ----------
-
+# Читает txt или md: подбирает кодировку и размечает заголовки.
 def _read_text(path):
     raw = None
     for enc in ("utf-8-sig", "cp1251"):
@@ -183,6 +180,7 @@ def _read_text(path):
 
     items, buf = [], []
 
+    # Закрывает накопленный абзац.
     def flush():
         if not buf:
             return
@@ -206,12 +204,13 @@ def _read_text(path):
     return items
 
 
-# ---------- DOCX (только стандартная библиотека) ----------
+# DOCX без внешних библиотек.
 
 _TOC_STYLES = ("toc", "оглавление", "содержание", "contents", "table of contents")
 _HEADING_STYLES = ("heading", "заголовок", "title", "subtitle", "подзаголовок", "caption", "подпись", "название объекта")
 
 
+# Текст абзаца docx.
 def _docx_text(p):
     parts = []
     for el in p.iter():
@@ -222,6 +221,7 @@ def _docx_text(p):
     return "".join(parts)
 
 
+# Все ли непустые runs абзаца жирные.
 def _all_bold(p):
     runs = [r for r in p.iter(W + "r") if "".join(t.text or "" for t in r.iter(W + "t")).strip()]
     if not runs:
@@ -234,6 +234,7 @@ def _all_bold(p):
     return True
 
 
+# Читает docx и размечает заголовки по стилям и жирному шрифту.
 def _read_docx(path):
     try:
         with zipfile.ZipFile(path) as z:
@@ -272,8 +273,9 @@ def _read_docx(path):
     return items
 
 
-# ---------- DOC и RTF: конвертация в DOCX ----------
+# DOC и RTF: конвертация в DOCX.
 
+# Путь к LibreOffice, если он установлен.
 def _find_soffice():
     for name in ("soffice", "soffice.exe", "libreoffice"):
         path = shutil.which(name)
@@ -331,6 +333,7 @@ def _convert_to_docx(path, tmp):
                     "или сохраните файл в Word как .docx. Причины: " + "; ".join(reasons))
 
 
+# Читает doc или rtf через конвертацию в docx.
 def _read_doc_rtf(path):
     with open(path, "rb") as f:
         head = f.read(8)
@@ -341,19 +344,22 @@ def _read_doc_rtf(path):
         return _read_docx(_convert_to_docx(path, tmp))
 
 
-# ---------- PDF (pdfplumber) ----------
+# PDF через pdfplumber.
 
 PDF_CAPTION = re.compile(r"^(рис\.?|рисунок|табл\.?|таблица|схема|фото|fig\.?|figure|table)\s*\d+", re.I)
 
 
+# Строка в верхнем или нижнем поле страницы.
 def _in_margin(line, height):
     return line["top"] < 0.12 * height or line["bottom"] > 0.88 * height
 
 
+# Ключ сравнения колонтитулов: цифры заменены на #.
 def _hf_key(text):
     return re.sub(r"\d+", "#", text.lower())
 
 
+# Вид строки в pdf: toc, heading или para.
 def _pdf_kind(line, height, body, repeated, repeated_any):
     t = line["text"]
     if PAGE_NUMBER.match(t):
@@ -379,12 +385,14 @@ def _pdf_kind(line, height, body, repeated, repeated_any):
     return "para"
 
 
+# Начинается ли новый абзац.
 def _new_paragraph(prev, cur, right):
     if prev["page"] == cur["page"] and cur["top"] - prev["bottom"] > 0.6 * (prev["bottom"] - prev["top"]):
         return True      # увеличенный отступ между строками
     return bool(SENTENCE_END.search(prev["text"])) and prev["x1"] < 0.85 * right   # конец абзаца: короткая последняя строка
 
 
+# Склеивает строки абзаца, учитывая переносы слов.
 def _join_lines(lines):
     out = lines[0]
     for nxt in lines[1:]:
@@ -395,6 +403,7 @@ def _join_lines(lines):
     return out
 
 
+# Читает pdf и размечает строки.
 def _read_pdf(path):
     try:
         import pdfplumber
@@ -449,6 +458,7 @@ def _read_pdf(path):
 
     items, para, prev = [], [], None
 
+    # Закрывает накопленный абзац.
     def flush():
         if para:
             text = _join_lines(para)
@@ -478,7 +488,7 @@ def _read_pdf(path):
     return items
 
 
-# ---------- точка входа ----------
+# Точка входа.
 
 def load_text(path):
     """Возвращает (очищенный текст, сводка)."""

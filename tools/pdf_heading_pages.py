@@ -32,12 +32,14 @@ HEADINGS = [
 ]
 
 
+# Убирает мягкие переносы и лишние пробелы.
 def normalize(text: str) -> str:
     text = text.replace("\u00ad", "")
     text = re.sub(r"[\s\u00a0]+", " ", text)
     return text.strip()
 
 
+# Находит страницы заголовков и пишет их в JSON.
 def main() -> None:
     pdf_path = Path(sys.argv[1])
     out_path = Path(sys.argv[2]) if len(sys.argv) > 2 else None

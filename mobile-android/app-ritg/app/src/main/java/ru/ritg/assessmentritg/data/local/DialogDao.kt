@@ -9,28 +9,31 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface DialogDao {
 
+    // Сохраняет пачку сообщений.
     @Insert
     suspend fun insertAll(messages: List<DialogMessageEntity>)
 
+    // Сохраняет одно сообщение.
     @Insert
     suspend fun insert(message: DialogMessageEntity)
 
+    // Сообщения попытки по порядку.
     @Query("SELECT * FROM dialog_messages WHERE attemptId = :attemptId ORDER BY sequence")
     suspend fun forAttempt(attemptId: String): List<DialogMessageEntity>
 
+    // Все сообщения, новые сверху.
     @Query("SELECT * FROM dialog_messages ORDER BY createdAt DESC")
     fun allMessages(): Flow<List<DialogMessageEntity>>
 
+    // Следующий номер сообщения в попытке.
     @Query("SELECT COALESCE(MAX(sequence), 0) + 1 FROM dialog_messages WHERE attemptId = :attemptId")
     suspend fun nextSequence(attemptId: String): Int
 
+    // Сколько сообщений в попытке.
     @Query("SELECT COUNT(*) FROM dialog_messages WHERE attemptId = :attemptId")
     suspend fun countForAttempt(attemptId: String): Int
 
-    /**
-     * Обновляет комментарий модели по вопросу: сначала пишется «Ожидает проверки»,
-     * а после ответа сервера — его балл и комментарий.
-     */
+    // Меняет комментарий модели по вопросу: заглушка ожидания, затем балл с сервера.
     @Query(
         """
         UPDATE dialog_messages SET content = :content
@@ -39,7 +42,7 @@ interface DialogDao {
     )
     suspend fun updateFeedback(attemptId: String, questionId: String?, content: String)
 
-    /** Удаляет лог попытки — нужен при повторной проверке после сбоя. */
+    // Удаляет лог попытки, нужно при повторной проверке после сбоя.
     @Query("DELETE FROM dialog_messages WHERE attemptId = :attemptId")
     suspend fun deleteForAttempt(attemptId: String)
 }

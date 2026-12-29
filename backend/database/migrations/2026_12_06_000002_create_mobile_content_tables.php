@@ -4,13 +4,11 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Банк вопросов, материалы и настройки ИИ, которые до этого жили только
- * в Android-приложении. Теперь это общие серверные таблицы: изменение
- * на телефоне видно в веб-админке и наоборот.
- */
+// Банк вопросов, материалы и настройки ИИ. Раньше жили только в Android,
+// теперь это общие серверные таблицы: правки видны и в вебе, и на телефоне.
 return new class extends Migration
 {
+    // Создаём таблицы контента и настроек ИИ
     public function up(): void
     {
         Schema::create('questions', function (Blueprint $table) {
@@ -131,6 +129,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::dropIfExists('audit_logs');

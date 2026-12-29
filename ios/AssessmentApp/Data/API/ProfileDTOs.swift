@@ -1,7 +1,6 @@
 import Foundation
 
-// MARK: - Смена пароля (POST /api/mobile/me/password)
-
+// Тело запроса смены пароля.
 struct ChangePasswordRequestDto: Encodable {
     let currentPassword: String
     let password: String
@@ -14,22 +13,18 @@ struct ChangePasswordRequestDto: Encodable {
     }
 }
 
-// MARK: - Клиентская валидация полей профиля
-
-/// Чистые правила для формы профиля. Повторяют серверные ограничения:
-/// `full_name` — от 3 до 300 символов, пароль — не короче 8 символов
-/// и с подтверждением.
+// Проверки формы профиля: ФИО от 3 до 300 символов, пароль от 8 символов.
 enum ProfileEditingValidator {
     static let fullNameMinLength = 3
     static let fullNameMaxLength = 300
     static let passwordMinLength = 8
 
-    /// Обрезает пробелы и переводы строк по краям ФИО.
+    // Убирает пробелы и переводы строк по краям ФИО.
     static func normalizedFullName(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Возвращает текст ошибки для `full_name` или nil, если значение допустимо.
+    // Текст ошибки для ФИО или nil.
     static func fullNameValidationError(for raw: String) -> String? {
         let normalized = normalizedFullName(raw)
         guard (fullNameMinLength...fullNameMaxLength).contains(normalized.count) else {
@@ -38,7 +33,7 @@ enum ProfileEditingValidator {
         return nil
     }
 
-    /// Возвращает текст ошибки для формы смены пароля или nil, если всё заполнено верно.
+    // Текст ошибки для формы пароля или nil.
     static func passwordValidationError(
         currentPassword: String,
         newPassword: String,

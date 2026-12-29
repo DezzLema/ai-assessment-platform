@@ -88,6 +88,7 @@ object ResultsAggregator {
 
     const val UNKNOWN_DIRECTION = "Направление не указано"
 
+    // Сводка по всем попыткам.
     fun summarize(attempts: List<AttemptResult>): ResultsSummary {
         val bestByPair = bestByPair(attempts)
         return ResultsSummary(
@@ -103,6 +104,7 @@ object ResultsAggregator {
         )
     }
 
+    // Результаты в разрезе предметов.
     fun bySubjects(attempts: List<AttemptResult>): List<SubjectResults> =
         attempts.groupBy { it.disciplineId }
             .map { (subjectId, rows) ->
@@ -124,6 +126,7 @@ object ResultsAggregator {
             }
             .sortedBy { it.subjectTitle.lowercase() }
 
+    // Результаты в разрезе направлений.
     fun byDirections(attempts: List<AttemptResult>): List<DirectionResults> =
         attempts.groupBy { it.directionOrUnknown() }
             .map { (direction, rows) ->
@@ -155,6 +158,7 @@ object ResultsAggregator {
             }
             .sortedBy { it.direction.lowercase() }
 
+    // Результаты в разрезе студентов.
     fun byStudents(attempts: List<AttemptResult>): List<StudentResults> =
         attempts.groupBy { it.userId }
             .map { (userId, rows) ->
@@ -188,6 +192,7 @@ object ResultsAggregator {
         rows.groupBy { it.userId to it.disciplineId }
             .mapValues { (_, pairRows) -> pairRows.maxOf { it.score } }
 
+    // Лучший результат студента по предмету.
     private fun bestStudent(userId: String, rows: List<AttemptResult>): StudentBestResult =
         StudentBestResult(
             userId = userId,
@@ -199,16 +204,20 @@ object ResultsAggregator {
             needsReview = rows.any { it.needsReview }
         )
 
+    // Среднее по списку баллов, округлённое.
     private fun average(values: Collection<Int>): Int =
         if (values.isEmpty()) 0 else values.average().roundToInt()
 
+    // Направление или прочерк.
     private fun AttemptResult.directionOrUnknown(): String =
         userDirection?.takeIf { it.isNotBlank() } ?: UNKNOWN_DIRECTION
 
+    // Имя студента или прочерк.
     private fun studentName(userId: String, rows: List<AttemptResult>): String =
         rows.firstNotNullOfOrNull { it.userName?.takeIf { name -> name.isNotBlank() } }
             ?: "Пользователь #$userId"
 
+    // Название предмета из первой попытки.
     private fun subjectTitle(rows: List<AttemptResult>): String {
     val subject = rows.firstNotNullOfOrNull {
         it.subjectTitle?.takeIf { title -> title.isNotBlank() }

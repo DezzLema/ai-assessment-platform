@@ -4,11 +4,8 @@ import android.content.Context
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-/**
- * Миграция 9 → 10: переход с локальных таблиц прототипа на каноническую схему
- * (docs/database-schema.md). Данные пользователей, предметов, вопросов, попыток,
- * материалов и разборов ответов переносятся, старые таблицы удаляются.
- */
+// Миграция 9 → 10: переход на каноническую схему.
+// Данные пользователей, предметов, вопросов и попыток переносятся, старые таблицы удаляются.
 fun MIGRATION_9_10(context: Context): Migration = Migration9To10(context)
 
 /**

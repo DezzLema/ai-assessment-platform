@@ -20,14 +20,13 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/**
- * Сквозная проверка связки Android ↔ Laravel: действия, которые мобильный
- * админ делает через /api/mobile, должны быть видны веб-админке, и наоборот.
- */
+// Связка Android и Laravel: действия через /api/mobile должны быть видны
+// веб-админке, и наоборот.
 class MobileIntegrationTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Троттлинг в тестах не нужен
     protected function setUp(): void
     {
         parent::setUp();
@@ -35,6 +34,7 @@ class MobileIntegrationTest extends TestCase
         $this->withoutMiddleware(ThrottleRequests::class);
     }
 
+    // Вход в мобильный API отдаёт токен и профиль
     public function test_mobile_login_returns_bearer_token_and_profile(): void
     {
         $user = $this->createUser('admin');
@@ -56,6 +56,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('data.email', $user->email);
     }
 
+    // Неверный пароль не пускает
     public function test_mobile_login_rejects_wrong_password(): void
     {
         $user = $this->createUser('student');
@@ -68,6 +69,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('message', 'Неверная почта или пароль.');
     }
 
+    // Предмет из мобильного API виден в веб-админке
     public function test_subject_created_from_mobile_is_visible_in_web_admin(): void
     {
         $admin = $this->createUser('admin');
@@ -100,6 +102,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonFragment(['questions_count' => 15]);
     }
 
+    // Пользователь из мобильного API виден в веб-админке
     public function test_user_created_from_mobile_is_visible_in_web_admin(): void
     {
         $admin = $this->createUser('admin');
@@ -130,6 +133,7 @@ class MobileIntegrationTest extends TestCase
         $this->assertNotNull($student->email_verified_at);
     }
 
+    // Админ меняет роль, имя и направление мобильного пользователя
     public function test_admin_updates_mobile_user_role_name_and_direction(): void
     {
         $admin = $this->createUser('admin');
@@ -160,7 +164,7 @@ class MobileIntegrationTest extends TestCase
             'entity_id' => $student->external_id,
         ]);
 
-        // Роль, изменённая через мобильный API, видна веб-админке.
+        // Роль, изменённая через мобильный API, видна веб-админке
         $this->actingAs($admin)
             ->getJson('/api/admin/users')
             ->assertOk()
@@ -172,6 +176,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('data.role', 'student');
     }
 
+    // Смена роли проверяется по правам и валидации
     public function test_role_update_validation_and_authorization(): void
     {
         $admin = $this->createUser('admin');
@@ -197,6 +202,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('details.errors.role.0', 'Нельзя изменить собственную роль.');
     }
 
+    // Свою роль через мобильный API не поменять
     public function test_admin_cannot_change_own_role_through_mobile_api(): void
     {
         $admin = $this->createUser('admin');
@@ -209,6 +215,7 @@ class MobileIntegrationTest extends TestCase
         $this->assertDatabaseHas('users', ['id' => $admin->id, 'role' => User::ROLE_ADMIN]);
     }
 
+    // Банк вопросов и bootstrap общие для веба и мобилки
     public function test_question_bank_and_bootstrap_are_shared(): void
     {
         $admin = $this->createUser('admin');
@@ -245,6 +252,7 @@ class MobileIntegrationTest extends TestCase
         $this->assertDatabaseCount('question_points', 2);
     }
 
+    // Студенту админские методы закрыты
     public function test_student_cannot_use_admin_endpoints(): void
     {
         $student = $this->createUser('student');
@@ -260,6 +268,7 @@ class MobileIntegrationTest extends TestCase
             ->assertForbidden();
     }
 
+    // Попытка с диалогом из Android видна преподавателю
     public function test_android_attempt_with_dialog_is_visible_to_staff(): void
     {
         $admin = $this->createUser('admin');
@@ -345,6 +354,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonFragment(['external_id' => $attemptId]);
     }
 
+    // Пользователь из веба виден на Android
     public function test_user_created_in_web_is_visible_on_android(): void
     {
         $admin = $this->createUser('admin');
@@ -365,6 +375,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonFragment(['role' => 'teacher']);
     }
 
+    // Сообщение о пропуске может быть пустым
     public function test_skipped_answer_message_can_be_empty(): void
     {
         $student = $this->createUser('student');
@@ -394,6 +405,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('data.messages.0.content', '');
     }
 
+    // Повторная загрузка попытки не создаёт дублей
     public function test_android_attempt_upload_is_idempotent(): void
     {
         $student = $this->createUser('student');
@@ -426,6 +438,7 @@ class MobileIntegrationTest extends TestCase
         $this->assertDatabaseCount('attempt_messages', 1);
     }
 
+    // Загрузка и скачивание материала
     public function test_material_upload_and_download(): void
     {
         Storage::fake('local');
@@ -463,6 +476,7 @@ class MobileIntegrationTest extends TestCase
             ->assertOk();
     }
 
+    // Настройки ИИ общие с вебом, API промптов убран
     public function test_ai_settings_are_shared_with_web_and_prompt_api_is_gone(): void
     {
         $admin = $this->createUser('admin');
@@ -497,6 +511,7 @@ class MobileIntegrationTest extends TestCase
         );
     }
 
+    // Регистрация с отладочным кодом
     public function test_mobile_registration_with_debug_code(): void
     {
         config(['mobile.debug_verification_codes' => true]);
@@ -526,15 +541,13 @@ class MobileIntegrationTest extends TestCase
         ]);
     }
 
+    // Направления доступны до входа и отдают UUID
     public function test_directions_are_available_before_login_and_use_uuid_ids(): void
     {
         $direction = $this->createDirection();
 
-        /*
-         * Экран регистрации открывается до входа, а direction_id в мобильном
-         * API — UUID. Публичный справочник должен отдавать именно его,
-         * а не целочисленный id веб-маршрута /api/directions.
-         */
+        // Регистрация открывается до входа, а direction_id в мобильном API — UUID,
+        // поэтому справочник отдаёт UUID, а не числовой id веб-маршрута
         $this->getJson('/api/mobile/directions')
             ->assertOk()
             ->assertJsonPath('data.0.id', $direction->external_id)
@@ -542,6 +555,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('data.0.title', $direction->name);
     }
 
+    // Студент видит вопросы и материалы опубликованного предмета
     public function test_student_sees_questions_and_materials_of_published_subject(): void
     {
         $student = $this->createUser('student');
@@ -611,6 +625,7 @@ class MobileIntegrationTest extends TestCase
             ->assertNotFound();
     }
 
+    // Источник попытки сохраняется, фильтр по предмету работает
     public function test_attempt_source_is_stored_and_attempts_can_be_filtered_by_subject(): void
     {
         $student = $this->createUser('student');
@@ -666,6 +681,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonCount(0, 'data');
     }
 
+    // Мобильный экзамен берёт вопросы и баллы с сервера
     public function test_mobile_server_exam_flow_uses_server_questions_and_scores(): void
     {
         $admin = $this->createUser('admin');
@@ -735,6 +751,7 @@ class MobileIntegrationTest extends TestCase
         ]);
     }
 
+    // Клиентские баллы при новой проверке игнорируются
     public function test_mobile_snapshot_regrade_ignores_client_scores(): void
     {
         $admin = $this->createUser('admin');
@@ -797,6 +814,7 @@ class MobileIntegrationTest extends TestCase
         $this->assertDatabaseCount('attempt_questions', 1);
     }
 
+    // Попытки фильтруются по пользователю
     public function test_mobile_attempts_can_be_filtered_by_user(): void
     {
         $admin = $this->createUser('admin');
@@ -821,6 +839,7 @@ class MobileIntegrationTest extends TestCase
             ->assertJsonPath('data.0.id', $firstAttempt->external_id);
     }
 
+    // Удаление попытки зависит от роли
     public function test_attempt_delete_rules_follow_roles(): void
     {
         $admin = $this->createUser('admin');
@@ -851,6 +870,7 @@ class MobileIntegrationTest extends TestCase
         $this->assertDatabaseCount('assessment_attempts', 0);
     }
 
+    // Форма ответа веба и мобилки совпадает
     public function test_web_and_mobile_attempt_payload_shapes_match(): void
     {
         $admin = $this->createUser('admin');
@@ -878,6 +898,7 @@ class MobileIntegrationTest extends TestCase
         $this->assertSame($web['id'], $mobile['id']);
     }
 
+    // Студент не запускает генерацию вопросов
     public function test_student_cannot_generate_questions(): void
     {
         $admin = $this->createUser('admin');
@@ -891,6 +912,7 @@ class MobileIntegrationTest extends TestCase
             ->assertForbidden();
     }
 
+    // Токен для входа в мобильный API
     private function loginToken(User $user): string
     {
         return $this->postJson('/api/mobile/auth/login', [
@@ -900,6 +922,7 @@ class MobileIntegrationTest extends TestCase
         ])->json('data.token');
     }
 
+    // Вопрос в банке предмета
     private function createBankQuestion(
         Subject $subject,
         string $text,
@@ -924,6 +947,7 @@ class MobileIntegrationTest extends TestCase
         return $question;
     }
 
+    // Уже сохранённая попытка
     private function createStoredAttempt(
         User $user,
         Subject $subject,
@@ -939,6 +963,7 @@ class MobileIntegrationTest extends TestCase
         ]);
     }
 
+    // Пользователь с мобильной ролью
     private function createUser(string $mobileRole): User
     {
         $role = User::roleFromMobile($mobileRole);
@@ -954,6 +979,7 @@ class MobileIntegrationTest extends TestCase
         return $user->refresh();
     }
 
+    // Направление с фиксированным кодом
     private function createDirection(): Direction
     {
         // На тестовой БД могут оставаться направления из сидера/прошлых
@@ -968,6 +994,7 @@ class MobileIntegrationTest extends TestCase
         );
     }
 
+    // Опубликованный предмет
     private function createSubject(User $author): Subject
     {
         return Subject::create([
@@ -982,6 +1009,7 @@ class MobileIntegrationTest extends TestCase
         ])->refresh();
     }
 
+    // Модели и настройки для раздела ИИ
     private function seedAiModelsForTest(): void
     {
         foreach (['cloud-generator' => 'generation', 'cloud-evaluator' => 'evaluation'] as $code => $purpose) {

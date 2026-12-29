@@ -43,6 +43,7 @@ sealed interface DisciplineDetailUiState {
     }
 }
 
+// Состояние экрана теста и подготовка материалов.
 @HiltViewModel
 class DisciplineDetailViewModel @Inject constructor(
     private val subjectDao: SubjectDao,
@@ -60,6 +61,7 @@ class DisciplineDetailViewModel @Inject constructor(
     private val _materialError = MutableStateFlow<String?>(null)
     val materialError: StateFlow<String?> = _materialError.asStateFlow()
 
+    // Загружает тест, материалы и лучший результат.
     fun load(disciplineId: String) {
         viewModelScope.launch {
             _state.value = DisciplineDetailUiState.Loading
@@ -104,11 +106,8 @@ class DisciplineDetailViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Материалы именно этого теста. Сервер уже фильтрует их по assessment_id;
-     * дополнительно отбираем локальный кэш по идентификаторам, чтобы в тесте
-     * не показывались файлы других тестов с тем же именем.
-     */
+    // Материалы именно этого теста.
+    // Сервер фильтрует по assessment_id, локальный кэш отбираем по тем же id.
     private suspend fun materialsForAssessment(
         subjectId: String,
         assessmentId: String
@@ -126,10 +125,7 @@ class DisciplineDetailViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Открывает материал: если файл ещё не скачан, сначала загружает его с сервера
-     * (материалы, добавленные через веб-админку, лежат только там).
-     */
+    // Открывает материал: если файла нет локально, сначала качает с сервера.
     fun prepareMaterial(material: MaterialEntity, onReady: (MaterialEntity) -> Unit) {
         viewModelScope.launch {
             _materialError.value = null
@@ -146,6 +142,7 @@ class DisciplineDetailViewModel @Inject constructor(
         }
     }
 
+    // Доступен ли тест сейчас по датам.
     private fun isAvailable(assessment: AssessmentEntity): Boolean {
         if (assessment.status != AssessmentStatus.PUBLISHED) return false
         val now = System.currentTimeMillis()

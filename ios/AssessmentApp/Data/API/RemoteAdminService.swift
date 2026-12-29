@@ -1,12 +1,12 @@
 import Foundation
 
+// Админские запросы к API.
 final class RemoteAdminService: AdminServiceProtocol {
     static let shared = RemoteAdminService()
     private let api = APIClient.shared
     private let subjectService = RemoteSubjectService.shared
     
-    // MARK: - AI модели и системные промпты (/api/mobile/ai)
-    
+    // Настройки ИИ: модели и промпты.
     func fetchAiConfiguration() async throws -> AiPayloadDto {
         let response: APIEnvelope<AiPayloadDto> = try await api.request(
             endpoint: "/api/mobile/ai",
@@ -16,6 +16,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data
     }
     
+    // Коды активных моделей.
     func fetchAvailableModels() async throws -> [String] {
         let payload = try await fetchAiConfiguration()
         let activeModels = (payload.models ?? [])
@@ -24,7 +25,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return activeModels
     }
     
-    // Backend принимает только purpose ∈ {generation, evaluation}.
+    // Сервер принимает только generation и evaluation.
     func updateAiModelSetting(purpose: String = "evaluation", modelCode: String) async throws {
         let body = UpdateAiSettingRequestDto(purpose: purpose, modelCode: modelCode)
         try await api.requestVoid(
@@ -35,6 +36,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
     
+    // Сохраняет текст промпта.
     func updatePromptBody(code: String, bodyText: String) async throws {
         let body = SavePromptRequestDto(body: bodyText)
         try await api.requestVoid(
@@ -45,8 +47,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
 
-    // MARK: - Серверная генерация вопросов
-
+    // Генерация вопросов на сервере.
     func startQuestionGeneration(
         subjectId: UUID,
         count: Int,
@@ -65,6 +66,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data
     }
 
+    // Статус задачи генерации.
     func fetchGenerationJob(jobId: String) async throws -> QuestionGenerationJobDto {
         let response: APIEnvelope<QuestionGenerationJobDto> = try await api.request(
             endpoint: "/api/mobile/admin/questions/generate/\(jobId)",
@@ -75,6 +77,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data
     }
 
+    // Отменяет задачу генерации.
     func cancelGeneration(jobId: String) async throws -> QuestionGenerationJobDto {
         let response: APIEnvelope<QuestionGenerationJobDto> = try await api.request(
             endpoint: "/api/mobile/admin/questions/generate/\(jobId)/cancel",
@@ -84,12 +87,12 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data
     }
     
-    // MARK: - Дисциплины / Модули
-    
+    // Дисциплины и модули.
     func fetchAdminSubjects() async throws -> [Subject] {
         return try await subjectService.fetchSubjects()
     }
     
+    // Создаёт предмет с настройками по умолчанию.
     func createSubject(title: String, description: String) async throws -> Subject {
         let body = AdminSubjectRequestDto(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -112,6 +115,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toDomain()
     }
     
+    // Сохраняет настройки предмета.
     func updateSubjectSettings(_ subject: Subject) async throws {
         let body = AdminSubjectRequestDto(
             title: subject.title,
@@ -133,6 +137,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
     
+    // Удаляет предмет.
     func deleteSubject(subjectId: UUID) async throws {
         try await api.requestVoid(
             endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())",
@@ -141,8 +146,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
     
-    // MARK: - CRUD вопросов и ключевых пунктов дисциплины
-    
+    // Вопросы и ключевые пункты предмета.
     func fetchQuestions(for subjectId: UUID, assessmentId: UUID? = nil) async throws -> [TestQuestion] {
         let queryItems = assessmentId.map {
             [URLQueryItem(name: "assessment_id", value: $0.uuidString.lowercased())]
@@ -158,6 +162,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         }
     }
     
+    // Создаёт вопрос.
     func createQuestion(
         subjectId: UUID,
         text: String,
@@ -195,6 +200,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toDomain(number: 1)
     }
     
+    // Обновляет вопрос.
     func updateQuestion(
         subjectId: UUID,
         questionId: UUID,
@@ -233,6 +239,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toDomain(number: 1)
     }
     
+    // Удаляет вопрос.
     func deleteQuestion(subjectId: UUID, questionId: UUID) async throws {
         try await api.requestVoid(
             endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/questions/\(questionId.uuidString.lowercased())",
@@ -241,12 +248,12 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
     
-    // MARK: - Учебные материалы (Multipart Upload + удаление)
-    
+    // Учебные материалы: загрузка файла и удаление.
     func uploadMaterial(subjectId: UUID, title: String, fileType: String) async throws -> StudyMaterial {
         throw APIError.serverError(statusCode: 400, code: "file_required", message: "Выберите файл для загрузки.")
     }
     
+    // Загружает файл материала.
     func uploadMaterialFile(
         subjectId: UUID,
         fileURL: URL,
@@ -265,10 +272,12 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toStudyMaterial()
     }
     
+    // Удаляет материал без привязки к тесту.
     func deleteMaterial(materialId: UUID) async throws {
         try await deleteMaterial(materialId: materialId, assessmentId: nil)
     }
 
+    // Удаляет материал, при необходимости с привязкой к тесту.
     func deleteMaterial(materialId: UUID, assessmentId: UUID? = nil) async throws {
         let queryItems = assessmentId.map {
             [URLQueryItem(name: "assessment_id", value: $0.uuidString.lowercased())]
@@ -281,8 +290,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
 
-    // MARK: - Тесты предмета (/api/mobile/admin/assessments)
-
+    // Тесты предмета.
     func fetchAssessments(subjectId: UUID) async throws -> [Assessment] {
         let response: APIEnvelope<[AssessmentDto]> = try await api.request(
             endpoint: "/api/mobile/admin/subjects/\(subjectId.uuidString.lowercased())/assessments",
@@ -292,6 +300,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.map { $0.toDomain() }
     }
 
+    // Создаёт тест.
     func createAssessment(
         subjectId: UUID,
         name: String,
@@ -334,6 +343,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toDomain()
     }
 
+    // Обновляет тест готовым телом запроса.
     func updateAssessment(
         assessmentId: UUID,
         request: AdminAssessmentRequestDto
@@ -347,6 +357,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toDomain()
     }
 
+    // Обновляет тест из модели.
     func updateAssessment(_ assessment: Assessment) async throws -> Assessment {
         let request = AdminAssessmentRequestDto(
             name: assessment.name,
@@ -367,6 +378,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return try await updateAssessment(assessmentId: assessment.id, request: request)
     }
 
+    // Удаляет тест.
     func deleteAssessment(assessmentId: UUID) async throws {
         try await api.requestVoid(
             endpoint: "/api/mobile/admin/assessments/\(assessmentId.uuidString.lowercased())",
@@ -375,6 +387,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
 
+    // Дата в ISO8601 без долей секунды.
     private static func isoString(_ date: Date?) -> String? {
         guard let date else { return nil }
         let formatter = ISO8601DateFormatter()
@@ -382,17 +395,14 @@ final class RemoteAdminService: AdminServiceProtocol {
         return formatter.string(from: date)
     }
     
-    // MARK: - Результаты попыток (Преподаватель + Администратор)
-    
+    // Попытки по предмету.
     func fetchStudentResults(subjectId: UUID?) async throws -> [StudentAttemptRecord] {
         var filter = AdminResultsFilter()
         filter.subjectId = subjectId
         return try await fetchStudentResults(filter: filter)
     }
 
-    /// Список попыток с серверной фильтрацией по дисциплине, направлению,
-    /// студенту и периоду. Для менеджера сервер возвращает все попытки,
-    /// для студента — только собственные.
+    // Попытки с фильтрами: менеджер видит все, студент только свои.
     func fetchStudentResults(filter: AdminResultsFilter) async throws -> [StudentAttemptRecord] {
         let response: APIEnvelope<[AttemptDto]> = try await api.request(
             endpoint: "/api/mobile/attempts",
@@ -403,8 +413,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.map { $0.toStudentAttemptRecord() }
     }
 
-    // MARK: - Статистика результатов (только для менеджеров)
-
+    // Статистика результатов, доступна менеджерам.
     func fetchAdminStats(filter: AdminResultsFilter) async throws -> AdminStatsDto {
         let response: APIEnvelope<AdminStatsDto> = try await api.request(
             endpoint: "/api/mobile/admin/stats",
@@ -415,8 +424,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data
     }
     
-    // MARK: - Управление пользователями (Только Администратор)
-    
+    // Все пользователи.
     func fetchAllUsers() async throws -> [UserProfile] {
         let response: APIEnvelope<[UserDto]> = try await api.request(
             endpoint: "/api/mobile/admin/users",
@@ -426,9 +434,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.map { $0.toDomain() }
     }
 
-    /// Изменение роли, имени или статуса существующего пользователя.
-    /// Сервер адресует пользователя внешним UUID и сам проверяет
-    /// защищённых администраторов и последнего администратора.
+    // Меняет роль. Сервер сам проверяет защищённых и последнего администратора.
     func updateUser(userId: UUID, role: UserRole) async throws -> UserProfile {
         let body = AdminUpdateUserRequestDto(
             fullName: nil,
@@ -445,6 +451,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toDomain()
     }
     
+    // Создаёт пользователя со случайным паролем.
     func addUser(fullName: String, email: String, direction: String, role: UserRole) async throws -> UserProfile {
         return try await createUserWithPassword(
             fullName: fullName,
@@ -455,6 +462,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         )
     }
     
+    // Создаёт пользователя с заданным паролем.
     func createUserWithPassword(
         fullName: String,
         email: String,
@@ -479,6 +487,7 @@ final class RemoteAdminService: AdminServiceProtocol {
         return response.data.toDomain()
     }
     
+    // Удаляет пользователя.
     func deleteUser(userId: UUID) async throws {
         try await api.requestVoid(
             endpoint: "/api/mobile/admin/users/\(userId.uuidString.lowercased())",

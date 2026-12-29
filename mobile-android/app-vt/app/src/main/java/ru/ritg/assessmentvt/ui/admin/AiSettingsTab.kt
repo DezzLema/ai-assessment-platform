@@ -28,6 +28,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentvt.data.ai.AiModelInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Вкладка настроек ИИ: выбор модели под генерацию и проверку.
 @Composable
 fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
@@ -197,6 +198,7 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Карточка выбора модели с описанием.
 @Composable
 private fun ModelSelectorCard(
     title: String,

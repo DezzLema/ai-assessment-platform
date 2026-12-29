@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 
+// Экран входа и регистрации.
 struct AuthView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var authViewModel: AuthViewModel
@@ -22,11 +23,12 @@ struct AuthView: View {
         case password
     }
 
-    /// Для ВТ согласие на обработку ПДн обязательно, для РИТГ — нет.
+    // Для ВТ согласие на ПДн обязательно, для РИТГ нет.
     private var consentRequired: Bool {
         themeManager.currentBrand == .vtDepartment
     }
 
+    // Можно ли отправить регистрацию.
     private var canSubmitRegistration: Bool {
         !fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -35,19 +37,19 @@ struct AuthView: View {
         selectedDirectionId != nil
     }
 
-    // MARK: - Нормализация ввода
+    // Нормализация ввода.
 
-    /// Оставляет только ASCII-символы: при русской раскладке (в симуляторе она переключается
-    /// вместе с macOS) в email и пароль попадает кириллица, и вход молча не проходит.
+    // Оставляет только ASCII: при русской раскладке в поля попадает кириллица.
     private func asciiOnly(_ value: String) -> String {
         String(value.unicodeScalars.filter(\.isASCII).map(Character.init))
     }
 
-    /// Email дополнительно очищается от пробелов/переводов строк, которые часто приезжают при вставке.
+    // Email дополнительно чистится от пробелов и переводов строк.
     private func sanitizedEmail(_ value: String) -> String {
         asciiOnly(value).filter { !" \n\r\t\u{00A0}".contains($0) }
     }
 
+    // Отправляет вход или первый шаг регистрации.
     private func submitCredentials() {
         guard !authViewModel.isLoading else { return }
         if isRegisterMode && !canSubmitRegistration { return }
@@ -67,6 +69,7 @@ struct AuthView: View {
         }
     }
 
+    // Форма в зависимости от бренда, загрузка направлений при старте.
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -87,9 +90,9 @@ struct AuthView: View {
         }
     }
     
+    // Загружает справочник направлений с сервера.
     private func loadDirections() async {
-        // Публичный справочник сервера: id направлений — это UUID из `/api/mobile/directions`,
-        // поэтому выбранное значение можно сразу отправлять в `direction_id`.
+        // id направлений — UUID с сервера, их сразу можно отправлять в direction_id.
         let loaded = await authViewModel.fetchDirections()
         directions = loaded
         if loaded.isEmpty {
@@ -102,7 +105,7 @@ struct AuthView: View {
         }
     }
     
-    // MARK: - Экран входа/регистрации в стиле СДО УлГТУ
+    // Строка согласия на обработку ПДн.
     private var consentRow: some View {
         Button {
             consent.toggle()
@@ -123,6 +126,7 @@ struct AuthView: View {
         .accessibilityValue(consent ? "Да" : "Нет")
     }
 
+    // Экран входа в стиле УлГТУ.
     private var ulstuAuthContent: some View {
         VStack(spacing: 18) {
             VStack(spacing: 10) {
@@ -207,8 +211,7 @@ struct AuthView: View {
                 )
 
 #if DEBUG
-                // Симулятор и Device Hub не всегда пробрасывают ⌘V в устройство,
-                // поэтому для проверки входа даём явную кнопку вставки из буфера обмена.
+                // В симуляторе ⌘V не всегда работает, поэтому есть кнопка вставки.
                 Button {
                     guard let pasted = UIPasteboard.general.string, !pasted.isEmpty else { return }
                     email = sanitizedEmail(pasted)
@@ -306,7 +309,7 @@ struct AuthView: View {
         .padding(.horizontal, 24)
     }
     
-    // MARK: - Экран входа/регистрации в стиле РИТГ (ritg.ru)
+    // Экран входа в стиле РИТГ.
     private var ritgAuthContent: some View {
         VStack(spacing: 22) {
             VStack(spacing: 12) {
@@ -441,9 +444,11 @@ struct AuthView: View {
     }
 }
 
+// Логотип УлГТУ, если картинки нет — рисуем эмблему сами.
 struct UlstuEmblemView: View {
     let color: Color
     
+    // Показывает картинку или векторную эмблему.
     var body: some View {
         if UIImage(named: "UlstuLogo") != nil {
             Image("UlstuLogo")
@@ -487,11 +492,13 @@ struct UlstuEmblemView: View {
     }
 }
 
+// Лист с вводом кода подтверждения почты.
 struct VerificationCodeSheet: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var authViewModel: AuthViewModel
     @State private var code = ""
     
+    // Поле кода, подтверждение и повторная отправка.
     var body: some View {
         VStack(spacing: 20) {
             Capsule()

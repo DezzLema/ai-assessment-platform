@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** ИИ-модели, промпты и журнал вызовов — раздел 4.3 docs/database-schema.md. */
+/** ИИ-модели, промпты и журнал вызовов. */
 
 @Entity(
     tableName = "ai_models",

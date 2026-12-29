@@ -46,10 +46,12 @@ data class AdminResultsState(
             matchesSubject && matchesDirection
         }
 
+    // Направление или прочерк.
     private fun AttemptResult.directionOrUnknown(): String =
         userDirection?.takeIf { it.isNotBlank() } ?: ResultsAggregator.UNKNOWN_DIRECTION
 }
 
+// Загружает попытки и разбор ответов для вкладки результатов.
 @HiltViewModel
 class AdminResultsViewModel @Inject constructor(
     private val attemptDao: AttemptDao,
@@ -62,11 +64,7 @@ class AdminResultsViewModel @Inject constructor(
     private val _state = MutableStateFlow(AdminResultsState())
     val state: StateFlow<AdminResultsState> = _state.asStateFlow()
 
-    /**
-     * Открытие вкладки результатов: сначала отдаём кэш из Room, затем в фоне
-     * перечитываем с сервера попытки, которые ещё помечены «ожидают проверки»,
-     * и тихо обновляем экран. Ошибки сети не показываем — это фоновое обновление.
-     */
+    // Открытие вкладки: кэш из Room, потом тихое обновление с сервера.
     fun load() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
@@ -75,6 +73,7 @@ class AdminResultsViewModel @Inject constructor(
         }
     }
 
+    // Пересобирает состояние из БД.
     private suspend fun emitState() {
         try {
             val attempts = attemptDao.attemptResults()
@@ -94,17 +93,14 @@ class AdminResultsViewModel @Inject constructor(
         }
     }
 
+    // Список направлений из попыток.
     private fun directionsOf(attempts: List<AttemptResult>): List<String> = attempts
         .map { it.userDirection?.takeIf { direction -> direction.isNotBlank() } }
         .map { it ?: ResultsAggregator.UNKNOWN_DIRECTION }
         .distinct()
         .sorted()
 
-    /**
-     * Перечитывает с сервера попытки, у которых уже может быть готовый разбор.
-     * Сервер проверяет ответы моделью несколько минут и сохраняет результат даже
-     * если клиент не дождался ответа — поэтому «Ожидает проверки» здесь не приговор.
-     */
+    // Перечитывает с сервера попытки, которые ещё ждут проверки.
     private suspend fun refreshAttemptsNeedingReview() {
         if (!mobileSync.hasSession()) return
 
@@ -124,22 +120,27 @@ class AdminResultsViewModel @Inject constructor(
         if (changed) emitState()
     }
 
+    // Меняет группировку.
     fun setGroupBy(groupBy: ResultsGroupBy) {
         _state.update { it.copy(groupBy = groupBy) }
     }
 
+    // Фильтр по предмету.
     fun setSubjectFilter(subjectId: String?) {
         _state.update { it.copy(subjectFilterId = subjectId) }
     }
 
+    // Фильтр по направлению.
     fun setDirectionFilter(direction: String?) {
         _state.update { it.copy(directionFilter = direction) }
     }
 
+    // Сбрасывает фильтры.
     fun resetFilters() {
         _state.update { it.copy(subjectFilterId = null, directionFilter = null) }
     }
 
+    // Открывает разбор ответов студента.
     fun openAnswers(userId: String, subjectId: String, studentName: String, subjectTitle: String) {
         _state.update {
             it.copy(
@@ -155,10 +156,7 @@ class AdminResultsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Обновляет разбор по серверу: у попыток, проверенных после таймаута загрузки,
-     * локально остались заглушки «Ожидает проверки» и балл 0/1.
-     */
+    // Обновляет разбор по серверу для попыток, проверенных после таймаута.
     private suspend fun refreshAnswersFromServer(userId: String, subjectId: String) {
         if (!mobileSync.hasSession()) return
 
@@ -179,6 +177,7 @@ class AdminResultsViewModel @Inject constructor(
         publishAnswers(userId, subjectId, loading = false)
     }
 
+    // Публикует ответы и журнал диалога в состояние.
     private suspend fun publishAnswers(userId: String, subjectId: String, loading: Boolean) {
         val reviews = runCatching {
             evaluationDao.reviewRows(userId, subjectId)
@@ -212,6 +211,7 @@ class AdminResultsViewModel @Inject constructor(
         }
     }
 
+    // Закрывает разбор ответов.
     fun closeAnswers() {
         _state.update {
             it.copy(

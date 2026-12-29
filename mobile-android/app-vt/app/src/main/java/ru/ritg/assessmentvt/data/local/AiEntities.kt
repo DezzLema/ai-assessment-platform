@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** ИИ-модели, промпты и журнал вызовов — раздел 4.3 docs/database-schema.md. */
+// Модели ИИ, промпты и журнал вызовов.
 
 @Entity(
     tableName = "ai_models",
@@ -16,7 +16,7 @@ import androidx.room.PrimaryKey
 )
 data class AiModelEntity(
     @PrimaryKey val id: String = newId(),
-    /** Код модели в приложении, он же id в AiModelRegistry. */
+    // Код модели, он же id в AiModelRegistry.
     val code: String,
     val provider: String,
     val modelKey: String,
@@ -112,7 +112,7 @@ data class PromptVersionEntity(
     @PrimaryKey val id: String = newId(),
     val promptTemplateId: String,
     val version: Int,
-    /** Текст промпта с переменными {language} и т.п. Никогда не перезаписывается. */
+    // Текст промпта с переменными вроде {language}. Не перезаписывается.
     val body: String,
     val variables: String = "[]",
     val modelId: String? = null,
@@ -187,9 +187,9 @@ data class AiRunEntity(
     val materialId: String? = null,
     val assessmentId: String? = null,
     val attemptId: String? = null,
-    /** Что именно отправлено модели: параметры запроса без секретов. */
+    // Что отправили модели: параметры запроса без секретов.
     val requestPayload: String,
-    /** Что вернула модель: оценка, комментарий, служебные поля. */
+    // Что вернула модель: оценка, комментарий, служебные поля.
     val responsePayload: String? = null,
     val status: AiRunStatus = AiRunStatus.PENDING,
     val errorMessage: String? = null,

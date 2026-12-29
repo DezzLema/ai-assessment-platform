@@ -7,17 +7,13 @@ import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
 
-/**
- * Предметы, тесты, банк вопросов и ключевые пункты.
- *
- * «Дисциплина» в интерфейсе — это тест (assessments): у него есть дедлайн,
- * длительность и количество вопросов. Предмет (subjects) — контейнер теста,
- * материалов и банка вопросов.
- */
+// Предметы, тесты, банк вопросов и ключевые пункты.
+// Дисциплина в интерфейсе - это тест (assessments). Предмет (subjects) - контейнер
+// теста, материалов и банка вопросов.
 @Dao
 interface SubjectDao {
 
-    // --- Предметы ---
+    // Предметы.
 
     @Insert
     suspend fun insertSubject(subject: SubjectEntity)
@@ -49,7 +45,7 @@ interface SubjectDao {
     @Query("SELECT * FROM subjects WHERE title = :title AND deletedAt IS NULL LIMIT 1")
     suspend fun subjectByTitle(title: String): SubjectEntity?
 
-    // --- Тесты ---
+    // Тесты.
 
     @Insert
     suspend fun insertAssessment(assessment: AssessmentEntity)
@@ -85,10 +81,8 @@ interface SubjectDao {
     @Query("UPDATE assessments SET deletedAt = :at, updatedAt = :at WHERE subjectId = :subjectId")
     suspend fun softDeleteAssessmentsForSubject(subjectId: String, at: Long)
 
-    /**
-     * Предметы для главного экрана студента: папки, внутри которых лежат тесты.
-     * Пустой предмет тоже показываем — иначе кажется, что он не сохранился.
-     */
+    // Папки предметов для главного экрана студента. Пустой предмет тоже показываем,
+    // иначе кажется, что он не сохранился.
     @Query(
         """
         SELECT s.id AS subjectId,
@@ -109,10 +103,7 @@ interface SubjectDao {
     )
     suspend fun studentSubjectCards(): List<StudentSubjectCard>
 
-    /**
-     * Тесты внутри выбранного предмета. Показываем только опубликованные
-     * тесты, в которых уже есть вопросы.
-     */
+    // Тесты внутри предмета: только опубликованные и с вопросами.
     @Query(
         """
         SELECT a.id AS assessmentId,
@@ -142,9 +133,7 @@ interface SubjectDao {
     )
     suspend fun testsForSubject(subjectId: String, userId: String): List<AssessmentCard>
 
-    /**
-     * Список предметов для панели администратора: предмет + его основной тест.
-     */
+    // Предметы для панели администратора: предмет и его основной тест.
     @Query(
         """
         SELECT s.id AS subjectId,
@@ -169,9 +158,7 @@ interface SubjectDao {
     )
     suspend fun subjectCards(): List<SubjectCard>
 
-    /**
-     * Доступные студенту тесты: опубликованные, с названием предмета и лучшим процентом.
-     */
+    // Доступные студенту тесты: опубликованные, с лучшим процентом по попыткам.
     @Query(
         """
         SELECT a.id AS assessmentId,
@@ -227,11 +214,11 @@ interface SubjectDao {
     @Query("SELECT COUNT(*) FROM assessments WHERE deletedAt IS NULL AND status = 'published'")
     suspend fun countPublishedAssessments(): Int
 
-    /** Проставляет шкалу по умолчанию тестам, созданным без неё (в т.ч. миграцией). */
+    // Проставляет шкалу по умолчанию тестам без ссылки на шкалу.
     @Query("UPDATE assessments SET gradeScaleId = :scaleId, updatedAt = :now WHERE gradeScaleId IS NULL")
     suspend fun backfillGradeScale(scaleId: String, now: Long)
 
-    // --- Индивидуальные окна доступа ---
+    // Индивидуальные окна доступа.
 
     @Insert
     suspend fun insertAssignment(assignment: AssessmentAssignmentEntity)
@@ -244,7 +231,7 @@ interface SubjectDao {
     )
     suspend fun assignmentsFor(assessmentId: String, userId: String, directionId: String?): List<AssessmentAssignmentEntity>
 
-    // --- Банк вопросов ---
+    // Банк вопросов.
 
     @Insert
     suspend fun insertQuestion(question: QuestionEntity)
@@ -275,7 +262,7 @@ interface SubjectDao {
     )
     suspend fun countQuestions(subjectId: String): Int
 
-    /** Случайная выборка вопросов предмета для теста, у которого состав не зафиксирован. */
+    // Случайная выборка вопросов для теста без зафиксированного состава.
     @Query(
         """
         SELECT * FROM questions
@@ -286,7 +273,7 @@ interface SubjectDao {
     )
     suspend fun randomQuestions(subjectId: String, limit: Int): List<QuestionEntity>
 
-    /** Вопросы, отобранные администратором для теста (assessment_questions). */
+    // Вопросы, отобранные администратором для теста (assessment_questions).
     @Query(
         """
         SELECT q.* FROM assessment_questions aq
@@ -306,17 +293,14 @@ interface SubjectDao {
     @Query("UPDATE questions SET status = 'archived', updatedAt = :at WHERE subjectId = :subjectId AND deletedAt IS NULL")
     suspend fun archiveQuestionsForSubject(subjectId: String, at: Long)
 
-    /** Сколько раз вопрос попал в попытки: такие вопросы нельзя удалять физически. */
+    // Сколько раз вопрос попал в попытки: такие вопросы нельзя удалять физически.
     @Query("SELECT COUNT(*) FROM attempt_questions WHERE questionId = :questionId")
     suspend fun countAttemptUsages(questionId: String): Int
 
-    // --- Ключевые пункты ---
+    // Ключевые пункты.
 
-    /**
-     * `REPLACE` вместо падения на UNIQUE: банк вопросов может обновляться из двух мест
-     * одновременно (опрос генерации и общий refresh), и тогда для одного вопроса
-     * случайно пересекаются вставки пунктов с одинаковой позицией.
-     */
+    // REPLACE вместо падения на UNIQUE: банк обновляется из двух мест сразу
+    // (опрос генерации и общий refresh), позиции пунктов могут совпасть.
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestionPoints(points: List<QuestionPointEntity>)
 
@@ -329,7 +313,7 @@ interface SubjectDao {
     @Query("SELECT COUNT(*) FROM question_points WHERE questionId = :questionId")
     suspend fun countQuestionPoints(questionId: String): Int
 
-    // --- Отобранные вопросы теста (если админ фиксирует состав) ---
+    // Отобранные вопросы теста, если админ фиксирует состав.
 
     @Insert
     suspend fun insertAssessmentQuestions(items: List<AssessmentQuestionEntity>)

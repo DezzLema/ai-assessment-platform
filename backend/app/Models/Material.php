@@ -37,6 +37,8 @@ class Material extends Model
     }
 
     /**
+     * Предмет материала.
+     *
      * @return BelongsTo<Subject, $this>
      */
     public function subject(): BelongsTo
@@ -45,6 +47,8 @@ class Material extends Model
     }
 
     /**
+     * Тест, к которому загружен материал.
+     *
      * @return BelongsTo<Assessment, $this>
      */
     public function assessment(): BelongsTo
@@ -53,6 +57,8 @@ class Material extends Model
     }
 
     /**
+     * Кусочки текста, нарезанные из материала.
+     *
      * @return HasMany<MaterialChunk, $this>
      */
     public function chunks(): HasMany

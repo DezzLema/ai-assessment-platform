@@ -13,16 +13,14 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 /**
- * CRUD тестов (assessments) для веб-админки.
- *
- * `/admin/subjects/{subject}` и `/admin/assessments/{assessment}` принимают
- * и числовой id, и external UUID — веб-клиент хранит только uuid.
+ * CRUD тестов для веб-админки. Пути принимают и числовой id, и UUID.
  */
 class AdminAssessmentController extends Controller
 {
     use EnsuresRoles;
     use ResolvesAssessments;
 
+    // Тесты предмета.
     public function index(Request $request, string $subject, AssessmentService $assessments): JsonResponse
     {
         $this->ensureManager($request);
@@ -32,6 +30,7 @@ class AdminAssessmentController extends Controller
         return response()->json(['data' => $assessments->listFor($model)]);
     }
 
+    // Создаёт тест у предмета.
     public function store(
         Request $request,
         string $subject,
@@ -47,6 +46,7 @@ class AdminAssessmentController extends Controller
         return response()->json(['data' => MobilePresenter::assessment($assessment)], 201);
     }
 
+    // Обновляет тест.
     public function update(
         Request $request,
         string $assessment,
@@ -68,6 +68,7 @@ class AdminAssessmentController extends Controller
         return response()->json(['data' => MobilePresenter::assessment($model)]);
     }
 
+    // Удаляет тест вместе с содержимым.
     public function destroy(
         Request $request,
         string $assessment,
@@ -77,12 +78,8 @@ class AdminAssessmentController extends Controller
 
         $model = $this->resolveAssessment($assessment);
 
-        /*
-         * Удаление теста стирает и его содержимое: вопросы, материалы и
-         * попытки студентов. Админка предупреждает об этом в подтверждении,
-         * поэтому здесь никакой «тихой» архивации — тест действительно
-         * исчезает из списка предмета.
-         */
+        // Удаляем тест, а с ним вопросы, материалы и попытки студентов.
+        // Админка предупреждает об этом в подтверждении.
         $assessments->delete($model);
 
         return response()->json(['message' => 'Тест удалён.', 'archived' => false]);

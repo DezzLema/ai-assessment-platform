@@ -1,8 +1,8 @@
 package ru.ritg.assessmentritg.data.local.migration
 
-// GENERATED from app/schemas/ru.ritg.assessmentritg.data.local.AppDatabase/10.json.
-// These are exactly the CREATE statements Room expects for database version 10.
-// If entities change, regenerate this file, otherwise Room schema validation fails.
+// Файл сгенерирован из схемы Room версии 10.
+// Здесь ровно те CREATE-запросы, которые Room ждёт для этой версии.
+// При изменении сущностей файл нужно перегенерировать, иначе проверка схемы упадёт.
 object SchemaV10 {
 
     val statements: List<String> = listOf(

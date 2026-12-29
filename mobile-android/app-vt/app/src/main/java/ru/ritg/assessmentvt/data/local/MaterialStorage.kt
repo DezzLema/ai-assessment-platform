@@ -10,15 +10,11 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 
-/**
- * Копирует выбранные админом файлы в приватное хранилище приложения.
- *
- * В БД попадает только `storage_key` (относительный путь внутри filesDir),
- * размер и SHA-256. Ссылок на файлы в таблицах нет — при переезде на сервер
- * ключ будет заменён на объект в S3/MinIO без изменения схемы.
- */
+// Копирует выбранные админом файлы в приватное хранилище приложения.
+// В БД попадает только storageKey (путь внутри filesDir), размер и SHA-256.
 class MaterialStorage(private val context: Context) {
 
+    // Копирует файл в filesDir и возвращает запись материала.
     suspend fun save(
         subjectId: String,
         uploadedBy: String?,
@@ -98,13 +94,11 @@ class MaterialStorage(private val context: Context) {
 
     fun fileFor(material: MaterialEntity): File = File(context.filesDir, material.storageKey)
 
-    /** Корень приватного хранилища: нужен, чтобы получить относительный ключ файла. */
+    // Корень приватного хранилища: из него получаем относительный ключ файла.
     val filesDir: File get() = context.filesDir
 
-    /**
-     * Новый файл под материал, скачанный с сервера: уникальное имя в каталоге предмета.
-     * Ключ хранилища строится так же, как при загрузке (см. [save]).
-     */
+    // Файл под материал, скачанный с сервера: уникальное имя в каталоге предмета,
+    // ключ строится так же, как при загрузке.
     fun newFileFor(subjectId: String, originalName: String): File {
         val safeName = sanitizeFileName(originalName)
         val target = File(context.filesDir, "materials/$subjectId/${UUID.randomUUID()}_$safeName")
@@ -112,15 +106,17 @@ class MaterialStorage(private val context: Context) {
         return target
     }
 
+    // Удаляет файл материала с диска.
     fun delete(material: MaterialEntity) {
         fileFor(material).delete()
     }
 
-    /** Удаляет каталог материалов предмета (для новых материалов он назван UUID предмета). */
+    // Удаляет каталог материалов предмета (папка названа UUID предмета).
     fun deleteAll(subjectId: String) {
         File(context.filesDir, "materials/$subjectId").deleteRecursively()
     }
 
+    // Считает SHA-256 файла, читая его кусками.
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -134,6 +130,7 @@ class MaterialStorage(private val context: Context) {
         return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
     }
 
+    // Оставляет в имени только безопасные символы и режет до 80 знаков.
     private fun sanitizeFileName(name: String): String {
         val cleaned = name
             .substringAfterLast('/')
@@ -144,6 +141,7 @@ class MaterialStorage(private val context: Context) {
         return if (cleaned.length <= 80) cleaned else cleaned.takeLast(80)
     }
 
+    // Подбирает MIME по расширению, если система его не отдала.
     private fun guessMimeType(fileName: String): String =
         when (fileName.substringAfterLast('.', "").lowercase()) {
             "pdf" -> "application/pdf"

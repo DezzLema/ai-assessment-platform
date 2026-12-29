@@ -40,6 +40,7 @@ private val DarkColorScheme = darkColorScheme(
     error = Color(0xFFCF6679)
 )
 
+// Тема приложения: светлая и тёмная схема.
 @Composable
 fun AssessmentAppRitgTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

@@ -10,10 +10,8 @@ import androidx.security.crypto.MasterKey
  */
 class TokenStore(context: Context) {
 
-    /**
-     * При отказе KeyStore токен живёт только в памяти до перезапуска:
-     * plaintext-фолбэк в SharedPreferences недопустим для магазинов.
-     */
+    // При отказе KeyStore токен живёт только в памяти до перезапуска.
+    // Plaintext-фолбэк в SharedPreferences недопустим.
     private var memoryToken: String? = null
 
     private val prefs = runCatching {
@@ -30,19 +28,23 @@ class TokenStore(context: Context) {
         )
     }.getOrNull()
 
+    // Токен из зашифрованных настроек или из памяти.
     fun token(): String? =
         (prefs?.getString(KEY_TOKEN, null) ?: memoryToken)?.takeIf { it.isNotBlank() }
 
+    // Сохраняет токен после входа.
     fun save(token: String) {
         memoryToken = token
         prefs?.edit()?.putString(KEY_TOKEN, token)?.apply()
     }
 
+    // Удаляет токен при выходе.
     fun clear() {
         memoryToken = null
         prefs?.edit()?.remove(KEY_TOKEN)?.apply()
     }
 
+    // Есть ли сохранённый токен.
     fun hasToken(): Boolean = token() != null
 
     private companion object {

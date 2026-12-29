@@ -21,13 +21,8 @@ import ru.ritg.assessmentritg.data.model.DirectionsCatalog
 import java.util.UUID
 
 /**
- * Наполнение БД при первом запуске (docs/database-schema.md §9).
- *
- * Все шаги идемпотентны: если данные уже есть, они не перезаписываются.
- * Поэтому сид можно безопасно вызывать и после миграции со старой версии.
- *
- * ИИ-модели и промпты локально не создаются: они приходят с сервера
- * (`GET /api/mobile/ai`, bootstrap), потому что модель работает в облаке.
+ * Наполнение БД при первом запуске.
+ * Все шаги идемпотентны: уже существующие данные не перезаписываются.
  */
 class DatabaseSeeder(
     private val directionDao: DirectionDao,
@@ -40,6 +35,7 @@ class DatabaseSeeder(
     private val passwordHasher: PasswordHasher
 ) {
 
+    // Заполняет все справочники и настройки; можно вызывать повторно.
     suspend fun ensureSeeded() {
         val scale = ensureGradeScale()
         subjectDao.backfillGradeScale(scale.id, nowMillis())
@@ -50,6 +46,7 @@ class DatabaseSeeder(
         ensureFirstAdmin()
     }
 
+    // Справочник направлений, если он пуст.
     private suspend fun ensureDirections() {
         if (directionDao.count() > 0) return
         DirectionsCatalog.vt.forEachIndexed { index, seed ->
@@ -63,6 +60,7 @@ class DatabaseSeeder(
         }
     }
 
+    // Пятибалльная шкала по умолчанию, создаётся при отсутствии.
     private suspend fun ensureGradeScale(): GradeScaleEntity {
         gradeScaleDao.byCode(SCALE_CODE)?.let { existing ->
             if (gradeScaleDao.countItems(existing.id) == 0) {
@@ -81,6 +79,7 @@ class DatabaseSeeder(
         return scale
     }
 
+    // Оценки шкалы и их проценты.
     private fun itemsFor(scaleId: String): List<GradeScaleItemEntity> = listOf(
         GradeScaleItemEntity(
             gradeScaleId = scaleId,
@@ -116,6 +115,7 @@ class DatabaseSeeder(
         )
     )
 
+    // Настройки бренда, подписей ролей и проверки по умолчанию.
     private suspend fun ensureSettings(scale: GradeScaleEntity) {
         val defaults = listOf(
             "brand.code" to """ "ritg" """,
@@ -142,6 +142,7 @@ class DatabaseSeeder(
         }
     }
 
+    // Документы, которые принимает пользователь при регистрации.
     private suspend fun ensureLegalDocuments() {
         if (accessDao.countLegalDocuments() > 0) return
         val now = nowMillis()
@@ -160,6 +161,7 @@ class DatabaseSeeder(
         }
     }
 
+    // Первый администратор, создаётся только на пустой базе.
     private suspend fun ensureFirstAdmin() {
         if (userDao.countAll() > 0) return
         val now = nowMillis()
@@ -185,9 +187,8 @@ class DatabaseSeeder(
         const val SCALE_CODE = "ritg_5point"
 
         /**
-         * Первый администратор создаётся сидом, а не публичной регистрацией (docs §9).
-         * Пароль не задаётся: учётная запись нужна только как локальная заглушка,
-         * реальный вход выполняет сервер (`/api/mobile/auth/login`).
+         * Локальная заглушка администратора: реальный вход выполняет сервер.
+         * Пароль не задаётся, поэтому офлайн войти под этой записью нельзя.
          */
         const val FIRST_ADMIN_EMAIL = "admin@ritg.ru"
     }

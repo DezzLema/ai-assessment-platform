@@ -1,5 +1,6 @@
 import SwiftUI
 
+// Профиль: личные данные, пароль, тема и выход.
 struct ProfileView: View {
     @EnvironmentObject var themeManager: ThemeManager
     @ObservedObject var authViewModel: AuthViewModel
@@ -12,10 +13,12 @@ struct ProfileView: View {
     @State private var newPassword = ""
     @State private var passwordConfirmation = ""
 
+    // Идёт сохранение профиля.
     private var isProfileBusy: Bool {
         authViewModel.isSavingFullName || authViewModel.isChangingPassword
     }
     
+    // Разделы профиля.
     var body: some View {
         NavigationStack {
             List {
@@ -228,8 +231,7 @@ struct ProfileView: View {
     }
 }
 
-// Смена направления через PATCH /api/mobile/me (direction_id — UUID из
-// публичного справочника GET /api/mobile/directions).
+// Лист выбора направления из справочника сервера.
 private struct DirectionPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var themeManager: ThemeManager
@@ -239,6 +241,7 @@ private struct DirectionPickerSheet: View {
     @State private var isLoading = true
     @State private var savingDirectionId: UUID?
     
+    // Список направлений и сохранение выбора.
     var body: some View {
         NavigationStack {
             List {

@@ -1,5 +1,6 @@
 import SwiftUI
 
+// Экран дисциплины: описание, материалы и запуск теста.
 struct SubjectDetailView: View {
     @EnvironmentObject var themeManager: ThemeManager
     let subject: Subject
@@ -16,19 +17,19 @@ struct SubjectDetailView: View {
     
     private let subjectService = RemoteSubjectService.shared
 
+    // Запоминает предмет и выбранный тест.
     init(subject: Subject, assessmentID: UUID? = nil) {
         self.subject = subject
         _liveSubject = State(initialValue: subject)
         _selectedAssessmentId = State(initialValue: assessmentID)
     }
 
-    /// Студенту доступны только опубликованные тесты. Если расширенный
-    /// контракт не пришёл (assessments пуст), работаем по legacy-настройкам
-    /// предмета.
+    // Студенту доступны только опубликованные тесты.
     private var availableAssessments: [Assessment] {
         liveSubject.assessments.filter { $0.status == .published }
     }
 
+    // Выбранный тест или тест по умолчанию.
     private var selectedAssessment: Assessment? {
         guard !liveSubject.assessments.isEmpty else { return nil }
         if let selectedAssessmentId,
@@ -39,20 +40,24 @@ struct SubjectDetailView: View {
             ?? availableAssessments.first
     }
 
+    // Предмет с настройками выбранного теста.
     private var activeSubject: Subject {
         guard let selectedAssessment else { return liveSubject }
         return liveSubject.scoped(to: selectedAssessment)
     }
 
+    // Есть ли тест для прохождения.
     private var hasAvailableTest: Bool {
         liveSubject.assessments.isEmpty || selectedAssessment != nil
     }
     
+    // Остались ли попытки.
     var hasAttemptsLeft: Bool {
         guard let max = activeSubject.maxAttempts else { return true }
         return activeSubject.completedAttempts < max
     }
     
+    // Можно ли сейчас начать тест.
     var isAvailableNow: Bool {
         let now = Date()
         guard hasAvailableTest else { return false }
@@ -62,6 +67,7 @@ struct SubjectDetailView: View {
         return hasAttemptsLeft
     }
     
+    // Почему тест недоступен.
     var unavailableReason: String {
         let now = Date()
         guard hasAvailableTest else { return "Нет доступных тестов" }
@@ -77,6 +83,7 @@ struct SubjectDetailView: View {
         return "Тестирование недоступно"
     }
     
+    // Описание, материалы и закреплённая кнопка запуска.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -224,7 +231,7 @@ struct SubjectDetailView: View {
         }
     }
 
-    /// Кнопка запуска закреплена внизу экрана — аналог `bottomBar` на Android.
+    // Кнопка запуска закреплена внизу экрана.
     private var startBar: some View {
         VStack(spacing: 0) {
             Divider()
@@ -247,6 +254,7 @@ struct SubjectDetailView: View {
         .background(themeManager.backgroundColor)
     }
 
+    // Загружает материалы выбранного теста.
     private func loadMaterials() async {
         guard hasAvailableTest else {
             materials = []
@@ -260,8 +268,7 @@ struct SubjectDetailView: View {
         isLoadingMaterials = false
     }
 
-    /// После прохождения теста обновляем счётчики попыток и список тестов,
-    /// чтобы лимит и лучший результат на экране дисциплины были актуальны.
+    // Обновляет счётчики попыток и список тестов после прохождения.
     private func refreshSubject() async {
         guard let subjects = try? await subjectService.fetchSubjects(),
               let updated = subjects.first(where: { $0.id == liveSubject.id }) else {
@@ -276,6 +283,7 @@ struct SubjectDetailView: View {
         }
     }
 
+    // Сбрасывает состояние скачивания.
     private func resetDownloadState() {
         downloadTask?.cancel()
         downloadTask = nil
@@ -284,6 +292,7 @@ struct SubjectDetailView: View {
         downloadingMaterialId = nil
     }
 
+    // Скачивает материал и открывает его.
     private func downloadAndOpen(_ material: StudyMaterial) async {
         downloadingMaterialId = material.id
         downloadError = nil
@@ -301,12 +310,14 @@ struct SubjectDetailView: View {
     }
 }
 
+// Параметр предмета с иконкой.
 private struct InfoPill: View {
     @EnvironmentObject var themeManager: ThemeManager
     let title: String
     let value: String
     let icon: String
     
+    // Иконка, подпись и значение.
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
@@ -323,14 +334,15 @@ private struct InfoPill: View {
     }
 }
 
-/// Системный share sheet для скачанного материала. Общий для экрана дисциплины
-/// (студент) и админ-панели (предпросмотр материала преподавателем).
+// Системный share sheet для скачанного материала.
 struct ActivityShareSheet: UIViewControllerRepresentable {
     let items: [Any]
     
+    // Создаёт контроллер шаринга.
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     
+    // Обновлять нечего.
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

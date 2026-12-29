@@ -7,12 +7,11 @@ use App\Models\Subject;
 
 /**
  * Поиск предмета и теста по внешнему UUID или числовому id.
- *
- * Веб-клиент хранит external UUID, старые интеграции — числовые id,
- * поэтому оба маршрута должны принимать оба варианта.
+ * Новые клиенты присылают UUID, старые интеграции — id.
  */
 trait ResolvesAssessments
 {
+    // Ищет предмет по UUID или id.
     protected function resolveSubject(string $value): Subject
     {
         $value = trim($value);
@@ -26,6 +25,7 @@ trait ResolvesAssessments
         return $subject;
     }
 
+    // Ищет тест по UUID или id.
     protected function resolveAssessment(string $value): Assessment
     {
         $value = trim($value);

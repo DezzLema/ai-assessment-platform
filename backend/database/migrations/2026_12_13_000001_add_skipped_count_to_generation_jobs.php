@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Счётчик пропущенных при генерации вопросов
     public function up(): void
     {
         Schema::table('generation_jobs', function (Blueprint $table): void {
@@ -13,6 +14,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::table('generation_jobs', function (Blueprint $table): void {

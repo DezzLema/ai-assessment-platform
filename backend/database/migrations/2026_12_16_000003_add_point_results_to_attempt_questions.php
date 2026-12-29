@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Результаты проверки по каждому пункту вопроса
     public function up(): void
     {
         Schema::table('attempt_questions', function (Blueprint $table): void {
@@ -15,6 +16,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::table('attempt_questions', function (Blueprint $table): void {

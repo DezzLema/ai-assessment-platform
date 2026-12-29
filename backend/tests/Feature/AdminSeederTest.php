@@ -8,14 +8,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
-/**
- * При первом запуске создаются два администратора — РИТГ и ВТ — со стандартным
- * паролем Admin12345. Сид идемпотентен: существующий пароль не перезаписывается.
- */
+// При первом запуске создаются два администратора, РИТГ и ВТ, с паролем
+// Admin12345. Сид идемпотентен: существующий пароль не перезаписывается.
 class AdminSeederTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Сид создаёт обоих админов с паролем по умолчанию
     public function test_seeder_creates_both_brand_admins_with_default_password(): void
     {
         $this->seed(DatabaseSeeder::class);
@@ -37,6 +36,7 @@ class AdminSeederTest extends TestCase
         $this->assertSame('Администратор кафедры ВТ', $vt->name);
     }
 
+    // Пароль уже созданного админа остаётся прежним
     public function test_seeder_does_not_overwrite_existing_password(): void
     {
         $existing = User::factory()->create([

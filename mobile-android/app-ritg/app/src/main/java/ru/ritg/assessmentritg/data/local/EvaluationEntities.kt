@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** Диалог, оценка ответов и аудит — разделы 4.5 и 4.6 docs/database-schema.md. */
+/** Диалог, оценки ответов и аудит. */
 
 @Entity(
     tableName = "dialog_messages",

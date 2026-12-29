@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 
+// Направления подготовки: активные и все, включая отключённые.
 @Dao
 interface DirectionDao {
 

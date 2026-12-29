@@ -10,6 +10,7 @@ class UserManagementTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Список пользователей без паролей
     public function test_admin_can_list_users_without_exposing_passwords(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -22,6 +23,7 @@ class UserManagementTest extends TestCase
             ->assertJsonMissingPath('data.0.password');
     }
 
+    // В списке видны признаки защищённого админа
     public function test_admin_sees_protection_flags_in_user_list(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -34,16 +36,14 @@ class UserManagementTest extends TestCase
 
         $rows = collect($response->json('data'))->keyBy('id');
 
-        /*
-         * Без этих полей веб-админка не может заранее заблокировать
-         * кнопки для защищённого администратора и узнаёт об ограничении
-         * только из ошибки 422.
-         */
+        // Без этих полей админка не может заранее заблокировать кнопки
+        // защищённого администратора и узнаёт об ограничении только из ошибки 422
         $this->assertArrayHasKey('status', $rows[$protected->id]);
         $this->assertTrue((bool) $rows[$protected->id]['is_protected']);
         $this->assertFalse((bool) $rows[$admin->id]['is_protected']);
     }
 
+    // Админ меняет чужую роль
     public function test_admin_can_change_another_users_role(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -59,6 +59,7 @@ class UserManagementTest extends TestCase
         $this->assertSame(User::ROLE_STAFF, $user->fresh()->role);
     }
 
+    // Свою роль поменять нельзя
     public function test_admin_cannot_change_their_own_role(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -72,6 +73,7 @@ class UserManagementTest extends TestCase
         $this->assertSame(User::ROLE_ADMIN, $admin->fresh()->role);
     }
 
+    // Обычному пользователю управление закрыто
     public function test_regular_user_cannot_manage_users(): void
     {
         $target = $this->createUserWithRole(User::ROLE_USER);
@@ -109,6 +111,7 @@ class UserManagementTest extends TestCase
         $this->assertSame(User::ROLE_USER, $target->fresh()->role);
     }
 
+    // Преподаватель смотрит список, но ничего не меняет
     public function test_staff_can_view_users_but_cannot_manage_them(): void
     {
         $staff = $this->createUserWithRole(User::ROLE_STAFF);
@@ -148,6 +151,7 @@ class UserManagementTest extends TestCase
         $this->assertDatabaseMissing('users', ['email' => 'staff-created@example.test']);
     }
 
+    // Неизвестная роль отклоняется
     public function test_role_must_be_one_of_the_supported_roles(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -162,6 +166,7 @@ class UserManagementTest extends TestCase
         $this->assertSame(User::ROLE_USER, $user->fresh()->role);
     }
 
+    // Создание пользователя админом
     public function test_admin_can_create_user(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -182,6 +187,7 @@ class UserManagementTest extends TestCase
         $this->assertNotNull($user->email_verified_at);
     }
 
+    // Удаление чужого аккаунта, но не своего
     public function test_admin_can_delete_user_but_not_self(): void
     {
         $admin = $this->createUserWithRole(User::ROLE_ADMIN);
@@ -199,6 +205,7 @@ class UserManagementTest extends TestCase
             ->assertUnprocessable();
     }
 
+    // Пользователь с ролью
     private function createUserWithRole(string $role): User
     {
         $user = User::factory()->create();

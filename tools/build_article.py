@@ -1,8 +1,6 @@
-"""Сборка статьи по ГОСТ в формате примера statya.docx.
+"""Сборка статьи по ГОСТ.
 
-Использование:
-    python build_article.py --out article.docx [--pages pages.json]
-    python build_article.py --figures figures/      # только рисунки
+Запуск: python build_article.py --out article.docx [--pages pages.json]
 """
 
 from __future__ import annotations
@@ -24,9 +22,7 @@ FONT = "Times New Roman"
 BODY = 14
 SMALL = 12
 
-# --------------------------------------------------------------------------
 # Список литературы. Ключи заменяются номерами в порядке первого упоминания.
-# --------------------------------------------------------------------------
 REFS = {
     "zawacki": "Zawacki-Richter O., Marín V. I., Bond M., Gouverneur F. Systematic review of research "
     "on artificial intelligence applications in higher education – where are the educators? // "
@@ -63,10 +59,8 @@ REFS = {
     "(дата обращения: 10.12.2026).",
 }
 
-# --------------------------------------------------------------------------
-# Содержимое статьи: (тип, аргумент)
-#   h1 / h2 / h3 — заголовки; p — абзац; pagebreak; figure; table; caption
-# --------------------------------------------------------------------------
+# Содержимое статьи: (тип, аргумент).
+# h1-h3 — заголовки, p — абзац, дальше pagebreak, figure, table, caption.
 CONTENT = [
     ("pagebreak", None),
     ("h1", "Введение"),
@@ -283,9 +277,8 @@ HEADINGS = [
 ]
 
 
-# --------------------------------------------------------------------------
-# Вспомогательные функции оформления
-# --------------------------------------------------------------------------
+# Вспомогательные функции оформления.
+# Задаёт шрифт фрагмента текста.
 def set_run_font(run, size: int = BODY, bold: bool = False) -> None:
     run.font.name = FONT
     run.font.size = Pt(size)
@@ -299,6 +292,7 @@ def set_run_font(run, size: int = BODY, bold: bool = False) -> None:
         rfonts.set(qn(attr), FONT)
 
 
+# Задаёт шрифт стиля абзаца.
 def style_font(style, size=BODY, bold=False) -> None:
     style.font.name = FONT
     style.font.size = Pt(size)
@@ -313,12 +307,14 @@ def style_font(style, size=BODY, bold=False) -> None:
         rfonts.set(qn(attr), FONT)
 
 
+# Добавляет абзац основного текста.
 def body_paragraph(doc: Document, text: str) -> None:
     p = doc.add_paragraph(style="ResearchBody")
     run = p.add_run(text)
     set_run_font(run, BODY)
 
 
+# Добавляет подпись к рисунку или таблице.
 def caption(doc: Document, text: str, align=WD_ALIGN_PARAGRAPH.CENTER, before=6, after=8, size=BODY, keep_next=False) -> None:
     p = doc.add_paragraph()
     p.alignment = align
@@ -331,6 +327,7 @@ def caption(doc: Document, text: str, align=WD_ALIGN_PARAGRAPH.CENTER, before=6,
     set_run_font(run, size)
 
 
+# Вставляет в колонтитул поле номера страницы.
 def add_page_field(paragraph) -> None:
     run = paragraph.add_run()
     set_run_font(run, SMALL)
@@ -346,6 +343,7 @@ def add_page_field(paragraph) -> None:
     run._r.append(end)
 
 
+# Собирает таблицу с рамками и шапкой.
 def make_table(doc: Document, rows: list[list[str]]) -> None:
     table = doc.add_table(rows=len(rows), cols=len(rows[0]))
     table.style = "Table Grid"
@@ -386,7 +384,9 @@ def make_table(doc: Document, rows: list[list[str]]) -> None:
     p.add_run("")
 
 
+# Заменяет ключи ссылок на номера.
 def numbering(text: str, mapping: dict[str, int]) -> str:
+    # Подставляет номер для одного ключа.
     def repl(match: re.Match) -> str:
         key = match.group(1)
         return f"[{mapping.get(key, 1)}]"
@@ -394,10 +394,11 @@ def numbering(text: str, mapping: dict[str, int]) -> str:
     return re.sub(r"\{([a-z0-9_]+)\}", repl, text)
 
 
+# Собирает документ и сохраняет его.
 def build(out_path: Path, pages: dict[str, int]) -> None:
     doc = Document()
 
-    # ---- страница и поля ---------------------------------------------------
+    # Страница и поля.
     section = doc.sections[0]
     section.page_width = Cm(21)
     section.page_height = Cm(29.7)
@@ -406,7 +407,7 @@ def build(out_path: Path, pages: dict[str, int]) -> None:
     section.footer_distance = Cm(1)
     section.header_distance = Cm(0)
 
-    # ---- базовые стили -----------------------------------------------------
+    # Базовые стили.
     normal = doc.styles["Normal"]
     style_font(normal, BODY)
     normal.paragraph_format.line_spacing = 1.5
@@ -447,13 +448,13 @@ def build(out_path: Path, pages: dict[str, int]) -> None:
     h3.paragraph_format.keep_with_next = True
     h3.paragraph_format.first_line_indent = Cm(0)
 
-    # ---- колонтитул с номером страницы ------------------------------------
+    # Колонтитул с номером страницы.
     footer_p = section.footer.paragraphs[0]
     footer_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     footer_p.paragraph_format.first_line_indent = Cm(0)
     add_page_field(footer_p)
 
-    # ---- титульная часть ---------------------------------------------------
+    # Титульная часть.
     cover = [
         "Открытый конкурс на лучшую работу студентов",
         "по естественным, техническим и гуманитарным наукам",
@@ -476,7 +477,7 @@ def build(out_path: Path, pages: dict[str, int]) -> None:
         p = doc.add_paragraph()
         p.paragraph_format.space_after = Pt(0)
 
-    # ---- нумерация ссылок в порядке первого упоминания --------------------
+    # Нумерация ссылок в порядке первого упоминания.
     order: list[str] = []
     for kind, payload in CONTENT:
         if kind != "p":
@@ -486,7 +487,7 @@ def build(out_path: Path, pages: dict[str, int]) -> None:
                 order.append(key)
     mapping = {key: i + 1 for i, key in enumerate(order)}
 
-    # ---- основной текст ----------------------------------------------------
+    # Основной текст.
     prev_pagebreak = False
 
     for kind, payload in CONTENT:
@@ -550,7 +551,7 @@ def build(out_path: Path, pages: dict[str, int]) -> None:
         elif kind == "table":
             make_table(doc, payload)
 
-    # ---- список литературы -------------------------------------------------
+    # Список литературы.
     doc.add_page_break()
     p = doc.add_paragraph("Список литературы", style="Heading 1")
     for run in p.runs:
@@ -569,6 +570,7 @@ def build(out_path: Path, pages: dict[str, int]) -> None:
     doc.save(out_path)
 
 
+# Разбирает аргументы и собирает документ.
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)

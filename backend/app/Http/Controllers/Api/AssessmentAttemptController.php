@@ -19,22 +19,18 @@ use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Веб-API попыток (docs/exam-flow.md §4).
- *
- * Вопросы выбирает и баллы считает сервер; клиент только присылает ответы.
+ * Веб-API попыток. Вопросы выбирает и баллы считает сервер,
+ * клиент только присылает ответы.
  */
 class AssessmentAttemptController extends Controller
 {
     use EnsuresRoles;
 
+    // Предметы, доступные студенту, вместе с их тестами.
     public function subjects(): JsonResponse
     {
-        /*
-         * Те же условия, что и в `/api/mobile/bootstrap` для студента:
-         * иначе предмет, отправленный в архив (status = archived) без
-         * is_active = false, остаётся в веб-каталоге, но исчезает на
-         * Android/iOS — и клиенты расходятся в том, что «есть».
-         */
+        // Условия те же, что в bootstrap: иначе веб и мобильный клиент
+        // показывают разные списки предметов.
         $subjects = Subject::query()
             ->where('is_active', true)
             ->where('status', 'published')
@@ -70,8 +66,7 @@ class AssessmentAttemptController extends Controller
     }
 
     /**
-     * Плоский список попыток для экрана «Все попытки» плюс `meta`
-     * для постраничной навигации.
+     * Список попыток с фильтрами и постраничной навигацией.
      */
     public function index(Request $request): JsonResponse
     {
@@ -101,7 +96,7 @@ class AssessmentAttemptController extends Controller
     }
 
     /**
-     * Выгрузка результатов в CSV (admin/teacher).
+     * Выгружает результаты в CSV.
      */
     public function export(Request $request): StreamedResponse
     {
@@ -164,6 +159,7 @@ class AssessmentAttemptController extends Controller
         ]);
     }
 
+    // Стартует попытку или возвращает уже активную.
     public function store(
         Request $request,
         Subject $subject,
@@ -186,6 +182,7 @@ class AssessmentAttemptController extends Controller
         ], $result['resumed'] ? 200 : 201);
     }
 
+    // Одна попытка целиком.
     public function show(
         Request $request,
         string $attemptId,
@@ -198,7 +195,7 @@ class AssessmentAttemptController extends Controller
     }
 
     /**
-     * Ответ на вопрос или пропуск (docs/exam-flow.md §4.2).
+     * Принимает ответ на вопрос или пропуск.
      */
     public function updateQuestion(
         Request $request,
@@ -237,6 +234,7 @@ class AssessmentAttemptController extends Controller
         ]);
     }
 
+    // Завершает попытку.
     public function complete(
         Request $request,
         string $attemptId,
@@ -251,9 +249,8 @@ class AssessmentAttemptController extends Controller
     }
 
     /**
-     * Совместимость со старым чатом: сообщение пишется в лог диалога, а если
-     * у попытки есть вопросы — уходит в новый поток (ответ на текущий вопрос)
-     * и не может обойти серверную проверку.
+     * Старый чат: сообщение уходит в лог диалога, а если у попытки есть
+     * вопросы — превращается в ответ на текущий вопрос.
      */
     public function storeMessage(
         Request $request,
@@ -322,7 +319,7 @@ class AssessmentAttemptController extends Controller
     }
 
     /**
-     * Фильтры списка и выгрузки.
+     * Валидирует фильтры списка и выгрузки.
      *
      * @return array<string, mixed>
      */
@@ -339,6 +336,7 @@ class AssessmentAttemptController extends Controller
         ]);
     }
 
+    // Собирает запрос попыток по фильтрам, студенту только свои.
     private function filteredQuery(Request $request, array $filters, bool $manager)
     {
         $query = AssessmentAttempt::query();
@@ -374,11 +372,13 @@ class AssessmentAttemptController extends Controller
         return $query;
     }
 
+    // Размер страницы в разумных пределах.
     private function perPage(Request $request): int
     {
         return min(max((int) $request->query('per_page', 100), 1), 500);
     }
 
+    // id предмета по UUID или числу, 0 если не нашли.
     private function resolveSubjectId(string $value): int
     {
         $subject = Subject::query()
@@ -389,6 +389,7 @@ class AssessmentAttemptController extends Controller
         return (int) ($subject?->id ?? 0);
     }
 
+    // id пользователя по UUID или числу, 0 если не нашли.
     private function resolveUserId(string $value): int
     {
         $user = User::query()
@@ -399,6 +400,7 @@ class AssessmentAttemptController extends Controller
         return (int) ($user?->id ?? 0);
     }
 
+    // id теста по UUID или числу, 0 если не нашли.
     private function resolveAssessmentId(string $value): int
     {
         $assessment = Assessment::query()
@@ -409,6 +411,7 @@ class AssessmentAttemptController extends Controller
         return (int) ($assessment?->id ?? 0);
     }
 
+    // Находит попытку по id или UUID с проверкой доступа.
     private function findAttempt(Request $request, string $attemptRef): AssessmentAttempt
     {
         /** @var User $user */
@@ -431,6 +434,7 @@ class AssessmentAttemptController extends Controller
         return $attempt;
     }
 
+    // Отвечать можно только на свою попытку.
     private function ensureAttemptOwner(Request $request, AssessmentAttempt $attempt): void
     {
         abort_unless(
@@ -440,9 +444,7 @@ class AssessmentAttemptController extends Controller
         );
     }
 
-    /**
-     * @return array<string, mixed>
-     */
+    // Строка списка попыток.
     private function listItem(AssessmentAttempt $attempt): array
     {
         return [

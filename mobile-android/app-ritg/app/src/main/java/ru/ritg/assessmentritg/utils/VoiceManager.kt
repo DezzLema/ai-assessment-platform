@@ -20,14 +20,14 @@ class VoiceManager(
     private var isTtsReady = false
 
     init {
-        // Инициализация TTS (озвучка)
+        // Голосовое сопровождение экрана экзамена.
         tts = TextToSpeech(context, this)
 
-        // Инициализация распознавания речи
+        // Распознавание речи для ответов голосом.
         initSpeechRecognizer()
     }
 
-    // --- TTS (Text-to-Speech) ---
+    // Готовит русский голос для озвучки.
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("ru", "RU"))
@@ -41,17 +41,19 @@ class VoiceManager(
         }
     }
 
+    // Озвучивает текст, обрывая предыдущую фразу.
     fun speak(text: String) {
         if (isTtsReady) {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ExamTTS")
         }
     }
 
+    // Останавливает озвучку.
     fun stopSpeaking() {
         tts?.stop()
     }
 
-    // --- STT (Speech-to-Text) ---
+    // Создаёт распознаватель речи и слушателя результата.
     private fun initSpeechRecognizer() {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
@@ -74,7 +76,7 @@ class VoiceManager(
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         if (!matches.isNullOrEmpty()) {
-                            onSpeechResult(matches[0]) // Берем первый (самый вероятный) вариант
+                            onSpeechResult(matches[0]) // Первый вариант самый вероятный
                         }
                     }
 
@@ -87,6 +89,7 @@ class VoiceManager(
         }
     }
 
+    // Начинает слушать ответ на русском.
     fun startListening() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -97,10 +100,12 @@ class VoiceManager(
         speechRecognizer?.startListening(intent)
     }
 
+    // Прекращает запись, результат придёт в onResults.
     fun stopListening() {
         speechRecognizer?.stopListening()
     }
 
+    // Освобождает ресурсы озвучки и распознавания.
     fun destroy() {
         tts?.stop()
         tts?.shutdown()

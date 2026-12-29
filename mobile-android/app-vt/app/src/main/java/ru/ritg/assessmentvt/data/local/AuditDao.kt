@@ -4,7 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 
-/** Аудит действий администраторов и преподавателей (раздел 4.6). Append-only. */
+// Журнал действий админов и преподавателей. Пишем только добавлением.
 @Dao
 interface AuditDao {
 

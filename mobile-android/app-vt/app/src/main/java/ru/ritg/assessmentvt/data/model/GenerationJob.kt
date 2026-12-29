@@ -2,17 +2,9 @@ package ru.ritg.assessmentvt.data.model
 
 import ru.ritg.assessmentvt.data.remote.GenerationJobDto
 
-/**
- * Фоновая генерация вопросов на сервере.
- *
- * `POST /admin/subjects/{id}/questions/generate` отвечает 202 и сразу отдаёт `jobId`,
- * дальше приложение опрашивает `GET /admin/questions/generate/{jobId}`. Генерация
- * выполняется на сервере в очереди, поэтому приложение можно свернуть или закрыть:
- * задание не теряется, а по возвращении опрос продолжается с сохранённого `jobId`.
- *
- * `created` — только новые вопросы, `skipped` — повторы, которые модель предложила,
- * а сервер не сохранил (они уже были в банке).
- */
+// Задание фоновой генерации вопросов на сервере.
+// Сервер отвечает 202 и отдаёт jobId, дальше приложение опрашивает статус.
+// created - сколько вопросов добавлено, skipped - сколько повторов сервер отбросил.
 data class GenerationJob(
     val jobId: String,
     val status: String,
@@ -20,31 +12,25 @@ data class GenerationJob(
     val created: Int,
     val skipped: Int = 0,
     val error: String? = null,
-    /**
-     * Локальное состояние опроса (с сервера не приходит): последний запрос статуса
-     * не удался, но задание продолжает считаться на сервере. Это не ошибка генерации,
-     * поэтому UI показывает спокойную подпись вместо красного текста.
-     */
+    // Локальный флаг: последний опрос не прошёл, но задание на сервере живо.
+    // Это не ошибка генерации, поэтому в UI спокойная подпись, а не красный текст.
     val connectionUnstable: Boolean = false
 ) {
 
-    /** Задание ещё в очереди или выполняется — опрос продолжается. */
+    // Задание в очереди или выполняется, опрос продолжаем.
     val isActive: Boolean get() = status == STATUS_QUEUED || status == STATUS_RUNNING
 
     val isDone: Boolean get() = status == STATUS_DONE
 
     val isFailed: Boolean get() = status == STATUS_FAILED
 
-    /** Задание отменено; created остаются в банке. */
+    // Задание отменено, созданные вопросы остаются в банке.
     val isCancelled: Boolean get() = status == STATUS_CANCELLED
 
-    /** `done` с пояснением сервера: часть вопросов не создана, но сохранённые есть. */
+    // done с пояснением сервера: часть вопросов не создана, но сохранённые есть.
     val isPartial: Boolean get() = isDone && !error.isNullOrBlank()
 
-    /**
-     * Доля готовности для `LinearProgressIndicator`: `created / requested`.
-     * `null` означает неопределённый прогресс (задание в очереди, счётчик ещё не сдвинулся).
-     */
+    // Доля готовности для LinearProgressIndicator. null - прогресс неопределённый.
     val progress: Float?
         get() {
             if (requested <= 0) return null
@@ -52,14 +38,10 @@ data class GenerationJob(
             return (created.toFloat() / requested.toFloat()).coerceIn(0f, 1f)
         }
 
-    /** Подпись прогресса для диалога и баннера. */
+    // Подпись прогресса для диалога и баннера.
     fun progressLabel(): String = "Создано $created из $requested"
 
-    /**
-     * Итог задания для пользователя:
-     * «Готово: добавлено K из N» + «, D уже были в банке» + серверное пояснение
-     * частичного успеха (`done` с непустым `error` — это не провал задания).
-     */
+    // Итог задания: сколько добавлено, сколько было в банке и что сказал сервер.
     fun doneMessage(): String {
         val base = "Готово: добавлено $created из $requested"
         val withSkipped = if (skipped > 0) "$base, $skipped уже были в банке" else base
@@ -69,7 +51,7 @@ data class GenerationJob(
         }
     }
 
-    /** Спокойная подпись вместо ошибки, пока связь с сервером нестабильна. */
+    // Спокойная подпись вместо ошибки, пока связь с сервером нестабильна.
     fun connectionHint(): String? = if (connectionUnstable) UNSTABLE_HINT else null
 
     companion object {
@@ -79,13 +61,11 @@ data class GenerationJob(
         const val STATUS_FAILED = "failed"
     const val STATUS_CANCELLED = "cancelled"
 
-        /** Не пугаем пользователя: генерация идёт на сервере, опрос просто повторяется. */
+        // Генерация идёт на сервере, поэтому просто повторяем опрос.
         const val UNSTABLE_HINT = "Связь нестабильна — продолжаем ждать ответ сервера…"
 
-        /**
-         * Неизвестный статус считаем «в очереди»: задание на сервере уже создано,
-         * поэтому безопаснее продолжить опрос, чем показать ложную ошибку.
-         */
+        // Неизвестный статус считаем "в очереди": задание уже создано,
+        // так что лучше продолжить опрос, чем показать ложную ошибку.
         fun normalizeStatus(raw: String?): String = when (raw?.trim()?.lowercase()) {
             STATUS_DONE -> STATUS_DONE
             STATUS_FAILED -> STATUS_FAILED
@@ -95,6 +75,7 @@ data class GenerationJob(
             else -> STATUS_QUEUED
         }
 
+        // Собирает задание из ответа сервера, попутно чистя отрицательные счётчики.
         fun from(dto: GenerationJobDto): GenerationJob = GenerationJob(
             jobId = dto.jobId,
             status = normalizeStatus(dto.status),
@@ -104,10 +85,7 @@ data class GenerationJob(
             error = dto.error?.takeIf { it.isNotBlank() }
         )
 
-        /**
-         * Задание, восстановленное из хранилища после перезапуска процесса: серверный
-         * статус неизвестен, его покажет первый же опрос.
-         */
+        // Задание из хранилища после перезапуска: реальный статус покажет первый опрос.
         fun restored(jobId: String): GenerationJob = GenerationJob(
             jobId = jobId,
             status = STATUS_QUEUED,

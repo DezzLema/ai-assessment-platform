@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 
 class AuthController extends Controller
 {
+    // Вход по почте и паролю с проверкой блокировки и подтверждения почты.
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
@@ -28,10 +29,8 @@ class AuthController extends Controller
         /** @var User $user */
         $user = Auth::user();
 
-        /*
-         * Заблокированные и удалённые аккаунты не должны проходить вход,
-         * даже если пароль верный (docs/exam-flow.md §6, аудит).
-         */
+        // Заблокированный или удалённый аккаунт не пускаем даже с верным
+        // паролем.
         if ($user->isBlocked()) {
             Auth::logout();
             $request->session()->invalidate();
@@ -57,6 +56,7 @@ class AuthController extends Controller
         ]);
     }
 
+    // Текущий пользователь.
     public function me(Request $request): JsonResponse
     {
         /** @var User $user */
@@ -67,6 +67,7 @@ class AuthController extends Controller
         ]);
     }
 
+    // Выход из веб-сессии.
     public function logout(Request $request): JsonResponse
     {
         Auth::guard('web')->logout();
@@ -79,9 +80,7 @@ class AuthController extends Controller
         ]);
     }
 
-    /**
-     * @return array<string, mixed>
-     */
+    // Данные пользователя для веб-клиента.
     private function userData(User $user): array
     {
         $user->loadMissing('direction');

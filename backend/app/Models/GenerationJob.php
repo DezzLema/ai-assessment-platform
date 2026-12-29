@@ -7,11 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
 
 /**
- * Фоновая задача генерации вопросов.
- *
- * Вопросы создаются в очереди (`GenerateQuestionsJob`), поэтому экран или
- * приложение можно закрыть: задача продолжит работу, а клиент опрашивает
- * статус и показывает прогресс.
+ * Задача генерации вопросов. Выполняется в очереди, клиент опрашивает статус.
  */
 class GenerationJob extends Model
 {
@@ -43,6 +39,7 @@ class GenerationJob extends Model
         'skipped_count' => 'integer',
     ];
 
+    // external_id нужен клиенту, чтобы опрашивать статус задачи.
     protected static function booted(): void
     {
         static::creating(function (self $job): void {
@@ -52,21 +49,37 @@ class GenerationJob extends Model
         });
     }
 
+    /**
+     * Предмет генерации.
+     *
+     * @return BelongsTo<Subject, $this>
+     */
     public function subject(): BelongsTo
     {
         return $this->belongsTo(Subject::class);
     }
 
+    /**
+     * Тест, для которого генерируются вопросы.
+     *
+     * @return BelongsTo<Assessment, $this>
+     */
     public function assessment(): BelongsTo
     {
         return $this->belongsTo(Assessment::class);
     }
 
+    /**
+     * Кто запустил генерацию.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
+    // Задача уже не выполняется: успех, провал или отмена.
     public function isFinished(): bool
     {
         return in_array($this->status, [self::STATUS_DONE, self::STATUS_FAILED, self::STATUS_CANCELLED], true);

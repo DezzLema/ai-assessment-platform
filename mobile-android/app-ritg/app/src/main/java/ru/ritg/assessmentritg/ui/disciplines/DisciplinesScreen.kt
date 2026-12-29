@@ -92,6 +92,7 @@ fun DisciplinesScreen(
     }
 }
 
+// Карточка предмета-папки.
 @Composable
 fun SubjectFolderCard(subject: SubjectFolder, onClick: () -> Unit) {
     Card(

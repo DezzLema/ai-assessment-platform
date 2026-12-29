@@ -1,7 +1,8 @@
 import Foundation
 
-// MARK: - Универсальная обёртка для JSON-полей произвольной формы (объект {} или массив [])
+// Обёртка для JSON-поля произвольной формы: объект или массив.
 
+// Произвольное JSON-значение.
 struct AnyCodable: Codable, Hashable {
     let value: Any
 
@@ -9,6 +10,7 @@ struct AnyCodable: Codable, Hashable {
         self.value = value
     }
 
+    // Читает значение любого типа.
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
@@ -30,6 +32,7 @@ struct AnyCodable: Codable, Hashable {
         }
     }
 
+    // Пишет значение обратно в JSON.
     func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         switch value {
@@ -61,24 +64,27 @@ struct AnyCodable: Codable, Hashable {
     }
 }
 
-// MARK: - Обёртки ответов и ошибок Laravel (/api/mobile)
+// Обёртки ответов и ошибок Laravel.
 
+// Ответ API с полем data.
 struct APIEnvelope<T: Decodable>: Decodable {
     let data: T
 }
 
+// Ответ с текстовым сообщением.
 struct APIMessageResponse: Decodable {
     let message: String?
 }
 
+// Ошибка сервера в формате Laravel.
 struct APIErrorPayload: Decodable {
     let code: String?
     let message: String?
     let details: AnyCodable?
-    /// Laravel ValidationException отдаёт `{message, errors: {field: [text]}}`,
-    /// без этого поля пользователь видел только общий текст ошибки.
+    // Валидация Laravel приходит в errors, без неё виден только общий текст.
     let errors: [String: AnyCodable]?
 
+    // Собирает текст ошибки из всех полей.
     var formattedDescription: String {
         var parts: [String] = []
         if let message, !message.isEmpty {
@@ -86,8 +92,7 @@ struct APIErrorPayload: Decodable {
         }
         if let dict = details?.value as? [String: Any] {
             let fieldErrors = dict.compactMap { key, val -> String? in
-                // Мобильный формат ошибок кладёт ошибки валидации во вложенный
-                // объект details.errors; guard-сообщения роли находятся там же.
+                // Ошибки валидации лежат во вложенном details.errors.
                 if key == "errors", let nested = val as? [String: Any] {
                     return nil
                 }
@@ -134,7 +139,7 @@ struct APIErrorPayload: Decodable {
     }
 }
 
-// MARK: - Парсинг ISO-8601 дат (с миллисекундами и без)
+// Парсинг ISO-8601 дат.
 
 enum MobileDateParser {
     private static let isoWithFractional: ISO8601DateFormatter = {
@@ -149,25 +154,28 @@ enum MobileDateParser {
         return f
     }()
 
+    // Разбирает дату с долями секунды или без.
     static func parse(_ string: String?) -> Date? {
         guard let string, !string.isEmpty else { return nil }
         return isoWithFractional.date(from: string) ?? isoStandard.date(from: string)
     }
 
+    // Форматирует дату в ISO-8601.
     static func format(_ date: Date) -> String {
         isoStandard.string(from: date)
     }
 }
 
-// MARK: - Auth DTO
+// Запросы авторизации.
 
+// Вход по email и паролю.
 struct LoginRequestDto: Encodable {
     let email: String
     let password: String
     let deviceName: String
     let platform: String = "ios"
 
-    // Laravel-валидация /api/mobile принимает snake_case (как Android-клиент).
+    // Сервер ждёт snake_case, как Android-клиент.
     enum CodingKeys: String, CodingKey {
         case email
         case password
@@ -176,27 +184,31 @@ struct LoginRequestDto: Encodable {
     }
 }
 
+// Запрос кода подтверждения.
 struct RequestVerificationCodeDto: Encodable {
     let email: String
 }
 
+// Ответ с кодом подтверждения.
 struct RequestCodeResponseDto: Decodable {
     let message: String?
     let expiresAt: String?
     let debugCode: String?
 }
 
+// Завершение регистрации.
 struct VerifyRegistrationDto: Encodable {
     let email: String
     let code: String
     let fullName: String
     let password: String
-    // Backend валидирует password по правилу `confirmed`, поэтому дублируем пароль.
+    // Сервер проверяет пароль правилом confirmed, поэтому дублируем его.
     let passwordConfirmation: String
     let directionId: String?
     let deviceName: String
     let platform: String = "ios"
 
+    // Создаёт запрос с подтверждением пароля.
     init(
         email: String,
         code: String,
@@ -226,6 +238,7 @@ struct VerifyRegistrationDto: Encodable {
     }
 }
 
+// Обновление ФИО и направления.
 struct UpdateProfileDto: Encodable {
     let fullName: String?
     let directionId: String?
@@ -236,14 +249,16 @@ struct UpdateProfileDto: Encodable {
     }
 }
 
+// Ответ входа с токеном и профилем.
 struct AuthDataDto: Decodable {
     let token: String
     let tokenType: String?
     let user: UserDto
 }
 
-// MARK: - User & Direction DTO
+// Профиль и направления.
 
+// Направление из API.
 struct DirectionDto: Decodable {
     let id: String
     let code: String?
@@ -252,6 +267,7 @@ struct DirectionDto: Decodable {
     let sortOrder: Int?
     let isActive: Bool?
 
+    // Возвращает направление.
     func toDomain() -> Direction {
         Direction(
             id: UUID(uuidString: id) ?? UUID(),
@@ -264,6 +280,7 @@ struct DirectionDto: Decodable {
     }
 }
 
+// Пользователь из API.
 struct UserDto: Decodable {
     let id: String
     let email: String
@@ -277,6 +294,7 @@ struct UserDto: Decodable {
     let createdAt: String?
     let updatedAt: String?
 
+    // Возвращает профиль. Если направление не пришло, берём название из справочника.
     func toDomain(fallbackDirections: [Direction] = []) -> UserProfile {
         let parsedRole: UserRole
         switch role.lowercased() {
@@ -305,8 +323,9 @@ struct UserDto: Decodable {
     }
 }
 
-// MARK: - Subject, Question, Material & AI DTO
+// Предметы, вопросы, материалы и ИИ.
 
+// Ключевой пункт вопроса.
 struct QuestionPointDto: Codable {
     let id: String?
     let position: Int?
@@ -314,6 +333,7 @@ struct QuestionPointDto: Codable {
     let quote: String?
     let weight: Double?
 
+    // Возвращает пункт, позицию подставляет, если она не пришла.
     func toDomain(fallbackIndex: Int) -> QuestionPoint {
         QuestionPoint(
             id: id.flatMap { UUID(uuidString: $0) } ?? UUID(),
@@ -325,6 +345,7 @@ struct QuestionPointDto: Codable {
     }
 }
 
+// Вопрос из API.
 struct QuestionDto: Decodable {
     let id: String
     let subjectId: String?
@@ -340,6 +361,7 @@ struct QuestionDto: Decodable {
     let version: Int?
     let points: [QuestionPointDto]?
 
+    // Возвращает вопрос для экрана.
     func toDomain(number: Int) -> TestQuestion {
         let qUUID = UUID(uuidString: id) ?? UUID()
         let sUUID = subjectId.flatMap { UUID(uuidString: $0) }
@@ -366,6 +388,7 @@ struct QuestionDto: Decodable {
     }
 }
 
+// Тест предмета.
 struct AssessmentDto: Decodable {
     let id: String
     let subjectId: String
@@ -390,6 +413,7 @@ struct AssessmentDto: Decodable {
     let createdAt: String?
     let updatedAt: String?
 
+    // Возвращает тест.
     func toDomain() -> Assessment {
         Assessment(
             id: UUID(uuidString: id) ?? UUID(),
@@ -418,13 +442,11 @@ struct AssessmentDto: Decodable {
     }
 }
 
-/// Идентификатор создателя в ответе API. В текущем бэкенде это внутренний
-/// числовой id пользователя, но старые/другие endpoint могут вернуть строку
-/// (внешний UUID). Принимаем оба варианта, чтобы не ломать декодирование
-/// всего списка тестов из-за одного служебного поля.
+// ID создателя: сервер может прислать число или строку.
 struct FlexibleStringID: Decodable {
     let value: String
 
+    // Принимает строку или число.
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if let string = try? container.decode(String.self) {
@@ -443,8 +465,7 @@ struct FlexibleStringID: Decodable {
     }
 }
 
-/// Тело запроса создания/обновления теста. Сервер не принимает `published_at`
-/// и `created_by`, поэтому клиент их не отправляет.
+// Тело запроса создания или изменения теста.
 struct AdminAssessmentRequestDto: Encodable {
     let name: String?
     let description: String?
@@ -478,8 +499,7 @@ struct AdminAssessmentRequestDto: Encodable {
         case isDefault = "is_default"
     }
 
-    /// Поля, которые сервер принимает как nullable, отправляются явно:
-    /// иначе очистить описание/код/даты/лимит попыток через PATCH нельзя.
+    // Nullable-поля отправляем явно, иначе их не очистить через PATCH.
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(name, forKey: .name)
@@ -499,6 +519,7 @@ struct AdminAssessmentRequestDto: Encodable {
     }
 }
 
+// Предмет из API.
 struct SubjectDto: Decodable {
     let id: String
     let assessmentId: String?
@@ -520,6 +541,7 @@ struct SubjectDto: Decodable {
     let questions: [QuestionDto]?
     let assessments: [AssessmentDto]?
 
+    // Возвращает предмет вместе с тестами.
     func toDomain(
         defaultModel: String = "",
         defaultPrompt: String = "",
@@ -555,6 +577,7 @@ struct SubjectDto: Decodable {
     }
 }
 
+// Материал из API.
 struct MaterialDto: Decodable {
     let id: String
     let subjectId: String?
@@ -567,6 +590,7 @@ struct MaterialDto: Decodable {
     let createdAt: String?
     let downloadUrl: String?
 
+    // Возвращает материал для списка.
     func toStudyMaterial() -> StudyMaterial {
         let ext = (originalName as NSString).pathExtension.uppercased()
         return StudyMaterial(
@@ -578,6 +602,7 @@ struct MaterialDto: Decodable {
         )
     }
 
+    // Возвращает полные метаданные файла.
     func toMetadata(fallbackSubjectId: UUID) -> MaterialMetadata {
         MaterialMetadata(
             id: UUID(uuidString: id) ?? UUID(),
@@ -593,6 +618,7 @@ struct MaterialDto: Decodable {
     }
 }
 
+// Модель ИИ.
 struct AiModelDto: Decodable {
     let id: String
     let code: String
@@ -602,12 +628,14 @@ struct AiModelDto: Decodable {
     let isActive: Bool?
 }
 
+// Выбранная модель для назначения.
 struct AiSettingDto: Decodable {
     let purpose: String
     let modelCode: String
     let parameters: AnyCodable?
 }
 
+// Промпт.
 struct PromptDto: Decodable {
     let code: String
     let purpose: String?
@@ -619,6 +647,7 @@ struct PromptDto: Decodable {
     let variables: AnyCodable?
 }
 
+// Настройки ИИ целиком.
 struct AiPayloadDto: Decodable {
     let models: [AiModelDto]?
     let settings: [AiSettingDto]?
@@ -627,6 +656,7 @@ struct AiPayloadDto: Decodable {
     let apiKeyHint: String?
 }
 
+// Ответ /api/mobile/bootstrap.
 struct BootstrapDto: Decodable {
     let serverTime: String?
     let user: UserDto
@@ -635,8 +665,9 @@ struct BootstrapDto: Decodable {
     let ai: AiPayloadDto?
 }
 
-// MARK: - Attempts & Dialog Messages DTO
+// Попытки и сообщения диалога.
 
+// Сообщение диалога из API.
 struct AttemptMessageDto: Codable {
     let id: String?
     let sequence: Int
@@ -648,6 +679,7 @@ struct AttemptMessageDto: Codable {
     let metadata: [String: AnyCodable]?
     let createdAt: String?
 
+    // Возвращает сообщение для экрана.
     func toChatLogMessage(attemptId: UUID?) -> ChatLogMessage {
         ChatLogMessage(
             id: id.flatMap { UUID(uuidString: $0) } ?? UUID(),
@@ -663,9 +695,7 @@ struct AttemptMessageDto: Codable {
     }
 }
 
-/// Сообщение диалога в теле POST /api/mobile/attempts.
-/// Отдельный тип нужен потому, что ответы сервера приходят в camelCase,
-/// а тело запроса Laravel валидирует в snake_case.
+// Сообщение диалога в теле запроса попытки, поля в snake_case.
 struct AttemptMessageRequestDto: Encodable {
     let id: String
     let sequence: Int
@@ -688,9 +718,7 @@ struct AttemptMessageRequestDto: Encodable {
     }
 }
 
-/// Элемент снимка `result.questions`. Имена полей совпадают с тем, что читают
-/// веб-админка (answer/score/answerStatus) и Android, поэтому попытка, пройденная
-/// в iOS, отображается в вебе с ответами и баллами.
+// Вопрос в снимке попытки. Имена полей совпадают с вебом и Android.
 struct AttemptQuestionSnapshotDto: Codable {
     let questionId: String
     let position: Int
@@ -705,6 +733,7 @@ struct AttemptQuestionSnapshotDto: Codable {
     let pointResults: [PointResultSnapshotDto]?
 }
 
+// Снимок результата попытки.
 struct AttemptResultSnapshotDto: Codable {
     let attemptNumber: Int?
     let assessment: AttemptSettingsSnapshotDto?
@@ -712,12 +741,14 @@ struct AttemptResultSnapshotDto: Codable {
     let summaryFeedback: String?
 }
 
+// Результат проверки ключевого пункта.
 struct PointResultSnapshotDto: Codable {
     let position: Int
     let status: String
     let evidence: String?
 }
 
+// Тело запроса попытки.
 struct SubmitAttemptRequestDto: Encodable {
     let id: String
     let subjectId: String
@@ -729,9 +760,7 @@ struct SubmitAttemptRequestDto: Encodable {
     let submittedAt: String?
     let finishedAt: String?
     let durationSeconds: Int?
-    /// Клиент не считает итоговую оценку (docs/exam-flow.md §1, §5.2): баллы,
-    /// процент и оценку выставляет сервер. Поля остаются в контракте для
-    /// совместимости, но не заполняются.
+    // Баллы, процент и оценку считает сервер, поля оставлены для совместимости.
     let earnedPoints: Double?
     let maxPoints: Double?
     let percent: Double?
@@ -763,8 +792,7 @@ struct SubmitAttemptRequestDto: Encodable {
     }
 }
 
-/// Снимок параметров теста в теле попытки. Совпадает с `assessmentJson`
-/// Android-клиента и читается сервером как `settings`.
+// Снимок параметров теста в теле попытки.
 struct AttemptSettingsSnapshotDto: Codable {
     let id: String
     let title: String
@@ -775,6 +803,7 @@ struct AttemptSettingsSnapshotDto: Codable {
     let passingScore: Double?
 }
 
+// Попытка из API.
 struct AttemptDto: Decodable {
     let id: String
     let assessmentId: String?
@@ -797,13 +826,11 @@ struct AttemptDto: Decodable {
     let needsReview: Bool?
     let source: String?
     let result: AttemptResultSnapshotDto?
-    /// Вопросы попытки из `attempt_questions` (docs/exam-flow.md §4.1): серверная
-    /// модель v2. Старые ответы отдают их только внутри `result`.
+    // Вопросы попытки из attempt_questions, старые ответы отдают их в result.
     let questions: [AttemptQuestionSnapshotDto]?
     let messages: [AttemptMessageDto]?
 
-    /// Вопросы попытки в одном виде: сначала серверный `questions`, затем снимок
-    /// `result.questions` (совместимость с Android/веб и старыми сборками iOS).
+    // Вопросы в одном виде: сначала серверные, затем снимок result.
     var attemptQuestions: [AttemptQuestionSnapshotDto] {
         if let questions, !questions.isEmpty {
             return questions
@@ -811,7 +838,7 @@ struct AttemptDto: Decodable {
         return result?.questions ?? []
     }
 
-    /// Вопрос отвечен: серверный статус v2 (`answered`) или статус снимка (`submitted`).
+    // Вопрос отвечен: статус answered или submitted, либо есть текст ответа.
     private static func isAnswered(_ question: AttemptQuestionSnapshotDto) -> Bool {
         if question.answerStatus == "answered" || question.answerStatus == "submitted" {
             return true
@@ -819,6 +846,7 @@ struct AttemptDto: Decodable {
         return !question.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    // Возвращает строку истории попыток.
     func toStudentAttemptRecord() -> StudentAttemptRecord {
         // Процент берём только с сервера: клиент не пересчитывает итог.
         let pct = percent.map { Int($0.rounded()) }
@@ -865,11 +893,9 @@ struct AttemptDto: Decodable {
     }
 }
 
-// MARK: - Терпимое декодирование снимка попытки
-//
-// Поле `result` пишут три клиента: iOS (ключи answer/answerStatus/score, как у Android),
-// Android и веб-версия (свой JSON). Отсутствие привычных ключей не должно ломать
-// декодирование всего списка попыток, поэтому снимок читается по возможности.
+// Терпимое декодирование снимка попытки.
+// Поле result пишут три клиента, поэтому отсутствие привычных ключей не должно
+// ломать декодирование всего списка попыток.
 
 extension AttemptQuestionSnapshotDto {
     private enum SnapshotKeys: String, CodingKey {
@@ -886,13 +912,14 @@ extension AttemptQuestionSnapshotDto {
         case pointResults
     }
 
-    /// Ключи прошлых iOS-сборок, которые писали camelCase-вариант снимка.
+    // Ключи прошлых iOS-сборок.
     private enum LegacySnapshotKeys: String, CodingKey {
         case userAnswer
         case status
         case earnedScore
     }
 
+    // Читает снимок, подставляя запасные ключи старых сборок.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: SnapshotKeys.self)
         let legacy = try decoder.container(keyedBy: LegacySnapshotKeys.self)
@@ -924,9 +951,9 @@ extension AttemptResultSnapshotDto {
         case summaryFeedback
     }
 
+    // Старый result может быть не объектом, тогда возвращаем пустой снимок.
     init(from decoder: Decoder) throws {
-        // Старые веб-попытки могут хранить в `result` произвольный JSON (в том числе
-        // массив), поэтому отсутствие объекта не считается ошибкой.
+        // Отсутствие объекта не считается ошибкой.
         guard let container = try? decoder.container(keyedBy: ResultKeys.self) else {
             self.attemptNumber = nil
             self.assessment = nil
@@ -944,8 +971,9 @@ extension AttemptResultSnapshotDto {
     }
 }
 
-// MARK: - Admin Requests DTO
+// Запросы админки.
 
+// Создание пользователя.
 struct AdminCreateUserRequestDto: Encodable {
     let fullName: String
     let email: String
@@ -962,6 +990,7 @@ struct AdminCreateUserRequestDto: Encodable {
     }
 }
 
+// Изменение пользователя.
 struct AdminUpdateUserRequestDto: Encodable {
     let fullName: String?
     let role: String?
@@ -976,6 +1005,7 @@ struct AdminUpdateUserRequestDto: Encodable {
     }
 }
 
+// Создание или изменение предмета.
 struct AdminSubjectRequestDto: Encodable {
     let title: String
     let description: String
@@ -1000,6 +1030,7 @@ struct AdminSubjectRequestDto: Encodable {
     }
 }
 
+// Создание или изменение вопроса.
 struct AdminQuestionRequestDto: Encodable {
     let text: String
     let type: String
@@ -1008,6 +1039,7 @@ struct AdminQuestionRequestDto: Encodable {
     let points: [QuestionPointDto]
     let assessmentId: String?
 
+    // Создаёт запрос вопроса.
     init(
         text: String,
         type: String,
@@ -1034,6 +1066,7 @@ struct AdminQuestionRequestDto: Encodable {
     }
 }
 
+// Модель ИИ для назначения.
 struct UpdateAiSettingRequestDto: Encodable {
     let purpose: String
     let modelCode: String
@@ -1044,16 +1077,19 @@ struct UpdateAiSettingRequestDto: Encodable {
     }
 }
 
+// Текст промпта.
 struct SavePromptRequestDto: Encodable {
     let body: String
 }
 
-// MARK: - Серверная генерация вопросов
+// Генерация вопросов на сервере.
 
+// Запрос генерации.
 struct QuestionGenerationRequestDto: Encodable {
     let count: Int
     let assessmentId: String?
 
+    // Создаёт запрос генерации.
     init(count: Int, assessmentId: String? = nil) {
         self.count = count
         self.assessmentId = assessmentId
@@ -1065,6 +1101,7 @@ struct QuestionGenerationRequestDto: Encodable {
     }
 }
 
+// Статус задачи генерации.
 struct QuestionGenerationJobDto: Decodable {
     let jobId: String
     let status: String?

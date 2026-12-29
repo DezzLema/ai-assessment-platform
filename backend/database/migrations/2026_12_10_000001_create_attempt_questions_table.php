@@ -4,15 +4,12 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Вопросы внутри попытки (docs/exam-flow.md §2).
- *
- * Попытка — это набор вопросов, а не один вопрос. Снимок формулировки,
- * ключевых пунктов и максимального балла хранится здесь, поэтому
- * последующие правки банка не меняют уже начатую попытку.
- */
+// Вопросы внутри попытки (docs/exam-flow.md §2). Снимок формулировки,
+// ключевых пунктов и балла хранится здесь, поэтому правки банка не меняют
+// уже начатую попытку.
 return new class extends Migration
 {
+    // Создаём таблицу вопросов попытки и счётчик вопросов
     public function up(): void
     {
         if (! Schema::hasTable('attempt_questions')) {
@@ -47,13 +44,13 @@ return new class extends Migration
 
         if (! Schema::hasColumn('assessment_attempts', 'questions_count')) {
             Schema::table('assessment_attempts', function (Blueprint $table) {
-                // Количество вопросов фиксируется при старте: оно не должно
-                // зависеть от будущих правок предмета.
+                // Число вопросов фиксируется при старте и не зависит от правок предмета
                 $table->unsignedInteger('questions_count')->default(0);
             });
         }
     }
 
+    // Откат миграции
     public function down(): void
     {
         if (Schema::hasColumn('assessment_attempts', 'questions_count')) {

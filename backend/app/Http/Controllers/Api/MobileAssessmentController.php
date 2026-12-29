@@ -12,16 +12,15 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 /**
- * CRUD тестов для мобильной админки (`/api/mobile/admin`).
- *
- * Пути принимают external UUID предмета/теста; числовой id тоже
- * поддерживается ради совместимости с веб-клиентом.
+ * CRUD тестов для мобильной админки.
+ * Пути принимают UUID, числовой id тоже поддерживается.
  */
 class MobileAssessmentController extends Controller
 {
     use EnsuresRoles;
     use ResolvesAssessments;
 
+    // Тесты предмета.
     public function index(Request $request, string $externalId, AssessmentService $assessments): JsonResponse
     {
         $this->ensureManager($request);
@@ -31,6 +30,7 @@ class MobileAssessmentController extends Controller
         return response()->json(['data' => $assessments->listFor($subject)]);
     }
 
+    // Создаёт тест у предмета.
     public function store(
         Request $request,
         string $externalId,
@@ -46,6 +46,7 @@ class MobileAssessmentController extends Controller
         return response()->json(['data' => MobilePresenter::assessment($assessment)], 201);
     }
 
+    // Обновляет тест.
     public function update(
         Request $request,
         string $externalId,
@@ -67,6 +68,7 @@ class MobileAssessmentController extends Controller
         return response()->json(['data' => MobilePresenter::assessment($assessment)]);
     }
 
+    // Удаляет тест вместе с содержимым.
     public function destroy(
         Request $request,
         string $externalId,

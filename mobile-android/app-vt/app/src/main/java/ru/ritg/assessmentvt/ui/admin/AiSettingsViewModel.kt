@@ -24,7 +24,7 @@ data class AiSettingsUiState(
     val evaluationModels: List<AiModelInfo> = emptyList(),
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
-    /** Выбирать можно только модели, которые прислал сервер. */
+    // Выбирать можно только модели, которые прислал сервер.
     val canEdit: Boolean = false,
     val hasApiKey: Boolean = false,
     val apiKeyHint: String? = null,
@@ -32,13 +32,8 @@ data class AiSettingsUiState(
     val status: String? = null
 )
 
-/**
- * Настройки ИИ.
- *
- * Список моделей и выбранная модель приходят с сервера (bootstrap/`GET /api/mobile/ai`),
- * смена модели уходит на сервер (`PATCH /api/mobile/ai/settings`). Приложение не хранит
- * ни адреса модели, ни ключа API: модель работает в облаке, ключ живёт на сервере.
- */
+// Настройки ИИ. Список моделей и выбранная модель приходят с сервера, смена модели
+// уходит туда же. Приложение не хранит ни адреса модели, ни ключа API.
 @HiltViewModel
 class AiSettingsViewModel @Inject constructor(
     private val repository: AiSettingsRepository,
@@ -64,7 +59,7 @@ class AiSettingsViewModel @Inject constructor(
         load()
     }
 
-    /** Обновляет список моделей с сервера; без сети показывает локальное зеркало. */
+    // Обновляет список моделей с сервера, без сети показывает локальное зеркало.
     fun load() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
@@ -117,11 +112,13 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
+    // Подпись модели из провайдера и ключа.
     private fun describe(provider: String, modelKey: String): String = listOf(provider, modelKey)
         .filter { it.isNotBlank() }
         .joinToString(" · ")
         .ifBlank { "Модель на сервере" }
 
+    // Выбирает модель для генерации.
     fun setGenerationModel(modelCode: String) {
         viewModelScope.launch {
             if (!saveOnServer(AiPurpose.GENERATION, modelCode)) return@launch
@@ -135,6 +132,7 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
+    // Выбирает модель для проверки.
     fun setEvaluationModel(modelCode: String) {
         viewModelScope.launch {
             if (!saveOnServer(AiPurpose.EVALUATION, modelCode)) return@launch
@@ -148,7 +146,7 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Смена модели авторитетна только на сервере: локально пишем лишь после успеха. */
+    // Смена модели авторитетна только на сервере, локально пишем лишь после успеха.
     private suspend fun saveOnServer(purpose: AiPurpose, modelCode: String): Boolean {
         _state.update { it.copy(isSaving = true, error = null, status = null) }
         val result = mobileSync.setAiModel(purpose, modelCode)

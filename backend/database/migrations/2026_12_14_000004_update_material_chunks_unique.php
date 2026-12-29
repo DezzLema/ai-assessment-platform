@@ -4,16 +4,12 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Уникальность фрагментов теперь считается в рамках файла, а не предмета.
- *
- * Раньше у предмета мог быть только один материал: `(subject_id, chunk_index)`
- * был уникальным. После появления тестов и нескольких материалов одного
- * предмета нумерация фрагментов начинается заново для каждого файла, поэтому
- * ограничение переносится на `(material_id, chunk_index)`.
- */
+// Уникальность фрагментов считается по файлу, а не по предмету. Раньше
+// у предмета был один материал и работал ключ (subject_id, chunk_index).
+// Теперь нумерация начинается заново для каждого файла.
 return new class extends Migration
 {
+    // Меняем уникальный ключ на (material_id, chunk_index)
     public function up(): void
     {
         Schema::table('material_chunks', function (Blueprint $table) {
@@ -26,6 +22,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::table('material_chunks', function (Blueprint $table) {

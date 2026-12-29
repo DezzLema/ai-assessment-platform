@@ -41,9 +41,10 @@ class MainActivity : ComponentActivity() {
 
     private val mainViewModel: MainViewModel by viewModels()
 
-    /** Периодическое обновление, пока экран виден пользователю. */
+    // Задача периодической синхронизации, пока экран виден.
     private var syncJob: Job? = null
 
+    // Запускает обновление с сервера, пока приложение на экране.
     override fun onStart() {
         super.onStart()
         syncJob?.cancel()
@@ -55,12 +56,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Останавливает синхронизацию, когда экран скрыт.
     override fun onStop() {
         syncJob?.cancel()
         syncJob = null
         super.onStop()
     }
 
+    // Собирает навигацию и ждёт готовности БД перед выбором стартового экрана.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -226,6 +229,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Перезапускает приложение с чистым стеком экранов.
     private fun restartApp() {
         val intent = packageManager.getLaunchIntentForPackage(packageName)
         if (intent != null) {

@@ -17,6 +17,7 @@ NO_ANSWER = {
 }
 
 
+# Режет текст на фрагменты по абзацам.
 def split_chunks(text):
     chunks, cur = [], ""
 
@@ -41,6 +42,7 @@ def split_chunks(text):
     return chunks
 
 
+# Причина пропустить фрагмент (None — годится).
 def skip_reason(chunk):
     if len(chunk) < config.MIN_CHUNK_CHARS:
         return "слишком короткий"
@@ -60,6 +62,7 @@ def is_meaningful(chunk):
     return skip_reason(chunk) is None
 
 
+# Приводит текст к виду для сравнения цитат.
 def _normalize(text):
     # мягкий перенос (U+00AD) в книге стоит вместо обычного дефиса («из-за», «веб-приложения»),
     # невидимые символы pdf-выгрузки — иначе верная цитата не находится в тексте фрагмента
@@ -69,11 +72,13 @@ def _normalize(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+# Есть ли цитата в тексте дословно.
 def quote_in(source, quote, min_len=12):
     normalized_quote = _normalize(quote).strip(" .,;:!?\"'")
     return len(normalized_quote) >= min_len and normalized_quote in _normalize(source)
 
 
+# Основы слов для сравнения: 3-5 букв.
 def _stems(text):
     words = re.findall(r"[a-zа-я0-9]+", text.casefold().replace("ё", "е"))
     return [
@@ -83,6 +88,7 @@ def _stems(text):
     ]
 
 
+# Есть ли подтверждение в ответе: доля основ цитаты.
 def evidence_in(answer, evidence, share=0.8):
     evidence_stems = _stems(evidence)
 
@@ -134,6 +140,7 @@ MULTI_PART = re.compile(
 MAX_QUESTION_CHARS = 160
 
 
+# Похоже ли на утверждение, а не на вопрос или тему.
 def is_statement(text):
     stripped = text.strip()
 
@@ -146,9 +153,7 @@ def is_statement(text):
 def _focus_window(text, limit):
     """Смысловое окно для одного вопроса: целые предложения, не больше limit.
 
-    Фрагменты в 1800 символов часто содержат несколько тем, и модель начинает
-    объединять их в один вопрос. Окно оставляет одну тему, а цитаты всё равно
-    проверяются по всему фрагменту.
+    Длинный фрагмент содержит несколько тем, и модель склеивает их в один вопрос.
     """
     text = text.strip()
 
@@ -169,6 +174,7 @@ def _focus_window(text, limit):
     return window or text[:limit]
 
 
+# Генерирует вопрос по фрагменту.
 def generate_question(chunk, existing=(), model=None, prompt=None, context=""):
     # Пользовательский промпт из админки заменяет системный целиком, поэтому для него
     # остаётся старая схема; «ответ первым + самопроверка» работает с нашим промптом.
@@ -229,7 +235,7 @@ def generate_question(chunk, existing=(), model=None, prompt=None, context=""):
 
 
 def generate_questions_for_chunk(chunk, existing=(), limit=1, model=None, prompt=None, context=""):
-    """Несколько вопросов по одному фрагменту: каждый следующий знает о предыдущих.
+    """Несколько вопросов по фрагменту; каждый следующий знает о предыдущих.
 
     Возвращает (вопросы, True если во фрагменте нечего спрашивать).
     """
@@ -252,13 +258,13 @@ def generate_questions_for_chunk(chunk, existing=(), limit=1, model=None, prompt
 
 
 def generate_batch(items, model=None, prompt=None):
-    """Сгенерировать вопросы для набора фрагментов параллельно (config.WORKERS).
+    """Вопросы для набора фрагментов параллельно, результаты в том же порядке.
 
     items: [{"chunk": str, "existing": [...], "count": int}, ...]
-    Возвращает список результатов в том же порядке.
     """
     from concurrent.futures import ThreadPoolExecutor
 
+    # Один фрагмент в отдельном потоке.
     def work(item):
         made, skipped = generate_questions_for_chunk(
             item["chunk"],
@@ -288,6 +294,7 @@ def generate_batch(items, model=None, prompt=None):
     return results
 
 
+# Проверяет ответ по пунктам и считает балл.
 def grade_answer(question, answer, model=None, prompt=None):
     answer = answer.strip()
 

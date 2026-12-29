@@ -12,15 +12,14 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Управление пользователями из веб-админки (docs/exam-flow.md §6).
- *
- * Просмотр списка — admin и teacher; создание, роль, удаление и правка
- * профиля — только admin.
+ * Управление пользователями из веб-админки.
+ * Список видят админ и преподаватель, остальное — только админ.
  */
 class UserManagementController extends Controller
 {
     use EnsuresRoles;
 
+    // Список пользователей.
     public function index(Request $request): JsonResponse
     {
         $this->ensureManager($request);
@@ -45,6 +44,7 @@ class UserManagementController extends Controller
         return response()->json(['data' => $users]);
     }
 
+    // Меняет роль с проверками на себя, защищённого и последнего админа.
     public function updateRole(Request $request, User $user): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -91,7 +91,7 @@ class UserManagementController extends Controller
     }
 
     /**
-     * ФИО и направление (docs/exam-flow.md §4.6).
+     * Меняет ФИО и направление пользователя.
      */
     public function update(Request $request, User $user): JsonResponse
     {
@@ -123,6 +123,7 @@ class UserManagementController extends Controller
         ]);
     }
 
+    // Создаёт пользователя из админки.
     public function store(Request $request): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -158,6 +159,7 @@ class UserManagementController extends Controller
         ], 201);
     }
 
+    // Мягко удаляет пользователя: блокирует и снимает токены.
     public function destroy(Request $request, User $user): JsonResponse
     {
         $this->ensureAdmin($request);
@@ -192,6 +194,7 @@ class UserManagementController extends Controller
         return response()->json(['message' => 'Пользователь удалён.']);
     }
 
+    // Понимает и числовой id, и UUID направления.
     private function resolveDirectionId(mixed $value): ?int
     {
         if ($value === null || $value === '') {

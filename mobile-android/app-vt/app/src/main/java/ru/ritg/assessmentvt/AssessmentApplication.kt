@@ -16,6 +16,7 @@ class AssessmentApplication : Application() {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // Запускаем инициализацию БД в фоне, чтобы не тормозить старт.
     override fun onCreate() {
         super.onCreate()
         databaseBootstrap.start(applicationScope)

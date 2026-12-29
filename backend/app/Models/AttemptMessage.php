@@ -28,6 +28,8 @@ class AttemptMessage extends Model
     }
 
     /**
+     * Попытка, к которой относится сообщение.
+     *
      * @return BelongsTo<AssessmentAttempt, $this>
      */
     public function attempt(): BelongsTo

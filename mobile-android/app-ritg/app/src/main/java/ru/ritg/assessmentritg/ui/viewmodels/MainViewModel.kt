@@ -38,6 +38,7 @@ data class SubjectTestsData(
     val tests: List<Discipline>
 )
 
+// Состояние главного экрана: вход, регистрация, предметы и тесты.
 @HiltViewModel
 class MainViewModel @Inject constructor(
     private val authRepository: AuthRepository,
@@ -82,6 +83,7 @@ class MainViewModel @Inject constructor(
     private val _demoCode = MutableStateFlow<String?>(null)
     val demoCode: StateFlow<String?> = _demoCode.asStateFlow()
 
+    // Вход по почте и паролю.
     fun login(email: String, pass: String) {
         viewModelScope.launch {
             _loginState.value = UiState.Loading
@@ -104,6 +106,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Регистрация и запрос кода на почту.
     fun register(
         fullName: String,
         directionId: String?,
@@ -125,6 +128,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Повторно отправляет код подтверждения.
     fun resendCode() {
         val email = _pendingEmail.value
         if (email.isBlank()) return
@@ -141,6 +145,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Подтверждает почту кодом.
     fun verifyEmail(code: String) {
         viewModelScope.launch {
             _verificationState.value = UiState.Loading
@@ -155,10 +160,12 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Сбрасывает состояние подтверждения.
     fun clearVerificationState() {
         _verificationState.value = UiState.Loading
     }
 
+    // Загружает направления для регистрации.
     fun loadDirections() {
         viewModelScope.launch {
             _directionsState.value = try {
@@ -169,6 +176,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Восстанавливает сессию при старте.
     suspend fun restoreSession(): UserEntity? {
         val user = authRepository.currentUser()
         _currentUser.value = user
@@ -186,21 +194,20 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Обновление по возвращении приложения на передний план и по таймеру:
-     * данные, изменённые в веб-админке или на другом клиенте, появляются без
-     * перезапуска. Пока пользователь не авторизован, запросов нет.
-     */
+    // Обновление на переднем плане и по таймеру: изменения с сервера приходят без перезапуска.
+    // Пока пользователь не вошёл, запросов нет.
     fun syncIfSignedIn() {
         if (_currentUser.value == null) return
         syncFromServer()
     }
 
+    // Выходит и очищает сессию.
     suspend fun logout() {
         authRepository.logout()
         _currentUser.value = null
     }
 
+    // Загружает предметы студента.
     fun loadSubjects() {
         viewModelScope.launch {
             _subjectsState.value = UiState.Loading
@@ -222,6 +229,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Загружает тесты предмета.
     fun loadSubjectTests(subjectId: String) {
         viewModelScope.launch {
             _subjectTestsState.value = UiState.Loading
@@ -243,6 +251,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Преобразует карточку из БД в модель экрана.
     private fun AssessmentCard.toDiscipline(): Discipline = Discipline(
         id = assessmentId,
         title = title,

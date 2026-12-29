@@ -16,11 +16,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
- * Жизненный цикл попытки: старт, ответ/пропуск, завершение и лог диалога
- * (docs/exam-flow.md §3).
- *
- * Контроллеры отвечают только за HTTP: проверку владельца, валидацию полей
- * и форму ответа. Все правила сроков, лимитов и выбора вопросов — здесь.
+ * Жизненный цикл попытки: старт, ответ, завершение и лог диалога.
+ * Правила сроков, лимитов и выбора вопросов живут здесь, не в контроллерах.
  */
 class AttemptService
 {
@@ -34,7 +31,7 @@ class AttemptService
     ) {}
 
     /**
-     * Начать попытку или вернуть уже активную.
+     * Начинает попытку или возвращает активную, если она уже есть.
      *
      * @return array{attempt: AssessmentAttempt, resumed: bool}
      *
@@ -170,8 +167,7 @@ class AttemptService
     }
 
     /**
-     * Ответить на вопрос или пропустить его. Повторный ответ перезаписывает
-     * предыдущий и пересчитывает балл.
+     * Принимает ответ или пропуск. Повторный ответ перезаписывает прошлый.
      */
     public function answer(
         AttemptQuestion $question,
@@ -240,7 +236,7 @@ class AttemptService
     }
 
     /**
-     * Завершить попытку: неотвеченные вопросы получают 0, статус — graded.
+     * Завершает попытку: неотвеченные вопросы получают 0, статус graded.
      */
     public function complete(AssessmentAttempt $attempt): AssessmentAttempt
     {
@@ -248,8 +244,8 @@ class AttemptService
             throw ExamFlowException::alreadyCompleted();
         }
 
-        // После дедлайна попытка не становится «сданной»: она закрывается
-        // как expired, но баллы за уже данные ответы всё равно считаются.
+        // После дедлайна попытка закрывается как expired, но баллы за уже
+        // данные ответы всё равно считаем.
         if ($attempt->isExpired()) {
             $attempt = $this->markExpired($attempt);
 
@@ -310,6 +306,7 @@ class AttemptService
         return $attempt->load(['subject', 'user', 'questions.question', 'messages']);
     }
 
+    // Сколько секунд осталось до конца попытки.
     public function remainingSeconds(AssessmentAttempt $attempt): int
     {
         if ($attempt->expires_at === null) {
@@ -320,7 +317,7 @@ class AttemptService
     }
 
     /**
-     * Записать сообщение диалога попытки.
+     * Пишет сообщение в диалог попытки.
      *
      * @param  array<string, mixed>  $metadata
      */
@@ -347,8 +344,7 @@ class AttemptService
     }
 
     /**
-     * Вопрос, к которому относится «текущее» действие: первый неотвеченный,
-     * затем первый пропущенный, затем последний в попытке.
+     * Текущий вопрос: первый неотвеченный, иначе пропущенный, иначе последний.
      */
     public function currentQuestion(AssessmentAttempt $attempt): ?AttemptQuestion
     {
@@ -364,7 +360,7 @@ class AttemptService
     }
 
     /**
-     * Проверка, что на попытку ещё можно отвечать.
+     * Проверяет, что на попытку ещё можно отвечать.
      */
     public function assertAnswerable(AssessmentAttempt $attempt): void
     {
@@ -377,6 +373,7 @@ class AttemptService
         }
     }
 
+    // Проверяет, что окно проведения уже открыто и не закрыто.
     private function assertWindowOpen(
         Subject $subject,
         ?Assessment $assessment,
@@ -399,12 +396,8 @@ class AttemptService
     }
 
     /**
-     * Эффективное окно доступа. Канонически оно принадлежит тесту
-     * (docs/database-schema.md, docs/exam-flow.md §3), а поля предмета —
-     * legacy-совместимость: используем их только если у теста окно не задано.
-     * Если задана хотя бы одна граница теста, вторая тоже берётся из теста
-     * (пустая граница означает «без ограничения»), чтобы старое окно предмета
-     * не перекрывало новое окно теста.
+     * Окно доступа: берём из теста, поля предмета — только legacy-запас.
+     * Если в тесте задана одна граница, вторая тоже берётся из теста.
      *
      * @return array{0: \DateTimeInterface|null, 1: \DateTimeInterface|null}
      */
@@ -421,7 +414,7 @@ class AttemptService
     }
 
     /**
-     * Закрыть попытку как expired, если срок уже истёк.
+     * Закрывает попытку как expired, если срок вышел.
      */
     public function expireIfNeeded(AssessmentAttempt $attempt): AssessmentAttempt
     {
@@ -432,6 +425,7 @@ class AttemptService
         return $attempt;
     }
 
+    // Переводит попытку в expired и пересчитывает итог.
     private function markExpired(AssessmentAttempt $attempt): AssessmentAttempt
     {
         $now = now();
@@ -446,8 +440,7 @@ class AttemptService
     }
 
     /**
-     * Просроченные незавершённые попытки фиксируются как expired и
-     * пересчитываются, чтобы их результат не «висел» в прогрессе.
+     * Закрывает все просроченные попытки пользователя.
      */
     private function expireStaleAttempts(
         User $user,
@@ -472,6 +465,7 @@ class AttemptService
         }
     }
 
+    // Считает дедлайн попытки с учётом окна теста.
     private function calculateExpiresAt(
         Subject $subject,
         ?Assessment $assessment,
@@ -500,8 +494,8 @@ class AttemptService
     }
 
     /**
-     * Снимок вопросов для новой попытки: банк предмета либо генерация
-     * по материалу, если банк пуст.
+     * Вопросы для новой попытки: из банка, а если банк пуст — генерация
+     * по материалу.
      *
      * @return list<array{question_id:?int, text:string,
      *                    points:list<array{position:int,text:string,quote:?string,weight:float}>,
@@ -560,6 +554,7 @@ class AttemptService
         );
     }
 
+    // Форматирует балл без лишних нулей.
     private function formatScore(float|int|string|null $value): string
     {
         if ($value === null) {

@@ -20,31 +20,16 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();
 
-        /*
-         * Ограничение частоты общих API-запросов. Лимитер `api` описан в
-         * AppServiceProvider; точечные лимиты на старт/ответ/завершение
-         * попытки и загрузку материала заданы в routes/api.php.
-         */
+        // Общий лимит на API. Точечные лимиты на старт, ответ и завершение попытки,
+        // а также на загрузку материала заданы в routes/api.php
         $middleware->throttleApi();
 
-        /*
-         * Приложение стоит за Caddy: доверяем заголовкам прокси, чтобы
-         * `route()` и cookie получали правильную схему и хост.
-         */
+        // Стоим за Caddy, доверяем заголовкам прокси, чтобы route() и cookie видели верные схему и хост
         $middleware->trustProxies(at: '*');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        /*
-        |------------------------------------------------------------------
-        | Ошибки API (веб и мобильные клиенты)
-        |------------------------------------------------------------------
-        | Мобильные: {"code": "...", "message": "...", "details": {...}}
-        | Веб:       {"code": "...", "message": "...", "errors": {...}} (для 422)
-        |
-        | Пользователь всегда получает текст на русском. Технические
-        | подробности (HTTP-статус, код, метод, путь) пишутся в лог
-        | приложения — по ним ошибку можно найти при отладке.
-        */
+        // Ошибки API для веба и мобильных клиентов. Мобильным отдаём details,
+        // вебу errors при 422. Технические подробности уходят в лог.
         $logApiError = static function ($request, int $status, string $code, string $kind): void {
             Log::warning('API error', [
                 'status' => $status,
@@ -58,6 +43,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $isMobile = static fn ($request): bool => $request->is('api/mobile/*');
 
+        // Русские тексты для стандартных HTTP-статусов
         $defaultMessages = [
             400 => 'Некорректный запрос.',
             401 => 'Требуется вход в систему.',
@@ -69,6 +55,7 @@ return Application::configure(basePath: dirname(__DIR__))
             429 => 'Слишком много запросов. Попробуйте позже.',
         ];
 
+        // Ошибки валидации
         $exceptions->render(function (ValidationException $exception, $request) use ($logApiError, $isMobile) {
             if (! $request->is('api/*')) {
                 return null;
@@ -91,10 +78,7 @@ return Application::configure(basePath: dirname(__DIR__))
             ], 422);
         });
 
-        /*
-         * Ожидаемые ошибки экзамена: window_closed, attempts_exhausted,
-         * no_questions, ai_unavailable и т. п.
-         */
+        // Ожидаемые ошибки экзамена: window_closed, attempts_exhausted, no_questions, ai_unavailable
         $exceptions->render(function (ExamFlowException $exception, $request) use ($logApiError, $isMobile) {
             if (! $request->is('api/*')) {
                 return null;
@@ -116,6 +100,7 @@ return Application::configure(basePath: dirname(__DIR__))
             ], $exception->status);
         });
 
+        // Пользователь не авторизован
         $exceptions->render(function (AuthenticationException $exception, $request) use ($logApiError, $isMobile) {
             if (! $request->is('api/*')) {
                 return null;
@@ -137,6 +122,7 @@ return Application::configure(basePath: dirname(__DIR__))
             ], 401);
         });
 
+        // Модель не нашлась
         $exceptions->render(function (ModelNotFoundException $exception, $request) use ($logApiError, $isMobile) {
             if (! $request->is('api/*')) {
                 return null;
@@ -158,6 +144,7 @@ return Application::configure(basePath: dirname(__DIR__))
             ], 404);
         });
 
+        // Остальные HTTP-ошибки: код по статусу и общий русский текст
         $exceptions->render(function (HttpExceptionInterface $exception, $request) use ($logApiError, $isMobile, $defaultMessages) {
             if (! $request->is('api/*')) {
                 return null;
@@ -195,10 +182,7 @@ return Application::configure(basePath: dirname(__DIR__))
             ], $status, $exception->getHeaders());
         });
 
-        /*
-         * Непредвиденные ошибки API: пользователю — общий русский текст,
-         * подробности — в лог приложения.
-         */
+        // Непредвиденные ошибки: клиенту общий текст, подробности в лог
         $exceptions->render(function (Throwable $exception, $request) use ($logApiError) {
             if (! $request->is('api/*')) {
                 return null;

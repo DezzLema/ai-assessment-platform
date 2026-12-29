@@ -1,9 +1,7 @@
 """Промпты и JSON-схемы.
 
-Тексты промптов взяты из ветки `feature/ai-agent` без изменений — она считается
-актуальным источником настроек. Админ может переопределить системный промпт
-(таблица `prompt_versions`): тогда используется его текст, а схема ответа
-остаётся прежней.
+Админ может переопределить системный промпт: тогда берётся его текст,
+а схема ответа остаётся прежней.
 """
 
 import config
@@ -222,6 +220,7 @@ def _system_prompt(custom, default):
     return default.format(language=config.LANGUAGE)
 
 
+# Сообщения для генерации вопроса по старой схеме.
 def generation_messages(chunk, existing=(), prompt=None):
     user = (f"Study material fragment:\n<material>\n{chunk}\n</material>\n\n"
             "Ask about the idea a tester could reuse on another project, not about a detail of one tool, "
@@ -235,6 +234,7 @@ def generation_messages(chunk, existing=(), prompt=None):
     ]
 
 
+# Сообщения для проверки ответа.
 def grading_messages(question, answer, prompt=None):
     lines = [f"Question: {question['question']}", "", "Key points:"]
     for p in question["points"]:
@@ -247,7 +247,7 @@ def grading_messages(question, answer, prompt=None):
     ]
 
 
-# ---------- схема «сначала ответ, потом вопрос» и слепая проверка ----------
+# Схема «сначала ответ, потом вопрос» и слепая проверка.
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -338,7 +338,7 @@ Answer the question using ONLY the fragment. Outside knowledge is forbidden.
 Write in {language}.
 """
 
-# Что сказать модели на следующей попытке после отказа проверки (ключ → текст с {m}).
+# Подсказка модели на следующую попытку после отказа проверки.
 CHECK_FEEDBACK = {
     "no": "The fragment does not state what the previous question asked for ({m}). Ask only about a fact that "
           "the fragment states explicitly.",

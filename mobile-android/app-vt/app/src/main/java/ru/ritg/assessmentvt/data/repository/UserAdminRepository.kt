@@ -12,12 +12,8 @@ sealed interface UserChangeResult {
     data class Failure(val message: String) : UserChangeResult
 }
 
-/**
- * Управление пользователями со стороны администратора.
- *
- * Защита последнего администратора (`is_protected`) и мягкое удаление вместо
- * физического — правила docs §4.1 и §6.3.
- */
+// Управление пользователями со стороны администратора. Последнего админа защищаем,
+// удаление мягкое, как в docs §4.1 и §6.3.
 class UserAdminRepository(
     private val userDao: UserDao,
     private val auditRepository: AuditRepository,
@@ -25,6 +21,7 @@ class UserAdminRepository(
     private val mobileSync: MobileSyncRepository? = null
 ) {
 
+    // Создаёт пользователя с проверкой email, роли и пароля.
     suspend fun addUser(
         actorId: String?,
         fullName: String,
@@ -83,6 +80,7 @@ class UserAdminRepository(
         return UserChangeResult.Success
     }
 
+    // Меняет роль, последнего админа трогать нельзя.
     suspend fun changeRole(actorId: String?, targetId: String, role: UserRole): UserChangeResult {
         val target = userDao.getById(targetId) ?: return UserChangeResult.Failure("Пользователь не найден")
         if (target.isProtected && role != UserRole.ADMIN) {
@@ -111,6 +109,7 @@ class UserAdminRepository(
         return UserChangeResult.Success
     }
 
+    // Мягко удаляет пользователя, защищённые записи не трогаем.
     suspend fun deleteUser(actorId: String?, targetId: String): UserChangeResult {
         if (actorId == targetId) {
             return UserChangeResult.Failure("Нельзя удалить собственную учётную запись")

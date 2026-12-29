@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import ru.ritg.assessmentritg.data.ai.AiModelInfo
 
+// Вкладка настроек ИИ: выбор моделей и статус ключа.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
@@ -196,6 +197,7 @@ fun AiSettingsTab(viewModel: AiSettingsViewModel = hiltViewModel()) {
     }
 }
 
+// Карточка выбора модели под задачу.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModelSelectorCard(

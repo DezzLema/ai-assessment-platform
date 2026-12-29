@@ -76,15 +76,8 @@ sealed interface FinishExamOutcome {
     data class Failure(val message: String) : FinishExamOutcome
 }
 
-/**
- * Жизненный цикл попытки по docs/database-schema.md §7:
- * старт (снимок вопросов и ответов) → черновики и пропуски → завершение →
- * загрузка снимка на сервер → итог попытки, оценка по шкале, лог диалога и события.
- *
- * Вопросы приходят из серверного банка (`GET /api/mobile/subjects/{id}/questions`),
- * а проверяет ответы облачная модель на сервере. Локальной проверки нет: пока сервер
- * не вернул балл и комментарий по вопросу, он помечается «Ожидает проверки».
- */
+// Жизненный цикл попытки: старт, черновики, завершение, отправка на сервер.
+// Вопросы приходят с сервера, ответы проверяет модель на сервере, локальной проверки нет.
 class ExamRepository(
     private val subjectDao: SubjectDao,
     private val attemptDao: AttemptDao,
@@ -95,6 +88,7 @@ class ExamRepository(
     private val mobileSync: MobileSyncRepository? = null
 ) {
 
+    // Стартует попытку или возвращает незавершённую.
     suspend fun startOrResume(assessmentId: String, userId: String): StartExamOutcome {
         val assessment = subjectDao.assessmentById(assessmentId)
             ?: return StartExamOutcome.Failure("Тест не найден")
@@ -203,12 +197,14 @@ class ExamRepository(
             ?: StartExamOutcome.Failure("Не удалось создать попытку")
     }
 
+    // Загружает начатую попытку по id.
     suspend fun load(attemptId: String): StartedExam? {
         val attempt = attemptDao.attemptById(attemptId) ?: return null
         val assessment = subjectDao.assessmentById(attempt.assessmentId) ?: return null
         return loadStarted(attempt, assessment, resumed = true)?.exam
     }
 
+    // Сохраняет черновик ответа.
     suspend fun saveDraft(attemptQuestionId: String, text: String) {
         val question = attemptDao.attemptQuestionById(attemptQuestionId) ?: return
         val attempt = attemptDao.attemptById(question.attemptId) ?: return
@@ -230,6 +226,7 @@ class ExamRepository(
         )
     }
 
+    // Помечает вопрос пропущенным.
     suspend fun skipQuestion(attemptQuestionId: String) {
         val question = attemptDao.attemptQuestionById(attemptQuestionId) ?: return
         val attempt = attemptDao.attemptById(question.attemptId) ?: return
@@ -250,6 +247,7 @@ class ExamRepository(
         )
     }
 
+    // Отмечает просмотр вопроса.
     suspend fun markQuestionViewed(attemptQuestionId: String) {
         val question = attemptDao.attemptQuestionById(attemptQuestionId) ?: return
         val attempt = attemptDao.attemptById(question.attemptId) ?: return
@@ -268,14 +266,8 @@ class ExamRepository(
         )
     }
 
-    /**
-     * Завершает попытку: сохраняет снимок и отправляет его на сервер, который сам
-     * проверяет ответы облачной моделью. Повторный вызов идемпотентен: для уже
-     * завершённой попытки возвращаются сохранённые оценки.
-     *
-     * Локально баллы не считаются: до ответа сервера каждый ответ помечен
-     * «Ожидает проверки», а итоговый балл появляется только из ответа сервера.
-     */
+    // Завершает попытку и отправляет снимок на сервер.
+    // Баллы считает сервер, до его ответа ответы в статусе «Ожидает проверки».
     suspend fun finish(
         attemptId: String,
         answerOverrides: Map<String, String> = emptyMap()
@@ -465,6 +457,7 @@ class ExamRepository(
         return FinishExamOutcome.Success(finalAttempt, storedOutcomes(attemptId))
     }
 
+    // Оценки попытки из локальной БД.
     suspend fun storedOutcomes(attemptId: String): List<AnswerOutcome> {
         val questions = attemptDao.attemptQuestions(attemptId).associateBy { it.id }
         val answers = attemptDao.answers(attemptId).associateBy { it.attemptQuestionId }
@@ -494,6 +487,7 @@ class ExamRepository(
         }
     }
 
+    // Собирает данные экрана по сохранённой попытке.
     private suspend fun loadStarted(
         attempt: AttemptEntity,
         assessment: AssessmentEntity,
@@ -524,11 +518,7 @@ class ExamRepository(
         )
     }
 
-    /**
-     * Вопросы для попытки. Основной путь — серверный банк: его наполняет
-     * администратор/преподаватель, в том числе генерацией по материалу. Локальный
-     * кэш используется только когда сервер недоступен (офлайн-режим).
-     */
+    // Вопросы для попытки: сначала серверный банк, локальный кэш только офлайн.
     private suspend fun questionsForAttempt(assessment: AssessmentEntity): List<QuestionEntity> {
         val remote = mobileSync?.loadExamQuestions(assessment.subjectId, assessment.id)
         val bank = when (remote) {
@@ -542,6 +532,7 @@ class ExamRepository(
         return if (assessment.shuffleQuestions) limited.shuffled() else limited
     }
 
+    // Вопросы из локального банка: отобранные админом или случайные.
     private suspend fun questionsForAssessment(assessment: AssessmentEntity): List<QuestionEntity> {
         val selected = subjectDao.selectedQuestions(assessment.id)
         if (selected.isNotEmpty()) return selected
@@ -551,6 +542,7 @@ class ExamRepository(
         return if (assessment.shuffleQuestions) random.shuffled() else random
     }
 
+    // Снимок ключевых пунктов вопроса.
     private suspend fun snapshotsFor(question: QuestionEntity): List<SnapshotPoint> =
         subjectDao.questionPoints(question.id).map { point ->
             SnapshotPoint(
@@ -561,6 +553,7 @@ class ExamRepository(
             )
         }
 
+    // Окно доступа: сначала личное, потом по направлению.
     private suspend fun pickAssignment(
         assessmentId: String,
         userId: String,
@@ -570,6 +563,7 @@ class ExamRepository(
             .sortedBy { if (it.userId == userId) 0 else 1 }
             .firstOrNull()
 
+    // Закрывает просроченную попытку.
     private suspend fun closeExpired(attempt: AttemptEntity) {
         val at = attempt.expiresAt
         attemptDao.updateAttempt(
@@ -590,6 +584,7 @@ class ExamRepository(
         )
     }
 
+    // Текст отказа в доступе к тесту.
     private fun denialMessage(reason: AttemptAccess.DenyReason): String =
         when (reason) {
             AttemptAccess.DenyReason.NOT_PUBLISHED -> "Тест ещё не опубликован"

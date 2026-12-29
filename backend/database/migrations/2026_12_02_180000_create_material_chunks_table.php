@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // Фрагменты материала, по которым генерируются вопросы
     public function up(): void
     {
         Schema::create('material_chunks', function (Blueprint $table) {
@@ -15,6 +16,7 @@ return new class extends Migration
                 ->cascadeOnDelete();
             $table->unsignedInteger('chunk_index');
             $table->longText('text');
+            // eligible — по фрагменту можно генерировать вопросы
             $table->boolean('eligible')->default(false);
             $table->string('skip_reason')->nullable();
             $table->timestamps();
@@ -24,6 +26,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::dropIfExists('material_chunks');

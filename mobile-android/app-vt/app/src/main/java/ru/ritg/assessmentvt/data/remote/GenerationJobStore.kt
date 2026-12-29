@@ -2,14 +2,9 @@ package ru.ritg.assessmentvt.data.remote
 
 import android.content.Context
 
-/**
- * Хранит `jobId` последней генерации по каждому предмету в ключе
- * `generation_job_<subjectId>`.
- *
- * Нужен, чтобы после закрытия диалога, смены вкладки или перезапуска процесса
- * приложение вспомнило про задание и продолжило опрос статуса. Сама генерация
- * выполняется на сервере, поэтому приложение может быть закрыто в любой момент.
- */
+// Хранит jobId последней генерации по предмету в ключе generation_job_<subjectId>.
+// Нужен, чтобы после закрытия диалога или перезапуска приложение вспомнило про
+// задание и продолжило опрос: сама генерация идёт на сервере.
 class GenerationJobStore(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -30,7 +25,7 @@ class GenerationJobStore(context: Context) {
         prefs.edit().clear().apply()
     }
 
-    /** Предметы с сохранённым заданием — опрос восстанавливается при старте экрана. */
+    // Предметы с сохранённым заданием: опрос восстанавливается при старте экрана.
     fun subjectIds(): List<String> = prefs.all.keys
         .filter { it.startsWith(PREFIX) }
         .map { it.removePrefix(PREFIX) }

@@ -8,7 +8,7 @@ import ru.ritg.assessmentvt.data.local.nowMillis
 import java.security.MessageDigest
 import java.security.SecureRandom
 
-/** Код, который нужно ввести пользователю. */
+// Код, который вводит пользователь.
 data class IssuedCode(
     val code: String,
     val expiresAt: Long,
@@ -23,13 +23,9 @@ sealed interface CodeCheck {
     data object Wrong : CodeCheck
 }
 
-/**
- * Коды подтверждения почты (docs/database-schema.md, `verification_codes`).
- *
- * В БД лежит только SHA-256 от кода, у кода есть срок жизни и лимит попыток.
- * Сам код передаётся в [VerificationCodeSender]; в офлайн-сборке это локальный
- * отправитель, на сервере — SMTP/провайдер.
- */
+// Коды подтверждения почты (таблица verification_codes).
+// В БД лежит только SHA-256 от кода, у кода есть срок жизни и лимит попыток.
+// Сам код уходит в VerificationCodeSender: офлайн в лог, на сервере через SMTP.
 class EmailVerificationService(
     private val accessDao: AccessDao,
     private val ttlMinutes: Int = DEFAULT_TTL_MINUTES
@@ -57,10 +53,8 @@ class EmailVerificationService(
         return IssuedCode(code = code, expiresAt = expiresAt, ttlMinutes = ttlMinutes)
     }
 
-    /**
-     * Проверяет код и, если он верный, помечает его использованным.
-     * Код одноразовый: повторная проверка того же кода не пройдёт.
-     */
+    // Проверяет код и помечает его использованным.
+    // Код одноразовый, повторная проверка того же кода не пройдёт.
     suspend fun consume(email: String, purpose: VerificationPurpose, code: String): CodeCheck {
         val normalized = email.trim().lowercase()
         val row = accessDao.latestCode(normalized, purpose) ?: return CodeCheck.NotFound
@@ -94,16 +88,13 @@ class EmailVerificationService(
     }
 }
 
-/** Доставка кода пользователю. */
+// Доставка кода пользователю.
 interface VerificationCodeSender {
     suspend fun send(email: String, code: String, purpose: VerificationPurpose)
 }
 
-/**
- * Офлайн-реализация: почтовый сервер не подключён, поэтому код пишется в лог
- * и возвращается экрану подтверждения как демонстрационный.
- * Заменяется на SMTP-отправитель без изменений в БД и репозитории.
- */
+// Офлайн-реализация: почтовый сервер не подключён, поэтому код пишется в лог
+// и возвращается на экран как демонстрационный. Меняется на SMTP без правок БД.
 class LocalVerificationCodeSender : VerificationCodeSender {
 
     override suspend fun send(email: String, code: String, purpose: VerificationPurpose) {

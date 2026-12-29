@@ -2,11 +2,8 @@ package ru.ritg.assessmentvt.utils
 
 import android.util.Log
 
-/**
- * Тексты ошибок для пользователя: только по-русски.
- * Технические подробности (статус, код, тип исключения, исходное сообщение)
- * пишутся в logcat с тегом [TAG] — по ним ошибку можно найти при отладке.
- */
+// Тексты ошибок для пользователя, только по-русски. Технические подробности
+// (статус, код, исключение) идут в logcat с тегом TAG.
 object ErrorText {
     private const val TAG = "AiPlatError"
     private const val FALLBACK = "Не удалось выполнить действие. Попробуйте ещё раз."
@@ -14,7 +11,7 @@ object ErrorText {
     fun isRussian(text: String?): Boolean =
         text?.any { it in 'А'..'я' || it == 'Ё' || it == 'ё' } == true
 
-    /** Русский текст для пользователя; иначе — запасной вариант. */
+    // Русский текст для пользователя или запасной вариант.
     fun forUser(message: String?, fallback: String = FALLBACK): String {
         val trimmed = message?.trim()
         return if (isRussian(trimmed)) trimmed!! else fallback
@@ -25,7 +22,7 @@ object ErrorText {
         return forUser(error.message, fallback)
     }
 
-    /** Техническая запись в logcat (пользователю не показывается). */
+    // Техническая запись в logcat, пользователю не показывается.
     fun log(
         context: String,
         error: Throwable? = null,
@@ -47,7 +44,7 @@ object ErrorText {
         if (error != null) Log.e(TAG, line, error) else Log.w(TAG, line)
     }
 
-    /** Русский текст по HTTP-статусу, если сервер не прислал понятного сообщения. */
+    // Русский текст по HTTP-статусу, если сервер не дал понятного сообщения.
     fun httpStatusMessage(status: Int): String = when (status) {
         400 -> "Некорректный запрос. Проверьте введённые данные."
         401 -> "Требуется вход в систему. Войдите снова."

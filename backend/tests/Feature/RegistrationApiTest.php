@@ -17,6 +17,7 @@ class RegistrationApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Отключаем троттлинг и CSRF, Origin ставим как у веба
     protected function setUp(): void
     {
         parent::setUp();
@@ -26,6 +27,7 @@ class RegistrationApiTest extends TestCase
         $this->withHeader('Origin', 'http://localhost:3000');
     }
 
+    // Верный код создаёт подтверждённого пользователя с ролью user
     public function test_valid_code_creates_a_verified_user_with_user_role(): void
     {
         EmailVerificationCode::create([
@@ -58,6 +60,7 @@ class RegistrationApiTest extends TestCase
         ]);
     }
 
+    // Неверный код увеличивает счётчик попыток
     public function test_wrong_code_increments_attempts(): void
     {
         EmailVerificationCode::create([
@@ -88,6 +91,7 @@ class RegistrationApiTest extends TestCase
         ]);
     }
 
+    // Просроченный код не создаёт аккаунт
     public function test_expired_code_cannot_create_an_account(): void
     {
         EmailVerificationCode::create([
@@ -113,6 +117,7 @@ class RegistrationApiTest extends TestCase
         ]);
     }
 
+    // Направление можно передать UUID или кодом
     public function test_registration_accepts_direction_uuid_and_code(): void
     {
         $direction = Direction::create([
@@ -129,7 +134,7 @@ class RegistrationApiTest extends TestCase
             'attempts' => 0,
         ]);
 
-        // Веб-форма отправляет UUID из `/api/mobile/directions`.
+        // Веб-форма отправляет UUID из /api/mobile/directions
         $this->postJson('/api/register/verify', [
             'name' => 'Студент с UUID',
             'email' => 'uuid-direction@example.test',
@@ -154,7 +159,7 @@ class RegistrationApiTest extends TestCase
             'attempts' => 0,
         ]);
 
-        // Поддерживается и код направления.
+        // Код направления тоже подходит
         $this->postJson('/api/register/verify', [
             'name' => 'Студент с кодом',
             'email' => 'code-direction@example.test',
@@ -167,6 +172,7 @@ class RegistrationApiTest extends TestCase
             ->assertJsonPath('data.direction.id', $direction->id);
     }
 
+    // Неизвестное направление отклоняется
     public function test_registration_rejects_unknown_direction(): void
     {
         EmailVerificationCode::create([
@@ -193,6 +199,7 @@ class RegistrationApiTest extends TestCase
         ]);
     }
 
+    // Код хранится хешем, повторная отправка ограничена
     public function test_request_code_stores_hashed_code_and_limits_resends(): void
     {
         Mail::fake();
@@ -215,6 +222,7 @@ class RegistrationApiTest extends TestCase
         ])->assertTooManyRequests();
     }
 
+    // После пяти неверных попыток код удаляется
     public function test_verification_code_is_deleted_after_five_wrong_attempts(): void
     {
         EmailVerificationCode::create([

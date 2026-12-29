@@ -4,17 +4,12 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Тесты (assessments) как самостоятельная сущность.
- *
- * До этой миграции тест был «размазан» по полям предмета `subjects`
- * (`duration_minutes`, `questions_count`, `passing_score` и т.д.), поэтому у
- * одного предмета физически не могло быть двух тестов. Теперь настройки
- * проведения живут в отдельной таблице, а у предмета есть минимум один
- * тест по умолчанию (см. backfill-миграцию).
- */
+// Тесты как отдельная сущность. Раньше настройки проведения лежали в subjects,
+// поэтому у предмета не могло быть двух тестов. У предмета остаётся минимум
+// один тест по умолчанию, см. backfill-миграцию.
 return new class extends Migration
 {
+    // Таблица тестов
     public function up(): void
     {
         Schema::create('assessments', function (Blueprint $table) {
@@ -50,6 +45,7 @@ return new class extends Migration
         });
     }
 
+    // Откат миграции
     public function down(): void
     {
         Schema::dropIfExists('assessments');

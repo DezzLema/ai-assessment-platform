@@ -27,27 +27,9 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-/**
- * Миграция 9 → 10: прототип на локальных таблицах → каноническая схема.
- *
- * Порядок:
- * 1. Старые таблицы переименовываются с префиксом `_legacy_` (имена совпадают с новыми).
- * 2. Создаются все таблицы и индексы версии 10 (SQL сгенерирован из схемы Room).
- * 3. Данные переносятся с преобразованием:
- *    - integer id → UUID (таблица соответствий в памяти);
- *    - открытый пароль → PBKDF2-хеш;
- *    - строка направления → `directions.id`;
- *    - предмет → `subjects` + `assessments` (дедлайн, время, число вопросов);
- *    - `questions.pointsJson` → `question_points`;
- *    - материалы получают `storage_key`, размер и SHA-256;
- *    - попытки получают шкалу, процент и оценку;
- *    - `answer_reviews` → `attempt_questions` + `attempt_answers` +
- *      `answer_evaluations` + `evaluation_points`;
- *    - `dialog_logs` → `dialog_messages`.
- * 4. Старые таблицы удаляются.
- *
- * Миграция выполняется один раз и в фоне (экран входа ждёт наполнения БД).
- */
+// Миграция 9 → 10: со старого прототипа на каноническую схему.
+// Старые таблицы переименовываем в _legacy_, создаём схему версии 10, переносим данные
+// с преобразованием (int id в UUID, пароль в хеш, файлы в storageKey) и удаляем legacy.
 class Migration9To10(
     private val context: Context
 ) : Migration(9, 10) {
@@ -75,8 +57,9 @@ class Migration9To10(
         dropLegacyTables(db)
     }
 
-    // --- Схема ---
+    // Схема.
 
+    // Переименовывает старые таблицы с префиксом _legacy_.
     private fun renameLegacyTables(db: SupportSQLiteDatabase) {
         listOf(
             "users",
@@ -93,6 +76,7 @@ class Migration9To10(
         }
     }
 
+    // Удаляет старые таблицы после переноса.
     private fun dropLegacyTables(db: SupportSQLiteDatabase) {
         listOf(
             "answer_reviews",
@@ -107,8 +91,9 @@ class Migration9To10(
         }
     }
 
-    // --- Направления и пользователи ---
+    // Направления и пользователи.
 
+    // Переносит направления и возвращает соответствие старых id новым.
     private fun copyDirections(db: SupportSQLiteDatabase): Map<String, String> {
         val legacyTitles = db.queryRows("SELECT DISTINCT `direction` FROM `$LEGACY_USERS`")
             .mapNotNull { cursor -> cursor.string("direction")?.trim() }
@@ -132,6 +117,7 @@ class Migration9To10(
         return ids
     }
 
+    // Переносит пользователей из старых таблиц.
     private fun copyUsers(
         db: SupportSQLiteDatabase,
         directionIds: Map<String, String>
@@ -143,7 +129,7 @@ class Migration9To10(
             val email = cursor.string("email").orEmpty().trim().lowercase()
             if (email.isEmpty()) return@forEach
 
-            // Уникальность email: дубликат из старой базы привязываем к уже созданному.
+            // Дубликат email из старой базы привязываем к уже созданной записи.
             val existingId = db.scalar("SELECT `id` FROM `users` WHERE `email` = ?", email)
             if (existingId != null) {
                 ids[legacyId] = existingId
@@ -178,8 +164,9 @@ class Migration9To10(
         return ids
     }
 
-    // --- Предметы, тесты, вопросы ---
+    // Предметы, тесты, вопросы.
 
+    // Переносит предметы и возвращает соответствие старых числовых id новым.
     private fun copySubjects(db: SupportSQLiteDatabase): Map<Int, String> {
         val ids = mutableMapOf<Int, String>()
         db.queryRows("SELECT * FROM `$LEGACY_SUBJECTS` ORDER BY `id`").forEach { cursor ->
@@ -202,6 +189,7 @@ class Migration9To10(
         return ids
     }
 
+    // Переносит предметы в тесты: дедлайн, длительность, число вопросов.
     private fun copyAssessments(
         db: SupportSQLiteDatabase,
         subjectIds: Map<Int, String>
@@ -235,6 +223,7 @@ class Migration9To10(
         return ids
     }
 
+    // Переносит банк вопросов вместе с ключевыми пунктами.
     private fun copyQuestions(
         db: SupportSQLiteDatabase,
         subjectIds: Map<Int, String>
@@ -288,6 +277,7 @@ class Migration9To10(
         return ids
     }
 
+    // Переносит материалы и проставляет ключ хранилища.
     private fun copyMaterials(
         db: SupportSQLiteDatabase,
         subjectIds: Map<Int, String>
@@ -298,7 +288,7 @@ class Migration9To10(
             val storedFileName = cursor.string("storedFileName").orEmpty()
             if (storedFileName.isBlank()) return@forEach
 
-            // Файл остаётся на месте: ключ повторяет старый путь, ничего не перемещаем.
+            // Файл не трогаем: ключ повторяет старый путь.
             val storageKey = "materials/$subjectLegacyId/$storedFileName"
             val addedAt = cursor.long("addedAt") ?: now
 
@@ -323,8 +313,9 @@ class Migration9To10(
         }
     }
 
-    // --- Попытки ---
+    // Попытки.
 
+    // Переносит попытки со снимками вопросов и ответами.
     private fun copyAttempts(
         db: SupportSQLiteDatabase,
         userIds: Map<Int, String>,
@@ -395,8 +386,9 @@ class Migration9To10(
         return ids
     }
 
-    // --- Разбор ответов ---
+    // Разбор ответов.
 
+    // Переносит разборы ответов в попытки, ответы и оценки.
     private fun copyAnswerReviews(
         db: SupportSQLiteDatabase,
         attemptIds: Map<Long, String>,
@@ -411,7 +403,7 @@ class Migration9To10(
             val attemptId = attemptIds[legacyAttemptId] ?: return@forEach
             val attempt = db.queryAttemptMeta(attemptId) ?: return@forEach
 
-            // Один вопрос — один ответ в попытке; при дубликатах оставляем последний.
+            // Один вопрос - один ответ в попытке, при дубликатах оставляем последний.
             val uniqueByQuestion = LinkedHashMap<String, CursorFacade>()
             reviewRows.forEach { cursor ->
                 val key = cursor.string("questionId").orEmpty() +
@@ -522,8 +514,9 @@ class Migration9To10(
         }
     }
 
-    // --- Диалог ---
+    // Диалог.
 
+    // Переносит лог диалога в dialog_messages.
     private fun copyDialogLogs(
         db: SupportSQLiteDatabase,
         attemptIds: Map<Long, String>,
@@ -533,7 +526,7 @@ class Migration9To10(
     ) {
         if (!db.tableExists(LEGACY_DIALOG_LOGS)) return
 
-        // «Пользователь + тест» → попытка: старый лог не хранил номер попытки.
+        // Старый лог не хранил номер попытки, ищем её по паре пользователь и тест.
         val attemptByUserAssessment = mutableMapOf<Pair<String, String>, String>()
         attemptIds.values.forEach { attemptId ->
             val meta = db.queryAttemptMeta(attemptId) ?: return@forEach
@@ -590,8 +583,9 @@ class Migration9To10(
         }
     }
 
-    // --- Вспомогательные функции ---
+    // Вспомогательные функции.
 
+    // Достаёт из попытки пользователя, тест и номер.
     private fun SupportSQLiteDatabase.queryAttemptMeta(attemptId: String): AttemptMeta? {
         query(
             "SELECT `userId`, `assessmentId` FROM `attempts` WHERE `id` = ?",
@@ -607,6 +601,7 @@ class Migration9To10(
 
     private data class AttemptMeta(val userId: String, val assessmentId: String)
 
+    // Собирает снимок вопроса для попытки.
     private fun snapshotFor(
         db: SupportSQLiteDatabase,
         questionId: String?
@@ -626,6 +621,7 @@ class Migration9To10(
         }
     }
 
+    // Разбирает старый дедлайн строкой в UTC-миллисекунды.
     private fun legacyDeadlineToMillis(text: String?): Long? {
         if (text.isNullOrBlank()) return null
         return runCatching {
@@ -641,6 +637,7 @@ class Migration9To10(
         }.getOrNull()
     }
 
+    // Переводит процент в код оценки 5/4/3/2.
     private fun legacyGradeCode(percent: Int): String = when {
         percent >= 85 -> "5"
         percent >= 70 -> "4"
@@ -648,6 +645,7 @@ class Migration9To10(
         else -> "2"
     }
 
+    // Считает контрольную сумму файла при переносе.
     private fun checksumOf(storageKey: String, seed: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val file = File(context.filesDir, storageKey)
@@ -666,12 +664,14 @@ class Migration9To10(
         return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
     }
 
+    // Разбирает JSON со старыми ключевыми пунктами.
     private fun decodePoints(raw: String): List<LegacyPoint> {
         if (raw.isBlank()) return emptyList()
         return runCatching { json.decodeFromString<List<LegacyPoint>>(raw) }
             .getOrDefault(emptyList())
     }
 
+    // Разбирает JSON с вердиктами по пунктам.
     private fun decodeVerdicts(raw: String): List<LegacyPoint> {
         if (raw.isBlank()) return emptyList()
         return runCatching { json.decodeFromString<List<LegacyPoint>>(raw) }
@@ -687,14 +687,16 @@ class Migration9To10(
         val evidence: String = ""
     )
 
-    // --- Примитивы SQLite ---
+    // Примитивы SQLite.
 
+    // Есть ли такая таблица в базе.
     private fun SupportSQLiteDatabase.tableExists(name: String): Boolean =
         query(
             "SELECT `name` FROM `sqlite_master` WHERE `type` = 'table' AND `name` = ?",
             arrayOf(name)
         ).use { cursor -> cursor.moveToFirst() }
 
+    // Читает строки запроса в список карт.
     private fun SupportSQLiteDatabase.queryRows(
         sql: String,
         vararg args: Any?
@@ -708,11 +710,13 @@ class Migration9To10(
         return rows
     }
 
+    // Возвращает одно значение запроса.
     private fun SupportSQLiteDatabase.scalar(sql: String, vararg args: Any?): String? =
         query(sql, args).use { cursor ->
             if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
         }
 
+    // Вставляет строку, подставляя значения по порядку.
     private fun SupportSQLiteDatabase.insert(sql: String, args: List<Any?>) {
         val statement = compileStatement(sql)
         try {
@@ -723,6 +727,7 @@ class Migration9To10(
         }
     }
 
+    // Подставляет значение в statement по его типу.
     private fun SupportSQLiteStatement.bind(index: Int, value: Any?) {
         when (value) {
             null -> bindNull(index)
@@ -735,7 +740,7 @@ class Migration9To10(
         }
     }
 
-    /** Курсор, живущий после закрытия: значения читаются сразу, а не лениво. */
+    // Курсор читает значения сразу, а не лениво, и живёт после закрытия.
     private class CursorFacade(cursor: Cursor) {
         private val values = mutableMapOf<String, Any?>()
 

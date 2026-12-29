@@ -6,7 +6,7 @@ import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
 
-/** Материалы предмета: метаданные и ключ хранилища, без URL. */
+// Материалы предмета: метаданные и ключ хранилища, без URL.
 @Dao
 interface MaterialDao {
 
@@ -34,6 +34,7 @@ interface MaterialDao {
     @Query("SELECT COUNT(*) FROM materials WHERE subjectId = :subjectId AND deletedAt IS NULL")
     suspend fun countForSubject(subjectId: String): Int
 
+    // Ставит отметку удаления вместо физического удаления строки.
     @Query("UPDATE materials SET deletedAt = :at, updatedAt = :at WHERE id = :id")
     suspend fun softDelete(id: String, at: Long)
 
@@ -43,7 +44,7 @@ interface MaterialDao {
     @Query("SELECT * FROM materials WHERE storageKey = :storageKey LIMIT 1")
     suspend fun byStorageKey(storageKey: String): MaterialEntity?
 
-    // --- Нарезка материала для ИИ ---
+    // Материал, порезанный на куски для ИИ.
 
     @Insert
     suspend fun insertChunks(chunks: List<MaterialChunkEntity>)

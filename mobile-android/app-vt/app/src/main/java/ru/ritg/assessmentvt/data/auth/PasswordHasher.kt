@@ -5,13 +5,9 @@ import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-/**
- * Хеширование паролей без сторонних библиотек.
- *
- * Формат строки в `users.passwordHash`:
- * `pbkdf2_sha256$<итерации>$<hex-соль>$<hex-хеш>`.
- * Пароль в открытом виде не хранится нигде — ни в БД, ни в логах.
- */
+// Хеширование паролей без сторонних библиотек.
+// Формат строки в users.passwordHash: pbkdf2_sha256$<итерации>$<hex-соль>$<hex-хеш>.
+// Пароль в открытом виде не хранится нигде: ни в БД, ни в логах.
 class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
 
     private val random = SecureRandom()
@@ -50,7 +46,7 @@ class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
         return MessageDigest.isEqual(expected, actual)
     }
 
-    /** Перехешировать пароль при входе: старые параметры больше не используются. */
+    // Пора ли перехешировать пароль: старые параметры больше не используются.
     fun needsRehash(stored: String): Boolean {
         val parts = stored.split('$')
         return parts.size != 4 ||
@@ -83,7 +79,7 @@ class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
         }
 
     private enum class Algorithm(val prefix: String, val jcaName: String) {
-        // PBKDF2WithHmacSHA256 появился в Android 8.0 (API 26), на API 24–25 — SHA-1.
+        // PBKDF2WithHmacSHA256 есть с Android 8.0, на API 24-25 берём SHA-1.
         SHA256(ALGORITHM_SHA256, "PBKDF2WithHmacSHA256"),
         SHA1(ALGORITHM_SHA1, "PBKDF2WithHmacSHA1")
     }
@@ -106,13 +102,13 @@ class PasswordHasher(private val iterations: Int = DEFAULT_ITERATIONS) {
         const val ALGORITHM_SHA256 = "pbkdf2_sha256"
         const val ALGORITHM_SHA1 = "pbkdf2_sha1"
 
-        /** 120 000 итераций — компромисс скорости на телефоне и стойкости. */
+        // 120 000 итераций: компромисс между скоростью на телефоне и стойкостью.
         const val DEFAULT_ITERATIONS = 120_000
         private const val MAX_ITERATIONS = 5_000_000
         private const val SALT_BYTES = 16
         private const val KEY_BITS = 256
 
-        /** Минимальная длина пароля, которую проверяет валидация регистрации. */
+        // Минимальная длина пароля для валидации регистрации.
         const val MIN_PASSWORD_LENGTH = 8
     }
 }

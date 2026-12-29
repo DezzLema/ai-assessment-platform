@@ -1,14 +1,13 @@
 #if DEBUG
 import Foundation
 
-// Заглушки только для SwiftUI Preview и тестов. Боевые экраны всегда получают
-// Remote*-сервисы (AssessmentAppApp → AuthViewModel, ContentView → DashboardViewModel,
-// AdminPanelView → AdminViewModel, TestSessionView → TestSessionViewModel).
-// Не подключайте Mock*-сервисы в продовые вьюмодели: данные должны идти в /api/mobile.
+// Заглушки для превью и тестов. В боевых экранах используются Remote-сервисы.
 
+// Заглушка авторизации.
 final class MockAuthService: AuthServiceProtocol {
     private var pendingUser: UserProfile?
     
+    // Вход с задержкой и проверкой пароля.
     func login(email: String, password: String) async throws {
         try await Task.sleep(for: .milliseconds(400))
         guard password.count >= 4 else {
@@ -26,6 +25,7 @@ final class MockAuthService: AuthServiceProtocol {
         )
     }
     
+    // Регистрация сразу сохраняет пользователя.
     func register(fullName: String, email: String, password: String, directionId: UUID?, consent: Bool) async throws {
         try await Task.sleep(for: .milliseconds(400))
         guard password.count >= 4 else {
@@ -43,6 +43,7 @@ final class MockAuthService: AuthServiceProtocol {
         )
     }
     
+    // Проверка кода из письма.
     func verifyEmailCode(email: String, code: String) async throws -> UserProfile {
         try await Task.sleep(for: .milliseconds(400))
         guard code.count == 4 else {
@@ -62,12 +63,14 @@ final class MockAuthService: AuthServiceProtocol {
         return user
     }
     
+    // Удаляет тестового пользователя.
     func deleteAccount() async throws {
         try await Task.sleep(for: .milliseconds(400))
         pendingUser = nil
     }
 }
 
+// Заглушка предметов, попыток и админки.
 final class MockAssessmentService: SubjectServiceProtocol, TestSessionServiceProtocol, AdminServiceProtocol {
     static let shared = MockAssessmentService()
     
@@ -152,11 +155,13 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         )
     ]
     
+    // Список тестовых предметов.
     func fetchSubjects() async throws -> [Subject] {
         try await Task.sleep(for: .milliseconds(200))
         return subjects
     }
     
+    // Тестовые материалы.
     func fetchMaterials(for subjectId: UUID) async throws -> [StudyMaterial] {
         return [
             StudyMaterial(id: UUID(), title: "Конспект лекций (Модуль 1–3)", fileType: "PDF", urlString: "https://example.com/lectures.pdf"),
@@ -164,6 +169,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         ]
     }
     
+    // Стартует попытку с тестовыми вопросами.
     func startTest(subject: Subject) async throws -> StartedTestSession {
         try await Task.sleep(for: .milliseconds(200))
         var bank = [
@@ -221,7 +227,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
             )
         ]
         
-        // Те же правила, что и в боевом сервисе: перемешать и взять questions_count.
+        // Как в боевом сервисе: перемешать и взять questions_count.
         if subject.shuffleQuestions {
             bank.shuffle()
         }
@@ -249,6 +255,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         )
     }
     
+    // Возвращает пустой результат.
     func finishTest(attemptId: UUID, expired: Bool) async throws -> TestResult {
         try await Task.sleep(for: .milliseconds(300))
         return TestResult(
@@ -258,26 +265,31 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         )
     }
 
+    // В заглушке отправлять нечего.
     func uploadPendingAttempts() async {}
     
-    // MARK: - AdminServiceProtocol
-    
+    // Админка.
+    // Список тестовых моделей.
     func fetchAvailableModels() async throws -> [String] {
         return ["GPT-4o / GigaChat-Pro", "YandexGPT Pro 4", "Qwen 2.5 72B (Локальный сервер)", "Llama 3.3 70B"]
     }
     
+    // Сохраняет предмет в памяти.
     func updateSubjectSettings(_ subject: Subject) async throws {
         if let idx = subjects.firstIndex(where: { $0.id == subject.id }) {
             subjects[idx] = subject
         }
     }
     
+    // Возвращает фиктивный материал.
     func uploadMaterial(subjectId: UUID, title: String, fileType: String) async throws -> StudyMaterial {
         return StudyMaterial(id: UUID(), title: title, fileType: fileType, urlString: "https://example.com/\(title)")
     }
     
+    // Ничего не делает.
     func deleteMaterial(materialId: UUID) async throws {}
     
+    // Две тестовые попытки.
     func fetchStudentResults(subjectId: UUID?) async throws -> [StudentAttemptRecord] {
         return [
             StudentAttemptRecord(
@@ -319,6 +331,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         ]
     }
     
+    // Создаёт предмет в памяти.
     func createSubject(title: String, description: String) async throws -> Subject {
         let newSubject = Subject(
             id: UUID(),
@@ -345,14 +358,17 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         return newSubject
     }
     
+    // Удаляет предмет из памяти.
     func deleteSubject(subjectId: UUID) async throws {
         subjects.removeAll { $0.id == subjectId }
     }
     
+    // Тестовые пользователи.
     func fetchAllUsers() async throws -> [UserProfile] {
         return users
     }
     
+    // Добавляет пользователя в памяти.
     func addUser(fullName: String, email: String, direction: String, role: UserRole) async throws -> UserProfile {
         let user = UserProfile(
             id: UUID(),
@@ -368,6 +384,7 @@ final class MockAssessmentService: SubjectServiceProtocol, TestSessionServicePro
         return user
     }
     
+    // Удаляет пользователя из памяти.
     func deleteUser(userId: UUID) async throws {
         users.removeAll { $0.id == userId }
     }

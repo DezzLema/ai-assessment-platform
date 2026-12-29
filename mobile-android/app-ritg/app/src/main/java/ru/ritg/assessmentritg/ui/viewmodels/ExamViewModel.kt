@@ -24,13 +24,8 @@ import ru.ritg.assessmentritg.data.repository.StartExamOutcome
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
-/**
- * Экран теста.
- *
- * Прогресс живёт в БД: каждый ответ сохраняется как черновик (с небольшой задержкой),
- * пропуск фиксируется статусом `skipped`, возврат к вопросу — новым визитом.
- * Приложение можно закрыть и продолжить попытку с того же места.
- */
+// Экран теста.
+// Ответы сохраняются в БД, попытку можно закрыть и продолжить с того же места.
 @HiltViewModel
 class ExamViewModel @Inject constructor(
     private val examRepository: ExamRepository,
@@ -50,6 +45,7 @@ class ExamViewModel @Inject constructor(
     private var attemptId: String? = null
     private var isFinishing = false
 
+    // Загружает попытку или продолжает начатую.
     fun loadExam(assessmentId: String) {
         _state.value = ExamState(isLoading = true)
         isFinishing = false
@@ -117,6 +113,7 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Запускает таймер до конца попытки.
     private fun startTimer() {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
@@ -130,6 +127,7 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Обновляет ответ и сохраняет черновик с задержкой.
     fun updateAnswer(text: String) {
         val question = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
         _state.update { it.copy(answers = it.answers + (question.id to text)) }
@@ -141,10 +139,12 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Переходит к следующему вопросу.
     fun nextQuestion() {
         moveTo(_state.value.currentQuestionIndex + 1)
     }
 
+    // Пропускает текущий вопрос.
     fun skipQuestion() {
         val question = _state.value.questions.getOrNull(_state.value.currentQuestionIndex) ?: return
         viewModelScope.launch {
@@ -155,10 +155,12 @@ class ExamViewModel @Inject constructor(
         moveTo(_state.value.currentQuestionIndex + 1)
     }
 
+    // Переходит к вопросу по индексу.
     fun goToQuestion(index: Int) {
         moveTo(index)
     }
 
+    // Переходит к вопросу и отмечает просмотр.
     private fun moveTo(index: Int) {
         val questions = _state.value.questions
         if (index !in questions.indices) return
@@ -167,11 +169,8 @@ class ExamViewModel @Inject constructor(
         viewModelScope.launch { examRepository.markQuestionViewed(question.id) }
     }
 
-    /**
-     * Завершает попытку: снимок ответов сохраняется локально и уходит на сервер,
-     * который проверяет его облачной моделью. Баллы и комментарии по вопросам
-     * появляются только из ответа сервера. Повторный вызов безопасен.
-     */
+    // Завершает попытку: снимок ответов уходит на сервер.
+    // Баллы появляются только из ответа сервера, повторный вызов безопасен.
     fun finishExam() {
         val snapshot = _state.value
         if (isFinishing || snapshot.isFinished || snapshot.isChecking ||
@@ -256,6 +255,7 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Останавливает таймер и сохранение при выходе.
     override fun onCleared() {
         super.onCleared()
         timerJob?.cancel()
@@ -270,6 +270,7 @@ class ExamViewModel @Inject constructor(
         }
     }
 
+    // Очищает журнал диалога.
     fun clearDialogLog() {
         _dialogLog.value = emptyList()
     }

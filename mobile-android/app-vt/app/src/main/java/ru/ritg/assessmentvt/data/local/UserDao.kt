@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
 
+// Пользователи: поиск, счётчики неудачных входов, мягкое удаление.
 @Dao
 interface UserDao {
 
@@ -36,6 +37,7 @@ interface UserDao {
     @Query("SELECT COUNT(*) FROM users WHERE email = :email")
     suspend fun countWithEmail(email: String): Int
 
+    // Список для админки: пользователь вместе с названием направления.
     @Query(
         """
         SELECT u.id AS id,
@@ -91,7 +93,7 @@ interface UserDao {
     @Query("UPDATE users SET lockedUntil = :until, updatedAt = :now WHERE id = :id")
     suspend fun lockUntil(id: String, until: Long, now: Long)
 
-    /** Идентификаторы живых пользователей: по ним ищутся удалённые на сервере. */
+    // ID живых пользователей: по ним ищем удалённых на сервере.
     @Query("SELECT id FROM users WHERE deletedAt IS NULL")
     suspend fun activeUserIds(): List<String>
 

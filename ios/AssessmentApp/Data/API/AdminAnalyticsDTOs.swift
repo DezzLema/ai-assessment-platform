@@ -1,7 +1,8 @@
 import Foundation
 
-// MARK: - Статистика для экрана «Результаты» (/api/mobile/admin/stats)
+// Статистика для экрана результатов.
 
+// Ответ /api/mobile/admin/stats.
 struct AdminStatsDto: Decodable {
     let totals: AdminStatsTotalsDto
     let subjects: [AdminSubjectStatsDto]
@@ -46,9 +47,7 @@ struct AdminStudentStatsDto: Decodable, Identifiable {
     let lastAttemptAt: String?
 }
 
-/// Фильтры одновременно применяются к списку попыток и к статистике.
-/// Идентификаторы передаются на сервер внешними UUID, даты — в формате
-/// `yyyy-MM-dd`, который принимает правило `date` Laravel.
+// Фильтры идут и в список попыток, и в статистику. Даты передаются как yyyy-MM-dd.
 struct AdminResultsFilter: Equatable {
     var subjectId: UUID?
     var directionId: UUID?
@@ -85,6 +84,7 @@ struct AdminResultsFilter: Equatable {
         return items
     }
 
+    // Дата в формате yyyy-MM-dd.
     private static func dayString(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)

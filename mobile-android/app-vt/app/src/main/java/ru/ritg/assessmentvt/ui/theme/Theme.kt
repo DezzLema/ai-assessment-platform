@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-// Светлая тема
+// Светлая схема.
 private val LightColorScheme = lightColorScheme(
     primary = PrimaryBlue,
     onPrimary = Color.White,
@@ -26,10 +26,10 @@ private val LightColorScheme = lightColorScheme(
     error = Color(0xFFB00020)
 )
 
-// Темная тема
+// Тёмная схема.
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
-    onPrimary = DarkBackground, // Темный текст на светлых кнопках
+    onPrimary = DarkBackground, // тёмный текст на светлых кнопках
     secondary = DarkSecondaryLight,
     onSecondary = Color.White,
     background = DarkBackground,
@@ -40,6 +40,7 @@ private val DarkColorScheme = darkColorScheme(
     error = Color(0xFFCF6679)
 )
 
+// Оборачивает экран в MaterialTheme и подгоняет цвет статус-бара.
 @Composable
 fun AssessmentAppVtTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -47,7 +48,6 @@ fun AssessmentAppVtTheme(
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
 
-    // Настройка цвета статус-бара
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

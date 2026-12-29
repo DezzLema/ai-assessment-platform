@@ -34,7 +34,7 @@ import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import ru.ritg.assessmentritg.data.repository.UserAdminRepository
 import javax.inject.Singleton
 
-/** Коды моделей по умолчанию: локальных реализаций у них нет (см. provideAiModelRegistry). */
+// Коды моделей по умолчанию: локальных реализаций у них нет.
 private const val SERVER_GENERATION_MODEL = "server-generator"
 private const val SERVER_EVALUATION_MODEL = "server-evaluator"
 
@@ -42,11 +42,8 @@ private const val SERVER_EVALUATION_MODEL = "server-evaluator"
 @InstallIn(SingletonComponent::class)
 object AppModule {
 
-    /**
-     * Миграции 4 → 9 относятся к старым локальным таблицам. Они оставлены,
-     * чтобы устройства с любой прежней версией дошли до v10 без потери данных.
-     */
-
+    // Миграции 4 → 9 относятся к старым локальным таблицам.
+    // Оставлены, чтобы устройства с прежней версией дошли до v10 без потери данных.
     private val MIGRATION_4_5 = object : Migration(4, 5) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE `dialog_logs` ADD COLUMN `userId` INTEGER NOT NULL DEFAULT 0")
@@ -120,6 +117,7 @@ object AppModule {
         }
     }
 
+    // Создаёт локальную БД со всеми миграциями.
     @Provides
     @Singleton
     fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase {
@@ -145,7 +143,7 @@ object AppModule {
             .build()
     }
 
-    // --- DAO ---
+    // Доступ к таблицам
 
     @Provides
     fun provideDirectionDao(db: AppDatabase): DirectionDao = db.directionDao()
@@ -183,28 +181,33 @@ object AppModule {
     @Provides
     fun provideAuditDao(db: AppDatabase): AuditDao = db.auditDao()
 
-    // --- Инфраструктура ---
+    // Инфраструктура
 
+    // Сессия пользователя в DataStore.
     @Provides
     @Singleton
     fun provideSessionManager(@ApplicationContext context: Context): SessionManager =
         SessionManager(context)
 
+    // Хранилище материалов в каталоге приложения.
     @Provides
     @Singleton
     fun provideMaterialStorage(@ApplicationContext context: Context): MaterialStorage =
         MaterialStorage(context)
 
+    // Токен мобильной сессии.
     @Provides
     @Singleton
     fun provideTokenStore(@ApplicationContext context: Context): TokenStore =
         TokenStore(context)
 
+    // Сохранённые задания генерации.
     @Provides
     @Singleton
     fun provideGenerationJobStore(@ApplicationContext context: Context): GenerationJobStore =
         GenerationJobStore(context)
 
+    // Клиент мобильного API.
     @Provides
     @Singleton
     fun provideMobileApi(tokenStore: TokenStore): MobileApi =
@@ -214,19 +217,23 @@ object AppModule {
     @Singleton
     fun providePasswordHasher(): PasswordHasher = PasswordHasher()
 
+    // Сервис кодов подтверждения.
     @Provides
     @Singleton
     fun provideEmailVerificationService(accessDao: AccessDao): EmailVerificationService =
         EmailVerificationService(accessDao)
 
+    // Офлайн-отправитель кодов.
     @Provides
     @Singleton
     fun provideVerificationCodeSender(): VerificationCodeSender = LocalVerificationCodeSender()
 
+    // Репозиторий аудита.
     @Provides
     @Singleton
     fun provideAuditRepository(auditDao: AuditDao): AuditRepository = AuditRepository(auditDao)
 
+    // Репозиторий синхронизации с сервером.
     @Provides
     @Singleton
     fun provideMobileSyncRepository(
@@ -261,8 +268,9 @@ object AppModule {
         generationJobStore = generationJobStore
     )
 
-    // --- Репозитории ---
+    // Репозитории
 
+    // Репозиторий входа и регистрации.
     @Provides
     @Singleton
     fun provideAuthRepository(
@@ -285,6 +293,7 @@ object AppModule {
         mobileSync = mobileSync
     )
 
+    // Репозиторий управления пользователями.
     @Provides
     @Singleton
     fun provideUserAdminRepository(
@@ -299,6 +308,7 @@ object AppModule {
         mobileSync
     )
 
+    // Репозиторий прохождения тестов.
     @Provides
     @Singleton
     fun provideExamRepository(
@@ -319,6 +329,7 @@ object AppModule {
         mobileSync = mobileSync
     )
 
+    // Наполнение БД начальными данными.
     @Provides
     @Singleton
     fun provideDatabaseSeeder(
@@ -341,21 +352,16 @@ object AppModule {
         passwordHasher = passwordHasher
     )
 
+    // Готовность БД для первого экрана.
     @Provides
     @Singleton
     fun provideDatabaseBootstrap(seeder: DatabaseSeeder): DatabaseBootstrap =
         DatabaseBootstrap(seeder)
 
-    // --- ИИ ---
+    // ИИ
 
-    /**
-     * Модели для экрана настроек.
-     *
-     * Генерация вопросов и проверка ответов выполняются в облаке на сервере (ai-agent),
-     * поэтому локальных реализаций нет: в реестре только описания моделей. Рабочий список
-     * моделей приходит с сервера (`GET /api/mobile/ai`, bootstrap) и показывается на экране;
-     * реестр даёт подписи по умолчанию, пока сервер не ответил.
-     */
+    // Модели для экрана настроек.
+    // Генерация и проверка идут на сервере, в реестре только описания моделей.
     @Provides
     @Singleton
     fun provideAiModelRegistry(): AiModelRegistry = AiModelRegistry(
@@ -375,6 +381,7 @@ object AppModule {
         )
     )
 
+    // Репозиторий выбранных моделей.
     @Provides
     @Singleton
     fun provideAiSettingsRepository(aiDao: AiDao): AiSettingsRepository =

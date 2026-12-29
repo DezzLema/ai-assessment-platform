@@ -31,6 +31,7 @@ import ru.ritg.assessmentritg.utils.formatDateTime
 import ru.ritg.assessmentritg.utils.initialsOf
 import ru.ritg.assessmentritg.utils.pluralRu
 
+// Вкладка результатов: сводка, фильтры и разбор по студентам.
 @Composable
 fun AdminResultsTab(viewModel: AdminResultsViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
@@ -169,6 +170,7 @@ private sealed interface GroupedResults {
     data class ByStudent(val groups: List<StudentResults>) : GroupedResults
 }
 
+// Карточка сводки.
 @Composable
 private fun SummaryCard(summary: ResultsSummary) {
     Card(
@@ -213,6 +215,7 @@ private fun SummaryCard(summary: ResultsSummary) {
     }
 }
 
+// Одно значение сводки.
 @Composable
 private fun SummaryStat(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
@@ -230,6 +233,7 @@ private fun SummaryStat(label: String, value: String, modifier: Modifier = Modif
     }
 }
 
+// Переключатель группировки.
 @Composable
 private fun GroupByRow(
     selected: ResultsGroupBy,
@@ -251,6 +255,7 @@ private fun GroupByRow(
     }
 }
 
+// Фильтры по предмету и направлению.
 @Composable
 private fun FiltersRow(
     state: AdminResultsState,
@@ -280,6 +285,7 @@ private fun FiltersRow(
     }
 }
 
+// Выпадающий фильтр.
 @Composable
 private fun <T> FilterDropdownChip(
     label: String,
@@ -327,6 +333,7 @@ private fun <T> FilterDropdownChip(
     }
 }
 
+// Пустое состояние с подсказкой и сбросом фильтров.
 @Composable
 private fun EmptyState(hasFilters: Boolean, onReset: () -> Unit) {
     Column(
@@ -362,6 +369,7 @@ private fun EmptyState(hasFilters: Boolean, onReset: () -> Unit) {
     }
 }
 
+// Состояние ошибки с повтором.
 @Composable
 private fun ErrorState(message: String, onRetry: () -> Unit) {
     Column(
@@ -381,6 +389,7 @@ private fun ErrorState(message: String, onRetry: () -> Unit) {
     }
 }
 
+// Результаты по предмету.
 @Composable
 private fun SubjectResultCard(
     group: SubjectResults,
@@ -483,6 +492,7 @@ private fun SubjectResultCard(
     }
 }
 
+// Результаты по направлению.
 @Composable
 private fun DirectionResultCard(group: DirectionResults) {
     Card(
@@ -566,6 +576,7 @@ private fun DirectionResultCard(group: DirectionResults) {
     }
 }
 
+// Результаты по студенту.
 @Composable
 private fun StudentResultCard(
     group: StudentResults,
@@ -682,6 +693,7 @@ private fun StudentResultCard(
     }
 }
 
+// Метка «ожидает проверки».
 @Composable
 private fun ReviewPill() {
     Surface(
@@ -698,6 +710,7 @@ private fun ReviewPill() {
     }
 }
 
+// Бейдж оценки.
 @Composable
 internal fun GradeBadge(grade: Grade) {
     val color = gradeColor(grade)
@@ -715,6 +728,7 @@ internal fun GradeBadge(grade: Grade) {
     }
 }
 
+// Цвет оценки.
 internal fun gradeColor(grade: Grade): Color = when (grade) {
     Grade.EXCELLENT -> Color(0xFF2E7D32)
     Grade.GOOD -> Color(0xFF1565C0)

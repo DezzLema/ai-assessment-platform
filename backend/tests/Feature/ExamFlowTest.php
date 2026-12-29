@@ -25,14 +25,13 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/**
- * Контракт v2 (docs/exam-flow.md): набор вопросов, пропуски и возвраты,
- * серверные сроки и баллы, статистика, роли, выгрузка.
- */
+// Контракт v2 (docs/exam-flow.md): набор вопросов, пропуски и возвраты,
+// серверные сроки и баллы, статистика, роли, выгрузка.
 class ExamFlowTest extends TestCase
 {
     use RefreshDatabase;
 
+    // Отключаем троттлинг и CSRF, Origin ставим как у веба
     protected function setUp(): void
     {
         parent::setUp();
@@ -42,6 +41,7 @@ class ExamFlowTest extends TestCase
         $this->withHeader('Origin', 'http://localhost:3000');
     }
 
+    // Полный проход экзамена: пропуск, возврат, процент с сервера
     public function test_full_exam_flow_with_skip_return_and_server_percent(): void
     {
         $student = $this->createUser();
@@ -140,6 +140,7 @@ class ExamFlowTest extends TestCase
         ]);
     }
 
+    // Окно теста закрыто или ещё не открыто — старт запрещён
     public function test_start_is_rejected_when_window_is_not_open_or_closed(): void
     {
         $student = $this->createUser();
@@ -163,6 +164,7 @@ class ExamFlowTest extends TestCase
         $this->assertDatabaseCount('assessment_attempts', 0);
     }
 
+    // Без вопросов и материала старт невозможен
     public function test_start_fails_without_questions_and_material(): void
     {
         $student = $this->createUser();
@@ -174,6 +176,7 @@ class ExamFlowTest extends TestCase
             ->assertJsonPath('code', 'no_questions');
     }
 
+    // Лимит попыток соблюдается
     public function test_attempt_limit_is_enforced(): void
     {
         $student = $this->createUser();
@@ -197,6 +200,7 @@ class ExamFlowTest extends TestCase
         $this->assertDatabaseCount('assessment_attempts', 1);
     }
 
+    // Срок попытки не выходит за available_until
     public function test_expires_at_is_capped_by_available_until(): void
     {
         $student = $this->createUser();
@@ -215,6 +219,7 @@ class ExamFlowTest extends TestCase
         $this->assertSame($until->toIso8601ZuluString(), $response->json('data.expiresAt'));
     }
 
+    // Окно теста важнее закрытого окна предмета
     public function test_assessment_window_overrides_closed_subject_window(): void
     {
         $this->travelTo(now()->startOfSecond());
@@ -245,6 +250,7 @@ class ExamFlowTest extends TestCase
         );
     }
 
+    // Закрытое окно теста отклоняет старт при открытом предмете
     public function test_closed_assessment_window_is_rejected_even_when_subject_is_open(): void
     {
         $student = $this->createUser();
@@ -266,6 +272,7 @@ class ExamFlowTest extends TestCase
             ->assertJsonPath('code', 'window_closed');
     }
 
+    // Без своего окна тест берёт окно предмета
     public function test_assessment_without_window_falls_back_to_subject_window(): void
     {
         $student = $this->createUser();
@@ -287,6 +294,7 @@ class ExamFlowTest extends TestCase
             ->assertJsonPath('code', 'window_closed');
     }
 
+    // Начало теста перекрывает срок предмета
     public function test_assessment_start_bound_overrides_subject_deadline(): void
     {
         $student = $this->createUser();
@@ -308,6 +316,7 @@ class ExamFlowTest extends TestCase
             ->assertCreated();
     }
 
+    // Активная попытка продолжается, а не создаётся заново
     public function test_active_attempt_is_resumed_instead_of_created(): void
     {
         $student = $this->createUser();
@@ -327,6 +336,7 @@ class ExamFlowTest extends TestCase
         $this->assertDatabaseCount('assessment_attempts', 1);
     }
 
+    // Просроченная попытка не принимает ответы и закрывается при старте
     public function test_expired_attempt_cannot_be_answered_and_is_closed_on_next_start(): void
     {
         $student = $this->createUser();
@@ -370,6 +380,7 @@ class ExamFlowTest extends TestCase
         $this->assertDatabaseCount('assessment_attempts', 2);
     }
 
+    // Завершение после срока закрывает попытку как expired
     public function test_complete_after_deadline_closes_attempt_as_expired(): void
     {
         $student = $this->createUser();
@@ -397,6 +408,7 @@ class ExamFlowTest extends TestCase
         ]);
     }
 
+    // Студент не может отвечать в чужой попытке
     public function test_student_cannot_answer_foreign_attempt(): void
     {
         $owner = $this->createUser();
@@ -417,6 +429,7 @@ class ExamFlowTest extends TestCase
             ->assertNotFound();
     }
 
+    // Преподаватель видит чужую попытку, но отвечать в ней не может
     public function test_teacher_cannot_answer_someone_elses_attempt_but_can_view_it(): void
     {
         $owner = $this->createUser();
@@ -438,6 +451,7 @@ class ExamFlowTest extends TestCase
             ->assertForbidden();
     }
 
+    // Статистика отдаёт оговорённый набор полей
     public function test_stats_endpoint_has_contract_shape(): void
     {
         $admin = $this->createUser(User::ROLE_ADMIN);
@@ -544,6 +558,7 @@ class ExamFlowTest extends TestCase
             ->assertForbidden();
     }
 
+    // CSV-выгрузка только для админа и преподавателя
     public function test_csv_export_is_available_to_managers_only(): void
     {
         $admin = $this->createUser(User::ROLE_ADMIN);
@@ -572,6 +587,7 @@ class ExamFlowTest extends TestCase
             ->assertForbidden();
     }
 
+    // Список попыток поддерживает фильтры и мету страниц
     public function test_attempt_list_supports_filters_and_meta(): void
     {
         $admin = $this->createUser(User::ROLE_ADMIN);
@@ -604,6 +620,7 @@ class ExamFlowTest extends TestCase
             ->assertJsonPath('data.0.user_id', $first->id);
     }
 
+    // Преподаватель правит контент, но не предметы и пользователей
     public function test_teacher_can_manage_content_but_not_subjects_or_users(): void
     {
         Storage::fake('local');
@@ -725,6 +742,7 @@ class ExamFlowTest extends TestCase
             ->assertForbidden();
     }
 
+    // Админ создаёт предмет и пользователя
     public function test_admin_can_create_subject_and_user(): void
     {
         $admin = $this->createUser(User::ROLE_ADMIN);
@@ -759,6 +777,7 @@ class ExamFlowTest extends TestCase
         $this->assertSame('Обновлённый Студент', $created->fresh()->name);
     }
 
+    // Кто из студентов может скачать материал
     public function test_material_download_visibility_for_students(): void
     {
         Storage::fake('local');
@@ -786,6 +805,7 @@ class ExamFlowTest extends TestCase
             ->assertOk();
     }
 
+    // Пороги оценок по проценту
     public function test_grade_code_thresholds(): void
     {
         $service = app(AttemptScoringService::class);
@@ -799,9 +819,7 @@ class ExamFlowTest extends TestCase
         $this->assertSame('5', $service->gradeCode(95, 85));
     }
 
-    /**
-     * @param  array<string, mixed>  $overrides
-     */
+    // Пользователь с ролью
     private function createUser(string $role = User::ROLE_USER, array $overrides = []): User
     {
         $user = User::factory()->create($overrides);
@@ -814,9 +832,7 @@ class ExamFlowTest extends TestCase
         return $user->refresh();
     }
 
-    /**
-     * @param  array<string, mixed>  $overrides
-     */
+    // При ошибке во второй группе первая остаётся сохранённой
     public function test_generation_keeps_partial_results_when_later_group_fails(): void
     {
         config(['services.ai_agent.workers' => 1]);
@@ -888,6 +904,7 @@ class ExamFlowTest extends TestCase
         $this->assertStringContainsString('Часть вопросов не создана', (string) $job->error);
     }
 
+    // Пропущенные фрагменты добираются из резерва
     public function test_generation_brings_in_extra_chunks_when_model_skips_first_ones(): void
     {
         config(['services.ai_agent.workers' => 1]);
@@ -969,6 +986,7 @@ class ExamFlowTest extends TestCase
         $this->assertSame(1, $job->created_count);
     }
 
+    // Задачу генерации можно отменить из админки
     public function test_generation_job_can_be_cancelled_from_admin(): void
     {
         Queue::fake();
@@ -1001,6 +1019,7 @@ class ExamFlowTest extends TestCase
         $this->assertDatabaseCount('questions', 0);
     }
 
+    // Веб открывает попытку по внутреннему id
     public function test_web_attempt_opens_by_internal_id(): void
     {
         $student = $this->createUser();
@@ -1024,6 +1043,7 @@ class ExamFlowTest extends TestCase
             ->assertJsonCount(1, 'data.questions');
     }
 
+    // Предмет с настройками по умолчанию
     private function createSubject(array $overrides = []): Subject
     {
         return Subject::create(array_merge([
@@ -1039,6 +1059,7 @@ class ExamFlowTest extends TestCase
         ], $overrides))->refresh();
     }
 
+    // Тест для предмета
     private function createAssessment(Subject $subject, array $overrides = []): Assessment
     {
         return $subject->assessments()->create(array_merge([
@@ -1053,9 +1074,7 @@ class ExamFlowTest extends TestCase
         ], $overrides))->refresh();
     }
 
-    /**
-     * @param  list<string>  $points
-     */
+    // Вопрос с ключевыми пунктами для предмета
     private function addQuestion(
         Subject $subject,
         string $text,
@@ -1086,6 +1105,7 @@ class ExamFlowTest extends TestCase
         return $question;
     }
 
+    // Завершённая попытка с результатом
     private function finishedAttempt(
         User $user,
         Subject $subject,
@@ -1106,6 +1126,7 @@ class ExamFlowTest extends TestCase
         ]);
     }
 
+    // Материал предмета с файлом
     private function materialFor(Subject $subject, string $name): Material
     {
         $key = "materials/{$subject->external_id}/{$name}";
