@@ -59,19 +59,15 @@ docker compose -f compose.review.yaml ps
 | http://localhost:8000/api | API (JSON) |
 | http://localhost:8026 | Mailpit — перехваченные письма (коды подтверждения) |
 
-Вход администратора: `admin@ulstu.ru`. Пароль генерируется при первом запуске и печатается
-в логах бэкенда один раз:
+Вход администратора (при первом запуске сид создаёт обе учётные записи):
 
-```powershell
-docker compose -f compose.review.yaml logs backend | Select-String "Сгенерированный пароль"
-```
+- РИТГ: `admin@ritg.ru`, пароль `Admin12345`
+- ВТ: `admin@ulstu.ru`, пароль `Admin12345`
 
-```bash
-docker compose -f compose.review.yaml logs backend | grep "Сгенерированный пароль"
-```
-
-Свой пароль можно задать заранее: `MOBILE_FIRST_ADMIN_PASSWORD` в `.env` (только для первого
-создания администратора).
+База общая, поэтому любой из администраторов может войти на любой бренд. Пароль
+по умолчанию можно задать заранее в `.env` (`RITG_ADMIN_PASSWORD` /
+`MOBILE_FIRST_ADMIN_PASSWORD`) — он применится при создании учётной записи.
+Смените пароли после первого входа; сид не перезаписывает существующие пароли.
 
 Мобильное приложение из релиза (`app-debug.apk`) по умолчанию смотрит на заглушку
 `https://api.example.invalid`. Чтобы связать его с этим стендом, нужна сборка с
