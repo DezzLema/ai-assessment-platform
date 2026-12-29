@@ -206,6 +206,7 @@ struct VerifyRegistrationDto: Encodable {
     let passwordConfirmation: String
     let directionId: String?
     let deviceName: String
+    let consent: Bool
     let platform: String = "ios"
 
     // Создаёт запрос с подтверждением пароля.
@@ -215,7 +216,8 @@ struct VerifyRegistrationDto: Encodable {
         fullName: String,
         password: String,
         directionId: String?,
-        deviceName: String
+        deviceName: String,
+        consent: Bool
     ) {
         self.email = email
         self.code = code
@@ -224,6 +226,7 @@ struct VerifyRegistrationDto: Encodable {
         self.passwordConfirmation = password
         self.directionId = directionId
         self.deviceName = deviceName
+        self.consent = consent
     }
 
     enum CodingKeys: String, CodingKey {
@@ -234,6 +237,7 @@ struct VerifyRegistrationDto: Encodable {
         case passwordConfirmation = "password_confirmation"
         case directionId = "direction_id"
         case deviceName = "device_name"
+        case consent
         case platform
     }
 }

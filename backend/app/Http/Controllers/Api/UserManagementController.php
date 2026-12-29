@@ -24,9 +24,20 @@ class UserManagementController extends Controller
     {
         $this->ensureManager($request);
 
+        $search = trim((string) $request->query('search', ''));
+        $operator = User::query()->getConnection()->getDriverName() === 'pgsql' ? 'ILIKE' : 'LIKE';
+        $needle = '%'.$search.'%';
+
         $users = User::query()
             ->with('direction:id,name')
             ->whereNull('deleted_at')
+            ->when($search !== '', function ($query) use ($operator, $needle): void {
+                $query->where(function ($query) use ($operator, $needle): void {
+                    $query->whereRaw("name {$operator} ?", [$needle])
+                        ->orWhereRaw("email {$operator} ?", [$needle])
+                        ->orWhereRaw("role {$operator} ?", [$needle]);
+                });
+            })
             ->orderBy('name')
             ->get([
                 'id',

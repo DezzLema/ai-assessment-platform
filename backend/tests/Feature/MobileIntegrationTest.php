@@ -530,6 +530,7 @@ class MobileIntegrationTest extends TestCase
             'code' => $code,
             'password' => 'strong-password',
             'password_confirmation' => 'strong-password',
+            'consent' => true,
             'direction_id' => $direction->external_id,
         ])
             ->assertCreated()

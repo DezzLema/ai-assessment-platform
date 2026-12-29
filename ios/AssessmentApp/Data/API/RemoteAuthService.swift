@@ -13,7 +13,8 @@ protocol RemoteAuthCapable: AuthServiceProtocol, ProfileEditingCapable {
         email: String,
         password: String,
         code: String,
-        directionId: UUID?
+        directionId: UUID?,
+        consent: Bool
     ) async throws -> UserProfile
     // Загружает профиль текущего пользователя.
     func fetchCurrentUser() async throws -> UserProfile
@@ -94,7 +95,8 @@ final class RemoteAuthService: RemoteAuthCapable {
         email: String,
         password: String,
         code: String,
-        directionId: UUID?
+        directionId: UUID?,
+        consent: Bool
     ) async throws -> UserProfile {
         let payload = VerifyRegistrationDto(
             email: email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
@@ -102,7 +104,8 @@ final class RemoteAuthService: RemoteAuthCapable {
             fullName: fullName.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
             directionId: directionId?.uuidString,
-            deviceName: deviceName
+            deviceName: deviceName,
+            consent: consent
         )
 
         let response: APIEnvelope<AuthDataDto> = try await api.request(

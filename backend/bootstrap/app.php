@@ -26,8 +26,18 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Стоим за Caddy, доверяем заголовкам прокси, чтобы route() и cookie видели верные схему и хост
         $middleware->trustProxies(at: '*');
+
+        // API не должен искать веб-маршрут login при отсутствии Accept.
+        $middleware->redirectGuestsTo(
+            static fn ($request) => $request->is('api/*') ? null : '/'
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Для API всегда отвечаем JSON, даже если клиент не прислал Accept.
+        $exceptions->shouldRenderJsonWhen(
+            static fn ($request, $error) => $request->is('api/*') || $request->expectsJson()
+        );
+
         // Ошибки API для веба и мобильных клиентов. Мобильным отдаём details,
         // вебу errors при 422. Технические подробности уходят в лог.
         $logApiError = static function ($request, int $status, string $code, string $kind): void {

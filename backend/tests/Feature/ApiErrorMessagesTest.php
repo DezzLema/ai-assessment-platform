@@ -34,6 +34,20 @@ class ApiErrorMessagesTest extends TestCase
             ->assertJsonPath('message', 'Требуется вход в систему.');
     }
 
+    // Без заголовка Accept API всё равно отвечает JSON, а не 500
+    public function test_api_returns_json_401_without_accept_header(): void
+    {
+        $this->get('/api/mobile/me')
+            ->assertUnauthorized()
+            ->assertJsonPath('code', 'unauthenticated')
+            ->assertJsonPath('message', 'Требуется вход в систему.');
+
+        $this->get('/api/admin/users')
+            ->assertUnauthorized()
+            ->assertJsonPath('code', 'unauthenticated')
+            ->assertJsonPath('message', 'Требуется вход в систему.');
+    }
+
     // 404 в вебе на русском
     public function test_web_not_found_error_is_russian(): void
     {

@@ -23,9 +23,9 @@ struct AuthView: View {
         case password
     }
 
-    // Для ВТ согласие на ПДн обязательно, для РИТГ нет.
+    // Согласие на обработку ПДн обязательно на обеих площадках.
     private var consentRequired: Bool {
-        themeManager.currentBrand == .vtDepartment
+        true
     }
 
     // Можно ли отправить регистрацию.

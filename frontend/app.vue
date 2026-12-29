@@ -2733,6 +2733,7 @@ async function verifyRegistration() {
       code: registrationForm.code,
       password: registrationForm.password,
       password_confirmation: registrationForm.password_confirmation,
+      consent: registrationForm.consent,
     }
 
     if (registrationForm.direction_id) {

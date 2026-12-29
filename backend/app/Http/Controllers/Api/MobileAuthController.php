@@ -191,17 +191,24 @@ class MobileAuthController extends Controller
             'full_name' => ['required', 'string', 'min:3', 'max:300'],
             'email' => ['required', 'email', 'max:320'],
             'code' => ['required', 'digits:6'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password' => ['required', 'string', 'min:8'],
+            'password_confirmation' => ['required', 'string', 'same:password'],
+            'consent' => ['accepted'],
             'direction_id' => ['nullable', 'uuid'],
             'direction_code' => ['nullable', 'string', 'max:50'],
             'device_name' => ['nullable', 'string', 'max:100'],
+        ], [], [
+            'consent' => 'согласие на обработку персональных данных',
         ]);
 
         $email = strtolower(trim($validated['email']));
 
         $result = DB::transaction(function () use ($validated, $email): array {
             if (User::where('email', $email)->exists()) {
-                return ['error' => 'Пользователь с такой почтой уже зарегистрирован.'];
+                return [
+                    'error' => 'Пользователь с такой почтой уже зарегистрирован.',
+                    'field' => 'email',
+                ];
             }
 
             $verification = EmailVerificationCode::where('email', $email)
@@ -213,16 +220,15 @@ class MobileAuthController extends Controller
             }
 
             if ($verification->attempts >= 5) {
-                $verification->delete();
-
-                return ['error' => 'Превышено число попыток. Запросите новый код.'];
+                return ['error' => 'Превышено число попыток ввода кода. Запросите новый код.'];
             }
 
             if (! Hash::check($validated['code'], $verification->code_hash)) {
-                $verification->increment('attempts');
+                $verification->attempts = (int) $verification->attempts + 1;
+                $verification->save();
 
                 if ($verification->attempts >= 5) {
-                    $verification->delete();
+                    return ['error' => 'Превышено число попыток ввода кода. Запросите новый код.'];
                 }
 
                 return ['error' => 'Неверный код подтверждения.'];
@@ -238,7 +244,7 @@ class MobileAuthController extends Controller
                     : null);
 
             if (($direction !== null || $directionCode !== null) && $directionModel === null) {
-                return ['error' => 'Направление не найдено.'];
+                return ['error' => 'Направление не найдено.', 'field' => 'direction_id'];
             }
 
             $user = new User;
@@ -250,6 +256,7 @@ class MobileAuthController extends Controller
                 'role' => User::ROLE_USER,
                 'status' => User::STATUS_ACTIVE,
                 'email_verified_at' => now(),
+                'personal_data_consent_at' => now(),
             ]);
             $user->save();
 
@@ -263,8 +270,10 @@ class MobileAuthController extends Controller
         });
 
         if (isset($result['error'])) {
+            $field = $result['field'] ?? 'code';
+
             throw ValidationException::withMessages([
-                'code' => [$result['error']],
+                $field => [$result['error']],
             ]);
         }
 

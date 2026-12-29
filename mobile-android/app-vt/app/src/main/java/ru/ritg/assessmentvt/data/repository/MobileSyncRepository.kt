@@ -167,7 +167,8 @@ class MobileSyncRepository(
         email: String,
         code: String,
         password: String,
-        directionId: String?
+        directionId: String?,
+        consent: Boolean
     ): RemoteResult<UserEntity> =
         try {
             val directionCode = directionId?.let { directionDao.getById(it)?.code }
@@ -178,6 +179,7 @@ class MobileSyncRepository(
                     put("code", code.trim())
                     put("password", password)
                     put("password_confirmation", password)
+                    put("consent", consent)
                     put("device_name", "Android")
                     if (directionCode != null) {
                         put("direction_code", directionCode)

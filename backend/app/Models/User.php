@@ -36,6 +36,7 @@ class User extends Authenticatable
         'email',
         'password',
         'direction_id',
+        'personal_data_consent_at',
     ];
 
     /**
@@ -53,6 +54,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'personal_data_consent_at' => 'datetime',
             'last_login_at' => 'datetime',
             'password_changed_at' => 'datetime',
             'locked_until' => 'datetime',

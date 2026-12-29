@@ -81,23 +81,35 @@ class RegistrationController extends Controller
                 'code' => $request->input('code'),
                 'password' => $request->input('password'),
                 'password_confirmation' => $request->input('password_confirmation'),
+                'consent' => $request->input('consent'),
                 'direction_id' => $request->input('direction_id'),
                 'direction_code' => $request->input('direction_code'),
             ],
             [
-                'name' => ['required', 'string', 'max:255'],
+                'name' => ['required', 'string', 'min:3', 'max:255'],
                 'email' => ['required', 'email', 'max:255'],
                 'code' => ['required', 'digits:6'],
-                'password' => ['required', 'string', 'min:8', 'confirmed'],
+                'password' => ['required', 'string', 'min:8'],
+                'password_confirmation' => ['required', 'string', 'same:password'],
+                'consent' => ['accepted'],
                 // UUID из мобильного справочника или id старой формы.
                 'direction_id' => ['nullable'],
                 'direction_code' => ['nullable', 'string', 'max:50'],
+            ],
+            [],
+            [
+                'name' => 'ФИО',
+                'password_confirmation' => 'подтверждение пароля',
+                'consent' => 'согласие на обработку персональных данных',
             ]
         )->validate();
 
         $result = DB::transaction(function () use ($validated): array {
             if (User::where('email', $validated['email'])->exists()) {
-                return ['error' => 'Пользователь с такой почтой уже зарегистрирован.'];
+                return [
+                    'error' => 'Пользователь с такой почтой уже зарегистрирован.',
+                    'field' => 'email',
+                ];
             }
 
             $verification = EmailVerificationCode::where('email', $validated['email'])
@@ -109,16 +121,15 @@ class RegistrationController extends Controller
             }
 
             if ($verification->attempts >= 5) {
-                $verification->delete();
-
-                return ['error' => 'Превышено число попыток. Запросите новый код.'];
+                return ['error' => 'Превышено число попыток ввода кода. Запросите новый код.'];
             }
 
             if (! Hash::check($validated['code'], $verification->code_hash)) {
-                $verification->increment('attempts');
+                $verification->attempts = (int) $verification->attempts + 1;
+                $verification->save();
 
                 if ($verification->attempts >= 5) {
-                    $verification->delete();
+                    return ['error' => 'Превышено число попыток ввода кода. Запросите новый код.'];
                 }
 
                 return ['error' => 'Неверный код подтверждения.'];
@@ -143,6 +154,7 @@ class RegistrationController extends Controller
                 'email' => $validated['email'],
                 'password' => $validated['password'],
                 'direction_id' => $direction?->id,
+                'personal_data_consent_at' => now(),
             ]);
 
             $user->refresh();

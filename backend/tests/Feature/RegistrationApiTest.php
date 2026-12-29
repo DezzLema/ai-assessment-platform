@@ -44,6 +44,7 @@ class RegistrationApiTest extends TestCase
             'code' => '123456',
             'password' => 'strong-password',
             'password_confirmation' => 'strong-password',
+            'consent' => true,
             'role' => User::ROLE_ADMIN,
         ])
             ->assertCreated()
@@ -53,6 +54,7 @@ class RegistrationApiTest extends TestCase
         $user = User::where('email', 'new-user@example.test')->firstOrFail();
 
         $this->assertNotNull($user->email_verified_at);
+        $this->assertNotNull($user->personal_data_consent_at);
         $this->assertSame(User::ROLE_USER, $user->role);
 
         $this->assertDatabaseMissing('email_verification_codes', [
@@ -77,6 +79,7 @@ class RegistrationApiTest extends TestCase
             'code' => '654321',
             'password' => 'strong-password',
             'password_confirmation' => 'strong-password',
+            'consent' => true,
         ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('code');
@@ -108,6 +111,7 @@ class RegistrationApiTest extends TestCase
             'code' => '123456',
             'password' => 'strong-password',
             'password_confirmation' => 'strong-password',
+            'consent' => true,
         ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('code');
@@ -141,6 +145,7 @@ class RegistrationApiTest extends TestCase
             'code' => '123456',
             'password' => 'strong-password',
             'password_confirmation' => 'strong-password',
+            'consent' => true,
             'direction_id' => $direction->external_id,
         ])
             ->assertCreated()
@@ -166,6 +171,7 @@ class RegistrationApiTest extends TestCase
             'code' => '654321',
             'password' => 'strong-password',
             'password_confirmation' => 'strong-password',
+            'consent' => true,
             'direction_code' => '09.03.01',
         ])
             ->assertCreated()
@@ -189,6 +195,7 @@ class RegistrationApiTest extends TestCase
             'code' => '123456',
             'password' => 'strong-password',
             'password_confirmation' => 'strong-password',
+            'consent' => true,
             'direction_id' => (string) Str::uuid(),
         ])
             ->assertUnprocessable()
@@ -222,8 +229,99 @@ class RegistrationApiTest extends TestCase
         ])->assertTooManyRequests();
     }
 
-    // После пяти неверных попыток код удаляется
-    public function test_verification_code_is_deleted_after_five_wrong_attempts(): void
+    // Слишком короткое имя отклоняется, как и в админском store
+    public function test_registration_rejects_too_short_name(): void
+    {
+        EmailVerificationCode::create([
+            'email' => 'short-name@example.test',
+            'code_hash' => Hash::make('123456'),
+            'expires_at' => now()->addMinutes(10),
+            'last_sent_at' => now(),
+            'attempts' => 0,
+        ]);
+
+        $this->postJson('/api/register/verify', [
+            'name' => 'А',
+            'email' => 'short-name@example.test',
+            'code' => '123456',
+            'password' => 'strong-password',
+            'password_confirmation' => 'strong-password',
+            'consent' => true,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('name');
+    }
+
+    // Ошибка несовпадения паролей приходит на поле подтверждения
+    public function test_password_mismatch_is_reported_on_confirmation_field(): void
+    {
+        EmailVerificationCode::create([
+            'email' => 'password-mismatch@example.test',
+            'code_hash' => Hash::make('123456'),
+            'expires_at' => now()->addMinutes(10),
+            'last_sent_at' => now(),
+            'attempts' => 0,
+        ]);
+
+        $this->postJson('/api/register/verify', [
+            'name' => 'Тестовый Пользователь',
+            'email' => 'password-mismatch@example.test',
+            'code' => '123456',
+            'password' => 'strong-password',
+            'password_confirmation' => 'another-password',
+            'consent' => true,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('password_confirmation')
+            ->assertJsonMissingValidationErrors('password');
+    }
+
+    // Без согласия на обработку ПДн аккаунт не создаётся
+    public function test_registration_requires_personal_data_consent(): void
+    {
+        EmailVerificationCode::create([
+            'email' => 'no-consent@example.test',
+            'code_hash' => Hash::make('123456'),
+            'expires_at' => now()->addMinutes(10),
+            'last_sent_at' => now(),
+            'attempts' => 0,
+        ]);
+
+        $this->postJson('/api/register/verify', [
+            'name' => 'Тестовый Пользователь',
+            'email' => 'no-consent@example.test',
+            'code' => '123456',
+            'password' => 'strong-password',
+            'password_confirmation' => 'strong-password',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('consent');
+
+        $this->assertDatabaseMissing('users', [
+            'email' => 'no-consent@example.test',
+        ]);
+    }
+
+    // Занятая почта даёт ошибку в том же ключе, что и request-code
+    public function test_registration_reports_taken_email_on_email_field(): void
+    {
+        User::factory()->create(['email' => 'taken@example.test']);
+
+        $this->postJson('/api/register/verify', [
+            'name' => 'Тестовый Пользователь',
+            'email' => 'taken@example.test',
+            'code' => '123456',
+            'password' => 'strong-password',
+            'password_confirmation' => 'strong-password',
+            'consent' => true,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('email')
+            ->assertJsonMissingValidationErrors('code');
+    }
+
+    // После пяти неверных попыток код блокируется до нового запроса
+    public function test_verification_code_blocks_after_five_wrong_attempts(): void
     {
         EmailVerificationCode::create([
             'email' => 'five-attempts@example.test',
@@ -234,17 +332,47 @@ class RegistrationApiTest extends TestCase
         ]);
 
         for ($attempt = 1; $attempt <= 5; $attempt++) {
-            $this->postJson('/api/register/verify', [
+            $response = $this->postJson('/api/register/verify', [
                 'name' => 'Тестовый Пользователь',
                 'email' => 'five-attempts@example.test',
                 'code' => '654321',
                 'password' => 'strong-password',
                 'password_confirmation' => 'strong-password',
-            ])->assertUnprocessable();
+                'consent' => true,
+            ]);
+
+            $response
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('code');
+
+            if ($attempt < 5) {
+                $response->assertJsonPath('errors.code.0', 'Неверный код подтверждения.');
+            } else {
+                $response->assertJsonPath(
+                    'errors.code.0',
+                    'Превышено число попыток ввода кода. Запросите новый код.'
+                );
+            }
         }
 
-        $this->assertDatabaseMissing('email_verification_codes', [
+        $this->assertDatabaseHas('email_verification_codes', [
             'email' => 'five-attempts@example.test',
+            'attempts' => 5,
         ]);
+
+        // Повторная попытка тоже получает понятное сообщение, а не «код не найден».
+        $this->postJson('/api/register/verify', [
+            'name' => 'Тестовый Пользователь',
+            'email' => 'five-attempts@example.test',
+            'code' => '654321',
+            'password' => 'strong-password',
+            'password_confirmation' => 'strong-password',
+            'consent' => true,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonPath(
+                'errors.code.0',
+                'Превышено число попыток ввода кода. Запросите новый код.'
+            );
     }
 }

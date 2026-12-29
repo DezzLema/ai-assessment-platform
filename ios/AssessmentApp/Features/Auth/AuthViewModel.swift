@@ -251,7 +251,7 @@ final class AuthViewModel: ObservableObject {
             pendingEmail = cleanEmail
             pendingPassword = password
             pendingDirectionId = directionId
-            // Для ВТ согласие уже проверено, для РИТГ оно необязательно.
+            // Согласие проверено на форме и уходит на сервер при подтверждении кода.
             pendingConsent = consent
             debugVerificationCode = debugCode
             isAwaitingVerification = true
@@ -277,7 +277,8 @@ final class AuthViewModel: ObservableObject {
                 email: pendingEmail,
                 password: pendingPassword,
                 code: cleanCode,
-                directionId: pendingDirectionId
+                directionId: pendingDirectionId,
+                consent: pendingConsent
             )
             currentUser = user
             isAwaitingVerification = false

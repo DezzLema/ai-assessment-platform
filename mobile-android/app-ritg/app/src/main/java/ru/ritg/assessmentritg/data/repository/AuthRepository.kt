@@ -60,7 +60,8 @@ class AuthRepository(
         val email: String,
         val fullName: String,
         val password: String,
-        val directionId: String?
+        val directionId: String?,
+        val consentToPersonalData: Boolean
     )
 
     /** Данные между запросом кода и подтверждением: сервер создаёт аккаунт на verify. */
@@ -161,7 +162,8 @@ class AuthRepository(
             email = normalized,
             fullName = name,
             password = password,
-            directionId = directionId
+            directionId = directionId,
+            consentToPersonalData = consentToPersonalData
         )
 
         // Регистрация на сервере: аккаунт сразу общий с веб-версией.
@@ -279,7 +281,8 @@ class AuthRepository(
                     email = normalized,
                     code = code,
                     password = pending.password,
-                    directionId = pending.directionId
+                    directionId = pending.directionId,
+                    consent = pending.consentToPersonalData
                 )
             ) {
                 is RemoteResult.Success -> {

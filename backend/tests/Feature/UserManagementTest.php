@@ -23,6 +23,32 @@ class UserManagementTest extends TestCase
             ->assertJsonMissingPath('data.0.password');
     }
 
+    // Поиск по списку фильтрует имя и почту
+    public function test_admin_can_search_users_by_name_or_email(): void
+    {
+        $admin = $this->createUserWithRole(User::ROLE_ADMIN);
+        User::factory()->create([
+            'name' => 'Иванов Иван',
+            'email' => 'ivanov@example.test',
+        ]);
+        User::factory()->create([
+            'name' => 'Петров Пётр',
+            'email' => 'petrov@example.test',
+        ]);
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/users?search=ivanov')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.email', 'ivanov@example.test');
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/users?search=Петров')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'Петров Пётр');
+    }
+
     // В списке видны признаки защищённого админа
     public function test_admin_sees_protection_flags_in_user_list(): void
     {
