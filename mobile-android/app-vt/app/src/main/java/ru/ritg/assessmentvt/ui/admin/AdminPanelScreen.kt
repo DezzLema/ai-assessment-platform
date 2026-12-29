@@ -50,9 +50,8 @@ fun AdminPanelScreen(
     // сервер такие действия отклонит, поэтому UI их не предлагает.
     val tabs = remember(isAdmin) {
         if (isAdmin) {
-            listOf("Пользователи", "Предметы", "Вопросы", "Результаты", "ИИ")
+            listOf("Пользователи", "Предметы", "Вопросы", "Результаты")
         } else {
-            // Раздел ИИ — только для администратора.
             listOf("Предметы", "Вопросы", "Результаты")
         }
     }
@@ -145,7 +144,6 @@ fun AdminPanelScreen(
                 )
                 "Вопросы" -> QuestionsTab(subjects, viewModel)
                 "Результаты" -> AdminResultsTab()
-                "ИИ" -> if (isAdmin) AiSettingsTab()
             }
         }
     }

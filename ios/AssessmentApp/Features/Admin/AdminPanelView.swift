@@ -9,7 +9,6 @@ enum AdminSection: String, CaseIterable, Identifiable {
     case subjects
     case questions
     case results
-    case ai
 
     var id: String { rawValue }
 
@@ -19,7 +18,6 @@ enum AdminSection: String, CaseIterable, Identifiable {
         case .subjects: return "Предметы"
         case .questions: return "Вопросы"
         case .results: return "Результаты"
-        case .ai: return "ИИ"
         }
     }
 
@@ -29,7 +27,6 @@ enum AdminSection: String, CaseIterable, Identifiable {
         case .subjects: return "book"
         case .questions: return "list.bullet.rectangle.portrait"
         case .results: return "chart.bar"
-        case .ai: return "sparkles"
         }
     }
 }
@@ -100,8 +97,6 @@ struct AdminPanelView: View {
                     questionsTab
                 case .results:
                     resultsList
-                case .ai:
-                    aiSettingsTab
                 }
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
@@ -129,16 +124,8 @@ struct AdminPanelView: View {
                 }
             }
             .task {
-                await adminVM.loadAllData(includeUsers: isAdmin, includeAi: isAdmin)
+                await adminVM.loadAllData(includeUsers: isAdmin)
                 loadDirections()
-                if selectedSection == .ai {
-                    await adminVM.reloadAiModels()
-                }
-            }
-            .onChange(of: selectedSection) { _, section in
-                if section == .ai {
-                    Task { await adminVM.reloadAiModels() }
-                }
             }
             .sheet(isPresented: $showResultsFilterSheet) {
                 ResultsFilterSheet(adminVM: adminVM)
@@ -255,7 +242,7 @@ struct AdminPanelView: View {
             .padding(16)
         }
         .refreshable {
-            await adminVM.loadAllData(includeUsers: isAdmin, includeAi: isAdmin)
+            await adminVM.loadAllData(includeUsers: isAdmin)
         }
     }
 
@@ -526,7 +513,7 @@ struct AdminPanelView: View {
             .padding(16)
         }
         .refreshable {
-            await adminVM.loadAllData(includeUsers: isAdmin, includeAi: isAdmin)
+            await adminVM.loadAllData(includeUsers: isAdmin)
         }
     }
 
@@ -663,187 +650,6 @@ struct AdminPanelView: View {
         AdminQuestionsTabView(adminVM: adminVM)
     }
 
-    // Настройки моделей ИИ.
-    private var aiSettingsTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Настройки ИИ")
-                        .font(.system(size: 18, weight: .bold))
-                    Text("Модели для генерации вопросов и проверки ответов")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                aiModelCard(
-                    title: "Генерация вопросов",
-                    subtitle: "Создаёт вопросы по прикреплённым материалам теста",
-                    selection: $adminVM.selectedGenerationModelCode,
-                    identifier: "ai-generation-model-picker"
-                )
-
-                aiModelCard(
-                    title: "Проверка ответов",
-                    subtitle: "Проверяет ответы студента после завершения теста",
-                    selection: $adminVM.selectedGradingModelCode,
-                    identifier: "ai-grading-model-picker"
-                )
-
-                Button {
-                    Task { await adminVM.reloadAiModels() }
-                } label: {
-                    HStack {
-                        if adminVM.isLoadingAiModels {
-                            ProgressView()
-                        }
-                        Text("Обновить список")
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(adminVM.isLoadingAiModels)
-                .accessibilityIdentifier("ai-reload-models-button")
-
-                aiApiKeyStatus
-
-                Button {
-                    Task { await adminVM.saveAiConfiguration() }
-                } label: {
-                    Text("Сохранить настройки ИИ")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(adminVM.isSavingSubjectSettings)
-                .accessibilityIdentifier("ai-save-button")
-
-                if let model = adminVM.availableModelInfos.first {
-                    Text("\(model.provider ?? "—") · \(model.modelKey ?? model.code)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 4)
-                }
-            }
-            .padding(16)
-        }
-        .refreshable {
-            await adminVM.reloadAiModels()
-        }
-    }
-
-    // Карточка выбора модели.
-    private func aiModelCard(
-        title: String,
-        subtitle: String,
-        selection: Binding<String>,
-        identifier: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.headline)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Menu {
-                if adminVM.availableModels.isEmpty {
-                    Text("Список моделей пуст")
-                } else {
-                    ForEach(adminVM.availableModels, id: \.self) { code in
-                        Button {
-                            selection.wrappedValue = code
-                        } label: {
-                            if code == selection.wrappedValue {
-                                Label(aiModelLabel(for: code), systemImage: "checkmark")
-                            } else {
-                                Text(aiModelLabel(for: code))
-                            }
-                        }
-                    }
-                }
-            } label: {
-                HStack {
-                    Text(
-                        selection.wrappedValue.isEmpty
-                            ? "Выберите модель"
-                            : aiModelLabel(for: selection.wrappedValue)
-                    )
-                    .font(.subheadline)
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.caption)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color(.tertiarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            }
-            .accessibilityIdentifier(identifier)
-
-            Text(selectedModelDescription(for: selection.wrappedValue))
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-    }
-
-    // Провайдер и ключ выбранной модели.
-    private func selectedModelDescription(for code: String) -> String {
-        guard let model = adminVM.availableModelInfos.first(where: { $0.code == code }) else {
-            return code.isEmpty ? "Модель не выбрана" : code
-        }
-        let provider = model.provider ?? "—"
-        let key = model.modelKey ?? model.code
-        return "\(provider) · \(key)"
-    }
-
-    // Статус API-ключа.
-    private var aiApiKeyStatus: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("API-ключ облачной модели")
-                .font(.headline)
-
-            HStack(spacing: 8) {
-                Image(systemName: adminVM.aiHasApiKey ? "checkmark.seal.fill" : "key.slash")
-                    .foregroundStyle(adminVM.aiHasApiKey ? .green : .secondary)
-                Text(aiApiKeyStatusText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Text("Ключ задаётся в файле .env на сервере (LLM_API_KEY) и вводится не здесь.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-    }
-    // Название модели и её ключ.
-    private func aiModelLabel(for code: String) -> String {
-        guard let model = adminVM.availableModelInfos.first(where: { $0.code == code }) else {
-            return code
-        }
-        guard let modelKey = model.modelKey, !modelKey.isEmpty else {
-            return model.displayName
-        }
-        return "\(model.displayName) · \(modelKey)"
-    }
-
-    // Текст статуса ключа.
-    private var aiApiKeyStatusText: String {
-        if adminVM.aiHasApiKey {
-            if let hint = adminVM.aiApiKeyHint, !hint.isEmpty {
-                return "Ключ задан в .env: \(hint)"
-            }
-            return "Ключ задан в .env."
-        }
-        return "Ключ не задан: укажите LLM_API_KEY в .env и перезапустите сервер."
-    }
     // Результаты и попытки.
     private var resultsList: some View {
         List {

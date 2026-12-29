@@ -259,7 +259,7 @@ final class AdminViewModel: ObservableObject {
     }
 
     // Загружает предметы, результаты и пользователей.
-    func loadAllData(includeUsers: Bool = true, includeAi: Bool = true) async {
+    func loadAllData(includeUsers: Bool = true, includeAi: Bool = false) async {
         isLoading = true
         errorMessage = nil
 

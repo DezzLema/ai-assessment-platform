@@ -104,9 +104,6 @@ const syncError = ref('')
 const adminSubjects = ref([])
 const adminUsers = ref([])
 const adminDirections = ref([])
-const adminAi = ref({ models: [], settings: [] })
-const aiStatus = ref('')
-const aiError = ref('')
 const adminQuestions = ref([])
 const adminMaterials = ref([])
 const questionsSubjectId = ref('')
@@ -144,7 +141,6 @@ const PERSISTED_SECTIONS = [
   'admin-users',
   'admin-subjects',
   'admin-questions',
-  'ai',
 ]
 const screen = ref('home')
 const profile = ref(null)
@@ -343,23 +339,6 @@ const userEditForm = reactive({
   direction_id: '',
 })
 
-const aiForm = reactive({
-  generationModelCode: '',
-  evaluationModelCode: '',
-})
-
-const aiGenerationModel = computed(() => {
-  const models = adminAi.value.models || []
-
-  return models.find((model) => model.code === aiForm.generationModelCode) || models[0] || null
-})
-
-const aiEvaluationModel = computed(() => {
-  const models = adminAi.value.models || []
-
-  return models.find((model) => model.code === aiForm.evaluationModelCode) || models[0] || null
-})
-
 const questionsSubjectName = computed(() => {
   const subject = (adminSubjects.value || []).find((item) => item.external_id === questionsSubjectId.value)
 
@@ -541,16 +520,6 @@ function getErrorMessage(error) {
   return 'Не удалось выполнить действие. Попробуйте ещё раз.'
 }
 
-// Отдельное сообщение для сетевой ошибки ai-agent.
-function aiRequestErrorMessage(error) {
-  const isNetworkError = !errorStatus(error) &&
-    (error?.name === 'FetchError' || error?.name === 'TypeError')
-
-  return isNetworkError
-    ? 'Нет связи с сервером. Проверьте подключение и повторите.'
-    : getErrorMessage(error)
-}
-
 // Загрузка данных.
 // Приводит тест с сервера к форме, с которой работает клиент.
 function normalizeAssessment(raw) {
@@ -678,10 +647,12 @@ const questionsAssessment = computed(() => {
     || defaultAssessmentFor(findAdminSubject(questionsSubjectId.value))
 })
 
-// Переключает тест и перечитывает вопросы.
-function selectQuestionsAssessment(assessmentId) {
-  questionsAssessmentId.value = assessmentId || ''
-  loadQuestions(questionsSubjectId.value, { assessmentId: questionsAssessmentId.value || null })
+// Открывает банк вопросов выбранного теста.
+function openQuestionsFor(subject, assessment) {
+  questionsSubjectId.value = subject.external_id
+  questionsAssessmentId.value = assessment?.id || ''
+  questionsDialogOpen.value = true
+  loadQuestions(subject.external_id, { assessmentId: assessment?.id || null })
 }
 
 // Возвращает форму теста в исходное состояние.
@@ -898,69 +869,22 @@ async function loadAdminUsers({ silent = false } = {}) {
   }
 }
 
-// Загружает направления и настройки ИИ.
-async function loadAdminExtras({ syncForm = true, silent = false } = {}) {
+// Загружает направления для форм.
+async function loadAdminExtras({ silent = false } = {}) {
   if (!isManager.value) {
-    adminAi.value = { models: [], settings: [] }
     adminDirections.value = []
-    aiError.value = ''
     return true
   }
-
-  // Настройки ИИ — только администратор. Преподавателю нужны лишь
-  // направления для формы предмета, поэтому /api/mobile/ai не запрашиваем.
-  if (!isAdmin.value) {
-    adminAi.value = { models: [], settings: [] }
-    aiForm.generationModelCode = ''
-    aiForm.evaluationModelCode = ''
-    aiError.value = ''
-  }
-
-  // Ошибка прошлой загрузки не должна висеть после успешной синхронизации.
-  aiError.value = ''
 
   try {
-    const requests = [apiRequest('/api/directions')]
-
-    if (isAdmin.value) requests.push(apiRequest('/api/mobile/ai'))
-
-    const [directionsResult, ai] = await Promise.all(requests)
-
+    const directionsResult = await apiRequest('/api/directions')
     adminDirections.value = directionsResult.data
-
-    if (ai) {
-      adminAi.value = ai.data
-
-      if (syncForm) {
-        syncAiModelFields(ai.data)
-      }
-    }
-
     return true
   } catch (error) {
-    // Фоновое обновление не должно затирать экран и не спамит алертом:
-    // последние успешные данные остаются, показывается тихая подсказка.
+    // Фоновое обновление не должно затирать экран и не спамит алертом.
     if (!silent) errorMessage.value = getErrorMessage(error)
     return false
   }
-}
-
-// Подставляет выбранные модели в форму.
-function syncAiModelFields(data) {
-  const generation = data.settings?.find((item) => item.purpose === 'generation')
-  const evaluation = data.settings?.find((item) => item.purpose === 'evaluation')
-
-  aiForm.generationModelCode = generation?.modelCode || ''
-  aiForm.evaluationModelCode = evaluation?.modelCode || ''
-}
-
-// Подпись модели для списка.
-function aiModelDescription(model) {
-  if (!model) return ''
-
-  return model.description ||
-    [model.provider, model.modelKey].filter(Boolean).join(' · ') ||
-    'Модель на сервере'
 }
 
 // Публичный справочник направлений: мобильный маршрут отдаёт UUID,
@@ -2417,48 +2341,6 @@ async function saveUserEdit(account) {
   }
 }
 
-// Сохраняет выбранную модель на сервере.
-async function saveAiModel(purpose, event) {
-  if (!isAdmin.value) return
-  if (busy.value) return
-
-  const code = event.target.value
-  const previousCode = purpose === 'generation'
-    ? (aiForm.generationModelCode || aiGenerationModel.value?.code || '')
-    : (aiForm.evaluationModelCode || aiEvaluationModel.value?.code || '')
-
-  if (!code) {
-    event.target.value = previousCode
-    aiError.value = 'Выберите модель из списка.'
-    return
-  }
-
-  busy.value = true
-  aiStatus.value = ''
-  aiError.value = ''
-
-  try {
-    await apiRequest('/api/mobile/ai/settings', {
-      method: 'PATCH',
-      body: { purpose, model_code: code },
-    })
-
-    const ai = await apiRequest('/api/mobile/ai')
-    adminAi.value = ai.data
-    syncAiModelFields(ai.data)
-
-    aiStatus.value = purpose === 'generation'
-      ? 'Модель генерации сохранена на сервере'
-      : 'Модель проверки сохранена на сервере'
-  } catch (error) {
-    aiError.value = aiRequestErrorMessage(error)
-    // Смена модели авторитетна только на сервере: возвращаем прежний выбор.
-    event.target.value = previousCode
-  } finally {
-    busy.value = false
-  }
-}
-
 // Возвращает форму предмета в исходное состояние.
 function resetSubjectForm() {
   editingSubjectId.value = null
@@ -2844,12 +2726,7 @@ async function logout() {
     adminUsers.value = []
     adminQuestions.value = []
     adminMaterials.value = []
-    adminAi.value = { models: [], settings: [] }
     adminDirections.value = []
-    aiForm.generationModelCode = ''
-    aiForm.evaluationModelCode = ''
-    aiStatus.value = ''
-    aiError.value = ''
     mode.value = 'login'
     screen.value = 'home'
     codeRequested.value = false
@@ -2906,11 +2783,6 @@ const navItems = computed(() => {
       { id: 'results', label: 'Результаты', icon: '◎', hint: 'Попытки и оценки' },
     ]
 
-    // Раздел ИИ — только администратор.
-    if (isAdmin.value) {
-      items.push({ id: 'ai', label: 'ИИ', icon: '◇', hint: 'Модели и генерация' })
-    }
-
     return items
   }
 
@@ -2922,15 +2794,9 @@ const navItems = computed(() => {
 
 // Переключает экран приложения.
 function goScreen(next) {
-  if (next === 'ai' && !isAdmin.value) {
-    next = 'admin-users'
-  }
-
   screen.value = next
   message.value = ''
   errorMessage.value = ''
-  aiStatus.value = ''
-  aiError.value = ''
 
   if (next === 'profile') {
     loadProfile()
@@ -2975,7 +2841,6 @@ function sectionAllowed(value) {
 
   if (isManager.value) {
     return ['admin-users', 'admin-subjects', 'admin-questions', 'results'].includes(value)
-      || (isAdmin.value && value === 'ai')
   }
 
   return ['home', 'profile', 'results'].includes(value)
@@ -3629,6 +3494,67 @@ function attemptGrade(attempt) {
   return attempt?.grade_code || attempt?.gradeCode || attempt?.result?.gradeCode || null
 }
 
+// Русские сообщения для встроенной проверки полей формы.
+function validationMessageFor(field) {
+  const validity = field.validity
+
+  if (validity.valueMissing) {
+    if (field.type === 'email') return 'Введите адрес электронной почты.'
+    if (field.type === 'file') return 'Выберите файл.'
+    return 'Заполните это поле.'
+  }
+
+  if (validity.typeMismatch) {
+    return field.type === 'email'
+      ? 'Введите корректный адрес электронной почты.'
+      : 'Проверьте формат поля.'
+  }
+
+  if (validity.patternMismatch) return 'Проверьте формат поля.'
+  if (validity.tooShort) return `Введите не меньше ${field.minLength} символов.`
+  if (validity.tooLong) return `Введите не больше ${field.maxLength} символов.`
+  if (validity.rangeUnderflow || validity.rangeOverflow) return 'Значение вне допустимого диапазона.'
+
+  return 'Проверьте правильность заполнения поля.'
+}
+
+// Гасит прошлое сообщение, когда пользователь начал править поле.
+function clearCustomValidity(event) {
+  const field = event.target
+
+  if (field instanceof HTMLElement && typeof field.setCustomValidity === 'function') {
+    field.setCustomValidity('')
+  }
+}
+
+// Проверяет форму до отправки и показывает сообщение на русском.
+function ensureRussianValidation(event) {
+  const form = event.target
+
+  if (!(form instanceof HTMLFormElement)) return
+
+  let firstInvalid = null
+
+  form.querySelectorAll('input, select, textarea').forEach((field) => {
+    if (!field.willValidate) return
+
+    field.setCustomValidity('')
+
+    if (!field.checkValidity()) {
+      field.setCustomValidity(validationMessageFor(field))
+
+      if (!firstInvalid) firstInvalid = field
+    }
+  })
+
+  if (!firstInvalid) return
+
+  event.preventDefault()
+  event.stopPropagation()
+  firstInvalid.focus()
+  firstInvalid.reportValidity()
+}
+
 // Жизненный цикл страницы.
 onMounted(async () => {
   themeMode.value = preferredTheme()
@@ -3638,6 +3564,9 @@ onMounted(async () => {
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange)
+    document.addEventListener('input', clearCustomValidity, true)
+    document.addEventListener('change', clearCustomValidity, true)
+    document.addEventListener('submit', ensureRussianValidation, true)
   }
 
   try {
@@ -4123,7 +4052,7 @@ onBeforeUnmount(() => {
                 <button class="modal-close" type="button" aria-label="Закрыть" @click="closeSubjectDialog">×</button>
               </header>
 
-              <form class="subject-form" @submit.prevent="saveSubject">
+              <form novalidate class="subject-form" @submit.prevent="saveSubject">
                 <label>
                   Название
                   <input v-model.trim="subjectForm.name" type="text" maxlength="255" required>
@@ -4158,7 +4087,7 @@ onBeforeUnmount(() => {
                 <button class="modal-close" type="button" aria-label="Закрыть" @click="closeAssessmentDialog">×</button>
               </header>
 
-              <form class="subject-form" @submit.prevent="saveAssessment">
+              <form novalidate class="subject-form" @submit.prevent="saveAssessment">
                 <label>
                   Название теста
                   <input v-model.trim="assessmentForm.name" type="text" maxlength="255" required>
@@ -4314,7 +4243,7 @@ onBeforeUnmount(() => {
                         <span v-if="assessment.materialsTotal">· по ним ИИ генерирует вопросы</span>
                       </p>
 
-                      <form
+                      <form novalidate
                         class="material-upload"
                         @submit.prevent="uploadAssessmentMaterial(subject, assessment)"
                       >
@@ -4391,7 +4320,7 @@ onBeforeUnmount(() => {
                 <button class="modal-close" type="button" aria-label="Закрыть" @click="userDialogOpen = false">×</button>
               </header>
 
-            <form v-if="isAdmin" class="subject-form" @submit.prevent="addUser">
+            <form novalidate v-if="isAdmin" class="subject-form" @submit.prevent="addUser">
                   <div class="field-grid">
                   <label>
                     ФИО
@@ -4582,53 +4511,73 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="question-subject-bar">
-            <label>
-              Предмет
-              <select
-                :value="questionsSubjectId"
-                @change="loadQuestions($event.target.value)"
-              >
-                <option value="">Выберите предмет</option>
-                <option
-                  v-for="subject in adminSubjects"
-                  :key="subject.external_id"
-                  :value="subject.external_id"
-                >
-                  {{ subject.name }}
-                </option>
-              </select>
-            </label>
+          <div class="question-subjects">
+            <p v-if="adminSubjects.length === 0" class="muted">
+              Предметов пока нет.
+            </p>
 
-            <label v-if="questionsSubjectId && questionAssessments.length > 1">
-              Тест
-              <select
-                :value="questionsAssessmentId"
-                @change="selectQuestionsAssessment($event.target.value)"
-              >
-                <option
-                  v-for="assessment in questionAssessments"
-                  :key="assessment.id"
-                  :value="assessment.id"
-                >
-                  {{ assessment.name }}{{ assessment.isDefault ? ' (по умолчанию)' : '' }}
-                </option>
-              </select>
-            </label>
-
-            <button
-              v-if="questionsSubjectId"
-              type="button"
-              @click="questionsDialogOpen = true"
+            <article
+              v-for="subject in adminSubjects"
+              :key="subject.id"
+              class="item admin-item"
             >
-              Управление вопросами
-            </button>
+              <div>
+                <h4>{{ subject.name }}</h4>
+                <p v-if="subject.description">{{ subject.description }}</p>
+                <p class="muted">
+                  Тестов: {{ subjectAssessments(subject).length }}
+                  · {{ subject.is_active ? 'активен' : 'неактивен' }}
+                </p>
+              </div>
+
+              <ul v-if="subjectAssessments(subject).length" class="assessment-list">
+                <li
+                  v-for="assessment in subjectAssessments(subject)"
+                  :key="assessment.id"
+                  class="assessment-card"
+                  :class="{
+                    'assessment-card--selected':
+                      questionsSubjectId === subject.external_id && questionsAssessmentId === assessment.id,
+                  }"
+                >
+                  <div>
+                    <p class="assessment-card__title">
+                      <strong>{{ assessment.name }}</strong>
+                      <span v-if="assessment.isDefault" class="muted">по умолчанию</span>
+                    </p>
+                    <p class="muted">
+                      Вопросов: {{ assessment.questionsTotal }}
+                      · В попытке: {{ assessment.questionsCount }}
+                      · Время: {{ assessment.durationMinutes }} мин
+                    </p>
+                  </div>
+                  <div class="button-row">
+                    <button
+                      class="secondary-button"
+                      type="button"
+                      @click="openQuestionsFor(subject, assessment)"
+                    >
+                      Вопросы
+                    </button>
+                  </div>
+                </li>
+              </ul>
+
+              <p v-else class="muted">
+                Тестов пока нет — добавьте их на вкладке «Предметы».
+              </p>
+            </article>
           </div>
 
           <div v-if="questionsDialogOpen" class="modal-backdrop" @click.self="questionsDialogOpen = false">
             <div class="modal modal--wide" role="dialog" aria-modal="true">
               <header class="modal-head">
-                <h3>Вопросы: {{ questionsSubjectName }}</h3>
+                <h3>
+                  Вопросы: {{ questionsSubjectName }}
+                  <template v-if="questionsAssessment && questionsAssessment.name !== questionsSubjectName">
+                    · {{ questionsAssessment.name }}
+                  </template>
+                </h3>
                 <button class="modal-close" type="button" aria-label="Закрыть" @click="questionsDialogOpen = false">×</button>
               </header>
 
@@ -4757,7 +4706,7 @@ onBeforeUnmount(() => {
               Общий банк материалов: те же файлы видит и Android-приложение.
             </p>
 
-            <form class="material-upload" @submit.prevent="uploadBankMaterial">
+            <form novalidate class="material-upload" @submit.prevent="uploadBankMaterial">
               <label>
                 Добавить файл в общий банк
                 <input
@@ -4819,95 +4768,6 @@ onBeforeUnmount(() => {
 
         </section>
 
-        <section v-if="isAdmin && screen === 'ai'" class="admin-section">
-          <div class="section-heading">
-            <span class="section-number">05</span>
-            <div>
-              <p class="section-kicker">Модели</p>
-              <h2>Искусственный интеллект</h2>
-            </div>
-          </div>
-
-          <p class="muted">
-            Выбор модели сохраняется на сервере сразу и применяется к генерации вопросов
-            и проверке ответов студентов. API-ключ задаётся на сервере в файле .env
-            (LLM_API_KEY) и в интерфейсе не вводится.
-          </p>
-
-          <p class="muted">
-            <template v-if="adminAi.hasApiKey">
-              Ключ из .env задан: {{ adminAi.apiKeyHint }}.
-            </template>
-            <template v-else>
-              Ключ в .env не задан — генерация вопросов и проверка ответов работать не будут.
-            </template>
-          </p>
-
-          <p v-if="!adminAi.models?.length" class="muted">
-            Модели ещё не заполнены на сервере.
-          </p>
-
-          <div class="field-grid">
-            <label>
-              Генерация вопросов
-              <select
-                :value="aiGenerationModel?.code || ''"
-                :disabled="busy || !adminAi.models?.length"
-                @change="saveAiModel('generation', $event)"
-              >
-                <option
-                  v-for="model in adminAi.models"
-                  :key="model.code"
-                  :value="model.code"
-                >
-                  {{ model.displayName || model.code }}
-                </option>
-              </select>
-              <small class="muted">
-                Создаёт вопросы по прикреплённым материалам аттестации.
-              </small>
-              <small v-if="aiModelDescription(aiGenerationModel)" class="muted">
-                {{ aiModelDescription(aiGenerationModel) }}
-              </small>
-            </label>
-
-            <label>
-              Проверка ответов
-              <select
-                :value="aiEvaluationModel?.code || ''"
-                :disabled="busy || !adminAi.models?.length"
-                @change="saveAiModel('evaluation', $event)"
-              >
-                <option
-                  v-for="model in adminAi.models"
-                  :key="model.code"
-                  :value="model.code"
-                >
-                  {{ model.displayName || model.code }}
-                </option>
-              </select>
-              <small class="muted">
-                Проверяет ответы сотрудника после завершения аттестации.
-              </small>
-              <small v-if="aiModelDescription(aiEvaluationModel)" class="muted">
-                {{ aiModelDescription(aiEvaluationModel) }}
-              </small>
-            </label>
-          </div>
-
-          <p v-if="aiStatus" class="message" role="status">{{ aiStatus }}</p>
-          <p v-if="aiError" class="error" role="alert">{{ aiError }}</p>
-
-          <div class="ai-hint">
-            <p class="ai-hint__title">Как это работает</p>
-            <p>
-              Модель работает в облаке за сервером: генерацию вопросов и проверку ответов
-              выполняет ai-agent. API-ключ задаётся в .env на сервере и в браузер не передаётся.
-              Здесь показаны модели, которые применяет сервер. Промпты и схема проверки
-              задаются в ai-agent и здесь не настраиваются.
-            </p>
-          </div>
-        </section>
 
         <div class="dashboard">
           <section v-show="screen === 'home' && !exam.visible" class="dashboard-section">
@@ -5299,7 +5159,7 @@ onBeforeUnmount(() => {
             </article>
           </div>
 
-          <form class="panel" @submit.prevent="saveProfile">
+          <form novalidate class="panel" @submit.prevent="saveProfile">
             <h3>Личные данные</h3>
             <p class="muted">
               Имя видно преподавателю в результатах и статистике. Направление указано при
@@ -5376,7 +5236,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <form v-if="mode === 'login'" class="auth-form" @submit.prevent="login">
+          <form novalidate v-if="mode === 'login'" class="auth-form" @submit.prevent="login">
             <label>
               Электронная почта
               <input
@@ -5410,7 +5270,7 @@ onBeforeUnmount(() => {
             </button>
           </form>
 
-          <form
+          <form novalidate
             v-else
             class="auth-form"
             @submit.prevent="codeRequested ? verifyRegistration() : requestRegistrationCode()"
@@ -6180,27 +6040,15 @@ button.nav-cell,
   cursor: pointer;
 }
 
-.question-subject-bar {
-  display: flex;
-  align-items: flex-end;
+.question-subjects {
+  display: grid;
   gap: 12px;
-  flex-wrap: wrap;
   margin: 8px 0 4px;
-  min-width: 0;
 }
 
-.question-subject-bar label {
-  flex: 1 1 min(260px, 100%);
-  min-width: 0;
-}
-
-.question-subject-bar select {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.question-subject-bar > button {
-  flex: 0 0 auto;
+.assessment-card--selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
 }
 
 .modal--wide {
@@ -8083,13 +7931,8 @@ button:where(:not(.secondary-button):not(.danger-button):not(.ghost-button):not(
     max-height: calc(100dvh - 24px);
   }
 
-  .question-subject-bar label,
   .ai-generate label {
     flex-basis: 100%;
-  }
-
-  .question-subject-bar > button {
-    width: 100%;
   }
 
   .ai-generate {
