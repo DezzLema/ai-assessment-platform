@@ -35,8 +35,12 @@ x-backend-env: &backend-env
       LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
       MOBILE_DEBUG_CODES: ${MOBILE_DEBUG_CODES:-false}
       MOBILE_PREPARE_MATERIALS: ${MOBILE_PREPARE_MATERIALS:-true}
+      # Администраторы при первом запуске: РИТГ и ВТ. Пароль по умолчанию —
+      # Admin12345; его нужно сменить после первого входа.
+      RITG_ADMIN_EMAIL: ${RITG_ADMIN_EMAIL:-admin@ritg.ru}
+      RITG_ADMIN_PASSWORD: ${RITG_ADMIN_PASSWORD:-Admin12345}
       MOBILE_FIRST_ADMIN_EMAIL: ${MOBILE_FIRST_ADMIN_EMAIL:-admin@ulstu.ru}
-      MOBILE_FIRST_ADMIN_PASSWORD: ${MOBILE_FIRST_ADMIN_PASSWORD:-}
+      MOBILE_FIRST_ADMIN_PASSWORD: ${MOBILE_FIRST_ADMIN_PASSWORD:-Admin12345}
       QUEUE_CONNECTION: database
       # Несколько рабочих процессов встроенного PHP-сервера: иначе один
       # долгий запрос (загрузка материала, проверка ответа) блокирует

@@ -10,12 +10,14 @@ use App\Models\PromptVersion;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
 {
+    /** Стандартный пароль администраторов при первом запуске. */
+    private const DEFAULT_ADMIN_PASSWORD = 'Admin12345';
+
     /**
-     * Инициализация экземпляра ВТ (docs/database-schema.md §9).
+     * Инициализация экземпляра (docs/database-schema.md §9).
      *
      * Сид идемпотентен: повторный запуск не перезаписывает пароль
      * и отредактированные промпты.
@@ -51,50 +53,55 @@ class DatabaseSeeder extends Seeder
 
     private function seedAdmin(): void
     {
-        $email = strtolower((string) config('mobile.first_admin_email', 'admin@ulstu.ru'));
+        foreach ((array) config('mobile.seed_admins', []) as $definition) {
+            $email = strtolower(trim((string) ($definition['email'] ?? '')));
 
-        $admin = User::where('email', $email)->first();
-
-        if ($admin === null) {
-            $configuredPassword = trim((string) config('mobile.first_admin_password'));
-            $generatedPassword = $configuredPassword === '';
-            $password = $generatedPassword ? Str::password(24) : $configuredPassword;
-
-            $admin = new User;
-            $admin->forceFill([
-                'name' => 'Администратор кафедры ВТ',
-                'email' => $email,
-                'password' => Hash::make($password),
-                'role' => User::ROLE_ADMIN,
-                'status' => User::STATUS_ACTIVE,
-                'email_verified_at' => now(),
-                'is_protected' => true,
-            ]);
-            $admin->save();
-            $admin->ensureExternalId();
-
-            if ($generatedPassword) {
-                /*
-                 * Пароль не хранится в коде и не имеет дефолта: он выводится
-                 * один раз при создании администратора. `MOBILE_FIRST_ADMIN_PASSWORD`
-                 * позволяет задать его заранее.
-                 */
-                $this->command?->warn(
-                    'Создан первый администратор '.$email
-                    .'. Сгенерированный пароль: '.$password
-                    .' — сохраните его и смените после первого входа.'
-                );
+            if ($email === '') {
+                continue;
             }
 
-            return;
-        }
+            $name = trim((string) ($definition['name'] ?? '')) ?: 'Администратор';
+            $password = trim((string) ($definition['password'] ?? ''));
+            $isDefaultPassword = $password === '';
 
-        if ($admin->role !== User::ROLE_ADMIN) {
-            $admin->forceFill(['role' => User::ROLE_ADMIN])->save();
-        }
+            if ($isDefaultPassword) {
+                $password = self::DEFAULT_ADMIN_PASSWORD;
+            }
 
-        if ($admin->email_verified_at === null) {
-            $admin->forceFill(['email_verified_at' => now()])->save();
+            $admin = User::where('email', $email)->first();
+
+            if ($admin === null) {
+                $admin = new User;
+                $admin->forceFill([
+                    'name' => $name,
+                    'email' => $email,
+                    'password' => Hash::make($password),
+                    'role' => User::ROLE_ADMIN,
+                    'status' => User::STATUS_ACTIVE,
+                    'email_verified_at' => now(),
+                    'is_protected' => true,
+                ]);
+                $admin->save();
+                $admin->ensureExternalId();
+
+                $this->command?->warn(
+                    $isDefaultPassword
+                        ? 'Создан администратор '.$email.'. Пароль по умолчанию: '
+                            .self::DEFAULT_ADMIN_PASSWORD.' — смените его после первого входа.'
+                        : 'Создан администратор '.$email.'. Пароль взят из окружения — '
+                            .'смените его после первого входа, если он стандартный.'
+                );
+
+                continue;
+            }
+
+            if ($admin->role !== User::ROLE_ADMIN) {
+                $admin->forceFill(['role' => User::ROLE_ADMIN])->save();
+            }
+
+            if ($admin->email_verified_at === null) {
+                $admin->forceFill(['email_verified_at' => now()])->save();
+            }
         }
     }
 

@@ -100,8 +100,9 @@ docker compose up --build
 ```
 
 Проверьте API: <http://localhost:8000/api/health>, веб: <http://localhost:3000>.
-Первый администратор создаётся сидером: `admin@ulstu.ru`, пароль печатается в логах backend при первом старте (или задайте `MOBILE_FIRST_ADMIN_PASSWORD`)
-(переопределяется `MOBILE_FIRST_ADMIN_EMAIL/PASSWORD`; смените пароль).
+Администраторы создаются сидером: `admin@ritg.ru` (РИТГ) и `admin@ulstu.ru` (ВТ),
+пароль по умолчанию у обоих — `Admin12345` (переопределяется
+`RITG_ADMIN_PASSWORD` / `MOBILE_FIRST_ADMIN_PASSWORD`; смените после первого входа).
 
 На macOS:
 

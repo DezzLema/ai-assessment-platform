@@ -152,9 +152,12 @@ SANCTUM_STATEFUL_DOMAINS=ritg.example.ru,vt.example.ru
 POSTGRES_PASSWORD=<длинный случайный пароль>
 AI_AGENT_TOKEN=<длинный случайный токен>
 MOBILE_DEBUG_CODES=false
-# Пароль первого администратора: оставьте пустым — backend сгенерирует
-# надёжный пароль и напечатает его в логах один раз (см. логи backend).
-MOBILE_FIRST_ADMIN_PASSWORD=
+# Администраторы при первом запуске: РИТГ и ВТ. Пароль по умолчанию у обоих —
+# Admin12345, его нужно сменить после первого входа.
+RITG_ADMIN_EMAIL=admin@ritg.ru
+RITG_ADMIN_PASSWORD=Admin12345
+MOBILE_FIRST_ADMIN_EMAIL=admin@ulstu.ru
+MOBILE_FIRST_ADMIN_PASSWORD=Admin12345
 # Бренд не задаётся в .env: compose.yaml поднимает два сервиса из одного
 # образа — frontend-ritg (RITG_DOMAIN) и frontend-vt (VT_DOMAIN).
 
@@ -228,13 +231,15 @@ curl https://vt.example.ru/api/health
 {"status":"ok","service":"ai-assessment-platform"}
 ```
 
-Откройте `https://ritg.example.ru` и `https://vt.example.ru`, войдите первым
-админом (аккаунты общие для обоих брендов):
+Откройте `https://ritg.example.ru` и `https://vt.example.ru`, войдите
+администраторами (база общая для обоих брендов):
 
-- `admin@ulstu.ru`
-- пароль печатается в логах backend при первом старте (или задайте `MOBILE_FIRST_ADMIN_PASSWORD`)
+- РИТГ: `admin@ritg.ru`, пароль `Admin12345`
+- ВТ: `admin@ulstu.ru`, пароль `Admin12345`
 
-Сразу смените пароль.
+Пароль по умолчанию можно изменить в `.env`
+(`RITG_ADMIN_PASSWORD`/`MOBILE_FIRST_ADMIN_PASSWORD`) до первого запуска — сид
+применит его при создании учётной записи. Сразу смените пароли после входа.
 
 ## 7. Проверка AI
 

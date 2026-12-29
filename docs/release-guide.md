@@ -137,6 +137,6 @@ docker compose -f compose.yaml -f compose.prod.yaml up -d --build
 - `POSTGRES_PASSWORD`, `AI_AGENT_TOKEN` заданы и не дефолтные;
 - `LLM_API_KEY` (ключ DeepSeek) задан, `LLM_API_URL` и `LLM_MODEL` — рабочие;
 - `MOBILE_DEBUG_CODES=false` (иначе код подтверждения возвращается в API);
-- `MOBILE_FIRST_ADMIN_PASSWORD` задан или пароль взят из логов первого старта;
+- пароли администраторов (`admin@ritg.ru`, `admin@ulstu.ru`) сменены со стандартного `Admin12345`;
 - почта проверена реальным письмом с кодом;
 - приложения указывают на домен своего бренда (`API_BASE_URL` при сборке).

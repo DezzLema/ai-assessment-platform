@@ -78,9 +78,11 @@ docker compose up --build
   и закрыть экран/приложение, задача продолжится на сервере
 - PostgreSQL: `localhost:5433` (наружу не публикуется)
 
-При первом старте backend применяет миграции, создаёт администратора
-`admin@ulstu.ru` и **печатает его пароль в логах** (`docker compose logs backend`)
-— задать свой можно через `MOBILE_FIRST_ADMIN_PASSWORD`. `APP_KEY` генерируется
+При первом старте backend применяет миграции и создаёт двух администраторов:
+`admin@ritg.ru` (РИТГ) и `admin@ulstu.ru` (ВТ). Пароль у обоих по умолчанию —
+**`Admin12345`**, его нужно сменить после первого входа. Переопределить
+адреса и пароли можно через `RITG_ADMIN_EMAIL`/`RITG_ADMIN_PASSWORD` и
+`MOBILE_FIRST_ADMIN_EMAIL`/`MOBILE_FIRST_ADMIN_PASSWORD`. `APP_KEY` генерируется
 один раз и сохраняется в томе, поэтому сессии не теряются при рестартах.
 
 Без Docker (PHP 8.4 + SQLite, Node 20+):
@@ -156,7 +158,8 @@ backend, фронтенды и ai-agent слушают `127.0.0.1`/внутре�
    | `LLM_API_URL`, `LLM_MODEL` | уже стоят `https://api.deepseek.com` и `deepseek-flash` |
    | `MAIL_*` | реальный SMTP: хост, порт, логин, пароль, encryption |
    | `MOBILE_DEBUG_CODES=false` | в production коды не должны возвращаться в API |
-   | `MOBILE_FIRST_ADMIN_EMAIL`, `MOBILE_FIRST_ADMIN_PASSWORD` | первый администратор; пароль можно оставить пустым — тогда он сгенерируется и попадёт в лог |
+   | `RITG_ADMIN_EMAIL`, `RITG_ADMIN_PASSWORD` | администратор РИТГ; по умолчанию `admin@ritg.ru` / `Admin12345` |
+   | `MOBILE_FIRST_ADMIN_EMAIL`, `MOBILE_FIRST_ADMIN_PASSWORD` | администратор ВТ; по умолчанию `admin@ulstu.ru` / `Admin12345` |
 
    `APP_KEY` можно не заполнять: при `APP_ENV=production` контейнер создаст
    его один раз и сохранит в томе `backend_storage` — сессии не потеряются при
@@ -170,19 +173,21 @@ backend, фронтенды и ai-agent слушают `127.0.0.1`/внутре�
    ```bash
    docker compose -f compose.yaml -f compose.prod.yaml up -d --build
    ```
-   Контейнер `backend` при старте применит миграции и создаст первого
-   администратора (`admin@ulstu.ru` по умолчанию), **пароль будет напечатан в
-   логах** один раз.
+   Контейнер `backend` при старте применит миграции и создаст двух
+   администраторов: `admin@ritg.ru` (РИТГ) и `admin@ulstu.ru` (ВТ). Пароль по
+   умолчанию у обоих — `Admin12345`; смените его после первого входа.
+   Существующие учётные записи сид не перезаписывает.
 
 7. **Проверка.**
    ```bash
    docker compose -f compose.yaml -f compose.prod.yaml ps
    curl https://ritg.example.ru/api/health
-   docker compose -f compose.yaml -f compose.prod.yaml logs backend | grep -i "пароль"
    ```
    Ожидаемый ответ `/api/health`: `{"status":"ok","service":"ai-assessment-platform"}`.
-   Затем откройте `https://ritg.example.ru` и `https://vt.example.ru` — аккаунты
-   общие для обоих брендов. Смените пароль администратора после первого входа.
+   Затем откройте `https://ritg.example.ru` и `https://vt.example.ru`. Вход:
+   `admin@ritg.ru` / `admin@ulstu.ru`, пароль `Admin12345`. База общая, поэтому
+   оба администратора технически могут войти на любой бренд. Смените пароли
+   после первого входа.
 
 8. **Проверка ИИ.**
    ```bash

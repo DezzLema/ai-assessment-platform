@@ -198,8 +198,9 @@ $env:NUXT_PUBLIC_BRAND = 'vt'
 npm.cmd run dev -- --port 3001   # кафедра ВТ
 ```
 
-Первый администратор задаётся backend'ом: `MOBILE_FIRST_ADMIN_EMAIL` /
-`MOBILE_FIRST_ADMIN_PASSWORD`: если пароль не задан, backend генерирует случайный и печатает его в логах контейнера один раз.
+Администраторы задаются backend'ом при первом запуске: `admin@ritg.ru` (РИТГ) и
+`admin@ulstu.ru` (ВТ), пароль по умолчанию у обоих — `Admin12345` (переопределяется
+`RITG_ADMIN_PASSWORD` / `MOBILE_FIRST_ADMIN_PASSWORD`; смените после первого входа).
 Студенты регистрируются сами по коду из письма; в локальной разработке
 `MOBILE_DEBUG_CODES=true` возвращает код в ответе API.
 

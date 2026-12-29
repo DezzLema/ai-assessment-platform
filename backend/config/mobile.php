@@ -36,9 +36,28 @@ return [
     // вопросы по загруженному материалу. Ошибка ИИ не ломает загрузку.
     'prepare_materials_with_ai' => (bool) env('MOBILE_PREPARE_MATERIALS', true),
 
-    'first_admin_email' => env('MOBILE_FIRST_ADMIN_EMAIL', 'admin@ulstu.ru'),
-
-    // Пароль первого администратора. Пусто — сид сгенерирует случайный
-    // и выведет его один раз в консоль (см. DatabaseSeeder).
-    'first_admin_password' => env('MOBILE_FIRST_ADMIN_PASSWORD'),
+    /*
+    |--------------------------------------------------------------------------
+    | Администраторы при первом запуске
+    |--------------------------------------------------------------------------
+    |
+    | Создаются сидом один раз; существующие учётные записи и их пароли не
+    | перезаписываются. Пароль по умолчанию для обоих — Admin12345, его нужно
+    | сменить после первого входа. Пустое значение в env тоже даёт стандартный
+    | пароль (см. DatabaseSeeder). Для ВТ сохранены исторические имена
+    | переменных MOBILE_FIRST_ADMIN_*.
+    |
+    */
+    'seed_admins' => [
+        [
+            'name' => 'Администратор РИТГ',
+            'email' => env('RITG_ADMIN_EMAIL', 'admin@ritg.ru'),
+            'password' => env('RITG_ADMIN_PASSWORD'),
+        ],
+        [
+            'name' => 'Администратор кафедры ВТ',
+            'email' => env('MOBILE_FIRST_ADMIN_EMAIL', 'admin@ulstu.ru'),
+            'password' => env('MOBILE_FIRST_ADMIN_PASSWORD'),
+        ],
+    ],
 ];

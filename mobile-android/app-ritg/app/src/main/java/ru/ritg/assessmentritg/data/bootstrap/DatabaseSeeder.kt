@@ -1,4 +1,4 @@
-﻿package ru.ritg.assessmentritg.data.bootstrap
+package ru.ritg.assessmentritg.data.bootstrap
 
 import ru.ritg.assessmentritg.data.local.AccessDao
 import ru.ritg.assessmentritg.data.local.AppSettingEntity
@@ -189,7 +189,7 @@ class DatabaseSeeder(
          * Пароль не задаётся: учётная запись нужна только как локальная заглушка,
          * реальный вход выполняет сервер (`/api/mobile/auth/login`).
          */
-        const val FIRST_ADMIN_EMAIL = "admin@ulstu.ru"
+        const val FIRST_ADMIN_EMAIL = "admin@ritg.ru"
     }
 }
 

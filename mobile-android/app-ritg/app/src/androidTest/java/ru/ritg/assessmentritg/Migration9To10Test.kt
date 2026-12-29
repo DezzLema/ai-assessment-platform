@@ -220,7 +220,7 @@ class Migration9To10Test {
             }
             assertEquals("32 таблицы + room_master_table + sqlite_sequence", 34, tables.size)
 
-            val admin = fresh.userDao().findByEmail("admin@ulstu.ru")
+            val admin = fresh.userDao().findByEmail("admin@ritg.ru")
             assertNotNull(admin)
             assertEquals(UserRole.ADMIN, admin!!.role)
             assertTrue(admin.isProtected)
