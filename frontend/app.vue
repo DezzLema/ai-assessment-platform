@@ -483,28 +483,74 @@ function errorCode(error) {
   return String(data?.code ?? data?.error ?? data?.reason ?? '')
 }
 
+function looksRussian(text) {
+  return typeof text === 'string' && /[А-Яа-яЁё]/.test(text)
+}
+
+/*
+ * Пользователю показываем только русский текст, а технические подробности
+ * (HTTP-статус, код ошибки, исходное сообщение клиента) пишем в консоль —
+ * там их можно посмотреть при отладке.
+ */
+function logApiError(error) {
+  if (typeof console === 'undefined' || !console.error) return
+
+  const details = error?.data?.errors ?? undefined
+  console.error('[API] ошибка запроса', {
+    status: errorStatus(error) || undefined,
+    code: errorCode(error) || undefined,
+    details,
+    technical: String(error?.message || error).slice(0, 500),
+  })
+}
+
+const FRIENDLY_STATUS_MESSAGES = {
+  400: 'Некорректный запрос. Проверьте введённые данные.',
+  401: 'Требуется вход в систему. Войдите снова.',
+  403: 'Недостаточно прав для этого действия.',
+  404: 'Запрошенные данные не найдены.',
+  405: 'Это действие сейчас недоступно.',
+  409: 'Не удалось выполнить действие из-за конфликта данных. Обновите страницу.',
+  419: 'Сессия устарела. Обновите страницу и попробуйте снова.',
+  422: 'Проверьте правильность заполнения полей.',
+  423: 'Аккаунт заблокирован. Обратитесь к администратору.',
+  429: 'Слишком много запросов. Попробуйте позже.',
+  500: 'Внутренняя ошибка сервера. Попробуйте позже.',
+  502: 'Сервер временно недоступен. Попробуйте позже.',
+  503: 'Сервер временно недоступен. Попробуйте позже.',
+  504: 'Сервер не отвечает. Попробуйте позже.',
+}
+
 function getErrorMessage(error) {
   const status = errorStatus(error)
   const data = error?.data
 
+  logApiError(error)
+
   if (data?.errors) {
     const firstError = Object.values(data.errors).flat()[0]
-    if (firstError) return firstError
+    if (looksRussian(firstError)) return firstError
   }
 
   const serverMessage = typeof data?.message === 'string' ? data.message.trim() : ''
 
-  if (serverMessage) return serverMessage
+  if (looksRussian(serverMessage)) return serverMessage
 
-  if (status === 403) {
-    return 'Недостаточно прав для этого действия. Обратитесь к администратору.'
+  if (status && FRIENDLY_STATUS_MESSAGES[status]) {
+    return FRIENDLY_STATUS_MESSAGES[status]
   }
 
-  if (status === 419) {
-    return 'Сессия устарела. Обновите страницу и попробуйте снова.'
+  if (status && status >= 500) {
+    return 'Сервер временно недоступен. Попробуйте позже.'
   }
 
-  return error?.message || 'Произошла ошибка. Попробуйте ещё раз.'
+  if (!status) {
+    // Локальные ошибки (например, отсутствие CSRF-cookie) уже написаны по-русски.
+    if (looksRussian(error?.message)) return error.message
+    return 'Нет связи с сервером. Проверьте подключение и повторите.'
+  }
+
+  return 'Не удалось выполнить действие. Попробуйте ещё раз.'
 }
 
 function aiRequestErrorMessage(error) {
@@ -1902,6 +1948,8 @@ function returnToResults() {
 }
 
 function examErrorMessage(error) {
+  logApiError(error)
+
   const code = errorCode(error)
   const messages = {
     window_closed: `Окно доступа к этому ${labels.value.examDative} закрыто. Обратитесь к преподавателю.`,

@@ -18,6 +18,7 @@ import ru.ritg.assessmentritg.data.local.SessionManager
 import ru.ritg.assessmentritg.data.local.SubjectDao
 import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import ru.ritg.assessmentritg.data.repository.RemoteResult
+import ru.ritg.assessmentritg.utils.ErrorText
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -98,7 +99,7 @@ class DisciplineDetailViewModel @Inject constructor(
                     materials = materials
                 )
             } catch (e: Exception) {
-                _state.value = DisciplineDetailUiState.Error(e.message ?: "Ошибка загрузки")
+                _state.value = DisciplineDetailUiState.Error(ErrorText.forUser(e, "Ошибка загрузки"))
             }
         }
     }

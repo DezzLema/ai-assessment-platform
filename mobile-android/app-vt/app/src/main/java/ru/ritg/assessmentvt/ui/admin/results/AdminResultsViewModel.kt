@@ -17,6 +17,7 @@ import ru.ritg.assessmentvt.data.local.SubjectCard
 import ru.ritg.assessmentvt.data.local.SubjectDao
 import ru.ritg.assessmentvt.data.repository.MobileSyncRepository
 import ru.ritg.assessmentvt.data.repository.RemoteResult
+import ru.ritg.assessmentvt.utils.ErrorText
 import javax.inject.Inject
 
 data class AdminResultsState(
@@ -101,7 +102,7 @@ class AdminResultsViewModel @Inject constructor(
             }
         } catch (e: Exception) {
             _state.update {
-                it.copy(isLoading = false, error = e.message ?: "Ошибка загрузки результатов")
+                it.copy(isLoading = false, error = ErrorText.forUser(e, "Ошибка загрузки результатов"))
             }
         }
     }

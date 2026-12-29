@@ -42,6 +42,7 @@ import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import ru.ritg.assessmentritg.data.repository.RemoteResult
 import ru.ritg.assessmentritg.data.repository.UserAdminRepository
 import ru.ritg.assessmentritg.data.repository.UserChangeResult
+import ru.ritg.assessmentritg.utils.ErrorText
 import ru.ritg.assessmentritg.utils.parseDate
 import ru.ritg.assessmentritg.utils.deadlineEndOfDay
 import javax.inject.Inject
@@ -354,7 +355,7 @@ class AdminViewModel @Inject constructor(
                     }
                 },
                 onFailure = { error ->
-                    _message.value = error.message ?: "Не удалось прикрепить файл"
+                    _message.value = ErrorText.forUser(error, "Не удалось прикрепить файл")
                 }
             )
         }
@@ -965,7 +966,7 @@ class AdminViewModel @Inject constructor(
                 _materialsState.update {
                     it.copy(
                         isLoading = false,
-                        error = e.message ?: "Ошибка загрузки материалов"
+                        error = ErrorText.forUser(e, "Ошибка загрузки материалов")
                     )
                 }
             }
@@ -1010,7 +1011,7 @@ class AdminViewModel @Inject constructor(
                     },
                     onFailure = { error ->
                         _materialsState.update {
-                            it.copy(error = error.message ?: "Не удалось прикрепить файл")
+                            it.copy(error = ErrorText.forUser(error, "Не удалось прикрепить файл"))
                         }
                     }
                 )
@@ -1022,7 +1023,7 @@ class AdminViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 _materialsState.update {
-                    it.copy(isUploading = false, error = e.message ?: "Ошибка загрузки файла")
+                    it.copy(isUploading = false, error = ErrorText.forUser(e, "Ошибка загрузки файла"))
                 }
             }
         }
@@ -1058,7 +1059,7 @@ class AdminViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 _materialsState.update {
-                    it.copy(error = e.message ?: "Не удалось удалить файл")
+                    it.copy(error = ErrorText.forUser(e, "Не удалось удалить файл"))
                 }
             }
         }

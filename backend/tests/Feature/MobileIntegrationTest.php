@@ -181,7 +181,7 @@ class MobileIntegrationTest extends TestCase
         $this->actingAs($admin)
             ->patchJson("/api/mobile/admin/users/{$student->external_id}", ['role' => 'owner'])
             ->assertStatus(422)
-            ->assertJsonPath('details.errors.role.0', 'The selected role is invalid.');
+            ->assertJsonPath('details.errors.role.0', 'Выбранное значение поля «роль» недопустимо.');
 
         $this->actingAs($admin)
             ->patchJson('/api/mobile/admin/users/00000000-0000-0000-0000-000000000000', ['role' => 'teacher'])

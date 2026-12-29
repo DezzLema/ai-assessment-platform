@@ -21,6 +21,7 @@ import ru.ritg.assessmentritg.data.repository.LoginOutcome
 import ru.ritg.assessmentritg.data.repository.MobileSyncRepository
 import ru.ritg.assessmentritg.data.repository.RegisterOutcome
 import ru.ritg.assessmentritg.data.repository.VerifyOutcome
+import ru.ritg.assessmentritg.utils.ErrorText
 import ru.ritg.assessmentritg.utils.formatDate
 import javax.inject.Inject
 
@@ -163,7 +164,7 @@ class MainViewModel @Inject constructor(
             _directionsState.value = try {
                 UiState.Success(directionDao.listActive())
             } catch (e: Exception) {
-                UiState.Error(e.message ?: "Не удалось загрузить направления")
+                UiState.Error(ErrorText.forUser(e, "Не удалось загрузить направления"))
             }
         }
     }
@@ -216,7 +217,7 @@ class MainViewModel @Inject constructor(
                     }
                 )
             } catch (e: Exception) {
-                _subjectsState.value = UiState.Error(e.message ?: "Ошибка загрузки предметов")
+                _subjectsState.value = UiState.Error(ErrorText.forUser(e, "Ошибка загрузки предметов"))
             }
         }
     }
@@ -237,7 +238,7 @@ class MainViewModel @Inject constructor(
                     )
                 )
             } catch (e: Exception) {
-                _subjectTestsState.value = UiState.Error(e.message ?: "Ошибка загрузки тестов")
+                _subjectTestsState.value = UiState.Error(ErrorText.forUser(e, "Ошибка загрузки тестов"))
             }
         }
     }

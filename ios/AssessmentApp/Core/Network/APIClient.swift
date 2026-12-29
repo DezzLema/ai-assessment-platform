@@ -1,4 +1,7 @@
 import Foundation
+import os
+
+private let apiLogger = Logger(subsystem: "aiplat", category: "api")
 
 extension Notification.Name {
     static let apiSessionExpired = Notification.Name("apiSessionExpired")
@@ -18,18 +21,39 @@ enum APIError: LocalizedError {
         case .unauthorized:
             return "Сессия истекла. Пожалуйста, войдите заново."
         case .serverError(let statusCode, _, let message):
-            if let message, !message.isEmpty {
+            // Текст сервера показываем, только если он на русском; иначе —
+            // понятное сообщение по HTTP-статусу. Технические детали уже в логе.
+            if let message, APIError.isRussian(message) {
                 return message
             }
-            return "Ошибка сервера (код \(statusCode))."
-        case .decodingError(let detail):
-            #if DEBUG
-            return "Ошибка обработки данных от сервера: \(detail)"
-            #else
-            return "Ошибка обработки данных от сервера."
-            #endif
+            return APIError.statusMessage(for: statusCode)
+        case .decodingError:
+            return "Ошибка обработки данных от сервера. Попробуйте позже."
         case .networkFailure:
             return "Нет подключения к серверу. Проверьте сеть и попробуйте снова."
+        }
+    }
+
+    static func isRussian(_ text: String) -> Bool {
+        text.unicodeScalars.contains {
+            (0x0410...0x044F).contains($0.value) || $0.value == 0x0401 || $0.value == 0x0451
+        }
+    }
+
+    static func statusMessage(for statusCode: Int) -> String {
+        switch statusCode {
+        case 400: return "Некорректный запрос. Проверьте введённые данные."
+        case 401: return "Требуется вход в систему. Войдите снова."
+        case 403: return "Недостаточно прав для этого действия."
+        case 404: return "Запрошенные данные не найдены."
+        case 405: return "Это действие сейчас недоступно."
+        case 409: return "Не удалось выполнить действие из-за конфликта данных. Обновите экран."
+        case 419: return "Сессия устарела. Обновите страницу и попробуйте снова."
+        case 422: return "Проверьте правильность заполнения полей."
+        case 423: return "Аккаунт заблокирован."
+        case 429: return "Слишком много запросов. Попробуйте позже."
+        case 500...599: return "Сервер временно недоступен. Попробуйте позже."
+        default: return "Не удалось выполнить запрос. Попробуйте позже."
         }
     }
 }
@@ -98,6 +122,7 @@ final class APIClient {
                     requiresAuth: requiresAuth
                 )
             } catch let apiError as APIError {
+                apiLogger.error("Запрос \(method.rawValue, privacy: .public) \(endpoint, privacy: .public): \(apiError.localizedDescription, privacy: .public)")
                 throw apiError
             } catch {
                 lastError = error
@@ -107,7 +132,9 @@ final class APIClient {
             }
         }
         
-        throw APIError.networkFailure(lastError ?? URLError(.cannotConnectToHost))
+        let failure = lastError ?? URLError(.cannotConnectToHost)
+        apiLogger.error("Сеть недоступна: \(method.rawValue, privacy: .public) \(endpoint, privacy: .public): \(String(describing: failure), privacy: .public)")
+        throw APIError.networkFailure(failure)
     }
     
     // MARK: - Запрос без тела ответа (204 No Content / пустой 200)
@@ -138,6 +165,7 @@ final class APIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
+            apiLogger.error("Сеть недоступна: \(method.rawValue, privacy: .public) \(endpoint, privacy: .public): \(String(describing: error), privacy: .public)")
             throw APIError.networkFailure(error)
         }
         
@@ -207,6 +235,7 @@ final class APIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
+            apiLogger.error("Сеть недоступна (загрузка файла) \(endpoint, privacy: .public): \(String(describing: error), privacy: .public)")
             throw APIError.networkFailure(error)
         }
         
@@ -228,6 +257,7 @@ final class APIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
+            apiLogger.error("Сеть недоступна (скачивание) \(endpoint, privacy: .public): \(String(describing: error), privacy: .public)")
             throw APIError.networkFailure(error)
         }
         
@@ -290,20 +320,24 @@ final class APIClient {
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
+            apiLogger.error("Ошибка декодирования ответа: \(error.localizedDescription, privacy: .public)")
             throw APIError.decodingError(error.localizedDescription)
         }
     }
     
     private func parseServerError(statusCode: Int, data: Data) -> APIError {
         if let payload = try? decoder.decode(APIErrorPayload.self, from: data) {
+            let message = payload.formattedDescription
+            apiLogger.error("HTTP \(statusCode, privacy: .public) code=\(payload.code ?? "-", privacy: .public) message=\(message, privacy: .public)")
             return .serverError(
                 statusCode: statusCode,
                 code: payload.code,
-                message: payload.formattedDescription
+                message: message
             )
         }
-        let rawText = String(data: data, encoding: .utf8)
-        return .serverError(statusCode: statusCode, code: nil, message: rawText)
+        let rawText = String(data: data, encoding: .utf8) ?? ""
+        apiLogger.error("HTTP \(statusCode, privacy: .public) не-JSON ответ: \(rawText.prefix(500), privacy: .public)")
+        return .serverError(statusCode: statusCode, code: nil, message: nil)
     }
     
     private func handleUnauthorized() {

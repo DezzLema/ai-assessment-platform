@@ -76,6 +76,7 @@ import ru.ritg.assessmentvt.data.remote.MaterialDto
 import ru.ritg.assessmentvt.data.remote.SubjectDto
 import ru.ritg.assessmentvt.data.remote.TokenStore
 import ru.ritg.assessmentvt.data.remote.UserDto
+import ru.ritg.assessmentvt.utils.ErrorText
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -1354,20 +1355,34 @@ class MobileSyncRepository(
 
     private fun mapError(error: Exception): RemoteResult.Failure {
         if (error is HttpException) {
-            val body = runCatching { error.response()?.errorBody()?.string() }.getOrNull()
-            val message = body?.let {
-                runCatching {
-                    MobileJson.decodeFromString<ApiErrorDto>(it).message
-                }.getOrNull()
+            val response = error.response()
+            val body = runCatching { response?.errorBody()?.string() }.getOrNull()
+            val payload = body?.let {
+                runCatching { MobileJson.decodeFromString<ApiErrorDto>(it) }.getOrNull()
+            }
+            val status = error.code()
+            val serverMessage = payload?.message?.trim()
+
+            // Технические подробности — в logcat, пользователю — русский текст.
+            ErrorText.log(
+                context = "HTTP ${response?.raw()?.request?.method ?: "?"} ${response?.raw()?.request?.url ?: "?"}",
+                error = error,
+                status = status,
+                code = payload?.code,
+                detail = body
+            )
+
+            val message = if (ErrorText.isRussian(serverMessage)) {
+                serverMessage!!
+            } else {
+                ErrorText.httpStatusMessage(status)
             }
 
-            return RemoteResult.Failure(
-                message ?: "Сервер вернул ошибку ${error.code()}",
-                network = false
-            )
+            return RemoteResult.Failure(message, network = false)
         }
 
         if (error is IOException) {
+            ErrorText.log(context = "Сеть недоступна", error = error)
             return RemoteResult.Failure(
                 "Нет связи с сервером. Проверьте адрес API и сеть.",
                 network = true
@@ -1375,7 +1390,7 @@ class MobileSyncRepository(
         }
 
         return RemoteResult.Failure(
-            error.message ?: "Не удалось выполнить запрос к серверу",
+            ErrorText.forUser(error, "Не удалось выполнить запрос к серверу. Попробуйте позже."),
             network = false
         )
     }

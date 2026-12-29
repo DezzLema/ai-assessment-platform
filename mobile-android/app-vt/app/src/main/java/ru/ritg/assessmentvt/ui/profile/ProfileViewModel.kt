@@ -12,6 +12,7 @@ import ru.ritg.assessmentvt.data.local.UserDao
 import ru.ritg.assessmentvt.data.local.UserEntity
 import ru.ritg.assessmentvt.data.model.Grading
 import ru.ritg.assessmentvt.data.repository.AuthRepository
+import ru.ritg.assessmentvt.utils.ErrorText
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -65,7 +66,7 @@ class ProfileViewModel @Inject constructor(
                 val directionTitle = userDao.rowById(user.id)?.directionTitle
                 _state.value = ProfileUiState.Success(user, directionTitle, stats)
             } catch (e: Exception) {
-                _state.value = ProfileUiState.Error(e.message ?: "Ошибка загрузки профиля")
+                _state.value = ProfileUiState.Error(ErrorText.forUser(e, "Ошибка загрузки профиля"))
             }
         }
     }
@@ -82,7 +83,7 @@ class ProfileViewModel @Inject constructor(
                 onFailure = { error ->
                     // Сервер не подтвердил удаление — аккаунт остаётся, показываем причину.
                     _state.value = ProfileUiState.Error(
-                        error.message ?: "Не удалось удалить аккаунт. Попробуйте позже."
+                        ErrorText.forUser(error, "Не удалось удалить аккаунт. Попробуйте позже.")
                     )
                 }
             )

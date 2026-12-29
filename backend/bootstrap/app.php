@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -35,20 +36,58 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         /*
         |------------------------------------------------------------------
-        | Единый формат ошибок мобильного API
+        | Ошибки API (веб и мобильные клиенты)
         |------------------------------------------------------------------
-        | {"code": "...", "message": "...", "details": {...}}
-        | Веб-ответы не меняются: там остаётся стандартный Laravel.
+        | Мобильные: {"code": "...", "message": "...", "details": {...}}
+        | Веб:       {"code": "...", "message": "...", "errors": {...}} (для 422)
+        |
+        | Пользователь всегда получает текст на русском. Технические
+        | подробности (HTTP-статус, код, метод, путь) пишутся в лог
+        | приложения — по ним ошибку можно найти при отладке.
         */
-        $exceptions->render(function (ValidationException $exception, $request) {
-            if (! $request->is('api/mobile/*')) {
+        $logApiError = static function ($request, int $status, string $code, string $kind): void {
+            Log::warning('API error', [
+                'status' => $status,
+                'code' => $code,
+                'kind' => $kind,
+                'method' => $request->method(),
+                'path' => $request->path(),
+                'user_id' => $request->user()?->getKey(),
+            ]);
+        };
+
+        $isMobile = static fn ($request): bool => $request->is('api/mobile/*');
+
+        $defaultMessages = [
+            400 => 'Некорректный запрос.',
+            401 => 'Требуется вход в систему.',
+            403 => 'Недостаточно прав для этого действия.',
+            404 => 'Запрошенные данные не найдены.',
+            405 => 'Метод не поддерживается.',
+            419 => 'Сессия устарела. Обновите страницу и попробуйте снова.',
+            423 => 'Аккаунт заблокирован.',
+            429 => 'Слишком много запросов. Попробуйте позже.',
+        ];
+
+        $exceptions->render(function (ValidationException $exception, $request) use ($logApiError, $isMobile) {
+            if (! $request->is('api/*')) {
                 return null;
+            }
+
+            $logApiError($request, 422, 'validation_failed', 'validation');
+
+            if ($isMobile($request)) {
+                return response()->json([
+                    'code' => 'validation_failed',
+                    'message' => 'Проверьте правильность заполнения полей.',
+                    'details' => ['errors' => $exception->errors()],
+                ], 422);
             }
 
             return response()->json([
                 'code' => 'validation_failed',
-                'message' => $exception->getMessage(),
-                'details' => ['errors' => $exception->errors()],
+                'message' => 'Проверьте правильность заполнения полей.',
+                'errors' => $exception->errors(),
             ], 422);
         });
 
@@ -56,12 +95,14 @@ return Application::configure(basePath: dirname(__DIR__))
          * Ожидаемые ошибки экзамена: window_closed, attempts_exhausted,
          * no_questions, ai_unavailable и т. п.
          */
-        $exceptions->render(function (ExamFlowException $exception, $request) {
+        $exceptions->render(function (ExamFlowException $exception, $request) use ($logApiError, $isMobile) {
             if (! $request->is('api/*')) {
                 return null;
             }
 
-            if ($request->is('api/mobile/*')) {
+            $logApiError($request, $exception->status, $exception->errorCode, 'exam');
+
+            if ($isMobile($request)) {
                 return response()->json([
                     'code' => $exception->errorCode,
                     'message' => $exception->getMessage(),
@@ -70,55 +111,114 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             return response()->json([
-                'message' => $exception->getMessage(),
                 'code' => $exception->errorCode,
+                'message' => $exception->getMessage(),
             ], $exception->status);
         });
 
-        $exceptions->render(function (AuthenticationException $exception, $request) {
-            if (! $request->is('api/mobile/*')) {
+        $exceptions->render(function (AuthenticationException $exception, $request) use ($logApiError, $isMobile) {
+            if (! $request->is('api/*')) {
                 return null;
+            }
+
+            $logApiError($request, 401, 'unauthenticated', 'auth');
+
+            if ($isMobile($request)) {
+                return response()->json([
+                    'code' => 'unauthenticated',
+                    'message' => 'Требуется вход в систему.',
+                    'details' => null,
+                ], 401);
             }
 
             return response()->json([
                 'code' => 'unauthenticated',
                 'message' => 'Требуется вход в систему.',
-                'details' => null,
             ], 401);
         });
 
-        $exceptions->render(function (ModelNotFoundException $exception, $request) {
-            if (! $request->is('api/mobile/*')) {
+        $exceptions->render(function (ModelNotFoundException $exception, $request) use ($logApiError, $isMobile) {
+            if (! $request->is('api/*')) {
                 return null;
+            }
+
+            $logApiError($request, 404, 'not_found', 'model');
+
+            if ($isMobile($request)) {
+                return response()->json([
+                    'code' => 'not_found',
+                    'message' => 'Запись не найдена.',
+                    'details' => null,
+                ], 404);
             }
 
             return response()->json([
                 'code' => 'not_found',
                 'message' => 'Запись не найдена.',
-                'details' => null,
             ], 404);
         });
 
-        $exceptions->render(function (HttpExceptionInterface $exception, $request) {
-            if (! $request->is('api/mobile/*')) {
+        $exceptions->render(function (HttpExceptionInterface $exception, $request) use ($logApiError, $isMobile, $defaultMessages) {
+            if (! $request->is('api/*')) {
                 return null;
             }
 
             $status = $exception->getStatusCode();
             $code = match ($status) {
+                400 => 'bad_request',
+                401 => 'unauthenticated',
                 403 => 'forbidden',
                 404 => 'not_found',
+                405 => 'method_not_allowed',
+                419 => 'session_expired',
                 423 => 'account_locked',
                 429 => 'too_many_requests',
                 default => 'http_'.$status,
             };
 
+            $logApiError($request, $status, $code, 'http');
+
+            $message = $defaultMessages[$status]
+                ?? ($status >= 500 ? 'Сервер временно недоступен. Попробуйте позже.' : 'Не удалось выполнить запрос.');
+
+            if ($isMobile($request)) {
+                return response()->json([
+                    'code' => $code,
+                    'message' => $message,
+                    'details' => null,
+                ], $status, $exception->getHeaders());
+            }
+
             return response()->json([
                 'code' => $code,
-                'message' => $exception->getMessage() !== ''
-                    ? $exception->getMessage()
-                    : 'Не удалось выполнить запрос.',
-                'details' => null,
+                'message' => $message,
             ], $status, $exception->getHeaders());
+        });
+
+        /*
+         * Непредвиденные ошибки API: пользователю — общий русский текст,
+         * подробности — в лог приложения.
+         */
+        $exceptions->render(function (Throwable $exception, $request) use ($logApiError) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            if ($exception instanceof ValidationException
+                || $exception instanceof ExamFlowException
+                || $exception instanceof AuthenticationException
+                || $exception instanceof ModelNotFoundException
+                || $exception instanceof HttpExceptionInterface) {
+                return null;
+            }
+
+            $logApiError($request, 500, 'internal_error', 'unhandled');
+            Log::error('API unhandled exception', ['exception' => $exception]);
+
+            return response()->json([
+                'code' => 'internal_error',
+                'message' => 'Внутренняя ошибка сервера. Попробуйте позже.',
+                'details' => null,
+            ], 500);
         });
     })->create();
