@@ -62,7 +62,7 @@ class DatabaseSeeder extends Seeder
 
             $name = trim((string) ($definition['name'] ?? '')) ?: 'Администратор';
             $password = trim((string) ($definition['password'] ?? ''));
-            $isDefaultPassword = $password === '';
+            $isDefaultPassword = $password === '' || $password === self::DEFAULT_ADMIN_PASSWORD;
 
             if ($isDefaultPassword) {
                 $password = self::DEFAULT_ADMIN_PASSWORD;
