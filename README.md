@@ -92,6 +92,36 @@ docker compose up --build
 `MOBILE_FIRST_ADMIN_EMAIL`/`MOBILE_FIRST_ADMIN_PASSWORD`. `APP_KEY` генерируется
 один раз и сохраняется в томе, поэтому сессии не теряются при рестартах.
 
+### Реальная почта вместо mailpit
+
+По умолчанию письма с кодами складываются в mailpit. Чтобы они уходили на настоящую почту, нужен SMTP-доступ провайдера (обычно логин — полный адрес почты, пароль — пароль приложения).
+
+В `.env` раскомментируйте и заполните блок почты:
+
+```env
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.yandex.ru
+MAIL_PORT=465
+MAIL_USERNAME=robot@your-domain.ru
+MAIL_PASSWORD=<пароль приложения>
+MAIL_SCHEME=smtps
+MAIL_FROM_ADDRESS=robot@your-domain.ru
+MAIL_FROM_NAME=AI Assessment Platform
+```
+
+Перезапустите backend и worker: `docker compose up -d --force-recreate backend worker`. Контейнер `mailpit` при этом больше не нужен, его можно остановить (`docker compose stop mailpit`).
+
+Проверка: `docker compose exec backend php artisan mail:test you@example.ru`. Письмо должно прийти на указанный адрес; затем можно проверить регистрацию на сайте. Если команда пишет ошибку SMTP, смотрите текст ошибки в выводе и `docker compose logs backend`.
+
+Примеры провайдеров:
+
+- Яндекс 360: `smtp.yandex.ru`, порт 465, `MAIL_SCHEME=smtps`, логин — адрес целиком, пароль — пароль приложения из Яндекс ID (Безопасность → Пароли приложений), двухфакторная аутентификация должна быть включена.
+- Mail.ru: `smtp.mail.ru`, порт 465, пароль приложения.
+- Gmail: `smtp.gmail.com`, порт 465, пароль приложения (нужна двухфакторная аутентификация).
+- Корпоративная или университетская почта: запросите у администратора SMTP-сервер, порт, логин и пароль; часто требуется, чтобы исходящий адрес был в разрешённых.
+
+Адрес в `MAIL_FROM_ADDRESS` должен совпадать с разрешённым адресом отправителя у провайдера, иначе письма будут отклоняться. Для домена желательно настроить SPF/DKIM, иначе письма могут попасть в спам.
+
 Без Docker (PHP 8.4 + SQLite, Node 20+):
 
 ```powershell

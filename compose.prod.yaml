@@ -39,7 +39,7 @@ services:
       MAIL_PORT: ${MAIL_PORT:-465}
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
-      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-ssl}
+      MAIL_SCHEME: ${MAIL_SCHEME:-}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@example.ru}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-AI Assessment Platform}
 

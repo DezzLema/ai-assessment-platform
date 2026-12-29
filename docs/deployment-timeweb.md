@@ -171,8 +171,9 @@ MAIL_HOST=smtp.yandex.ru
 MAIL_PORT=465
 MAIL_USERNAME=<почта>
 MAIL_PASSWORD=<пароль приложения>
-MAIL_ENCRYPTION=ssl
+MAIL_SCHEME=smtps
 MAIL_FROM_ADDRESS=<почта>
+MAIL_FROM_NAME=AI Assessment Platform
 
 LLM_API_URL=https://api.deepseek.com
 LLM_API_KEY=<ключ DeepSeek: platform.deepseek.com → API keys → sk-...>
@@ -296,4 +297,4 @@ docker compose -f compose.yaml -f compose.prod.yaml logs --tail=200 caddy
 | Не работает вход в вебе | `SANCTUM_STATEFUL_DOMAINS` = домен без `https://`, `CORS_ALLOWED_ORIGINS` |
 | Android не подключается | APK собран с `-PAPI_BASE_URL=https://<домен бренда>`, домен доступен |
 | AI отвечает 503 | `docker compose logs ai-agent`: неверный или просроченный `LLM_API_KEY`, исчерпан лимит провайдера, неизвестное имя `LLM_MODEL` |
-| Письма с кодом не приходят | SMTP-логин/пароль приложения, `MAIL_*`, папка «Спам» |
+| Письма с кодом не приходят | SMTP-логин/пароль приложения, `MAIL_*`, папка «Спам»; проверьте `docker compose -f compose.yaml -f compose.prod.yaml exec backend php artisan mail:test <ваш-адрес>` |
